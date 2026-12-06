@@ -2,7 +2,7 @@ COMPOSE := docker compose -f deploy/docker-compose.yml
 ADMIN_TOKEN ?= local-admin-token-change-me-0123456789
 TENANT ?= demo
 
-.PHONY: build test test-all lint bench up observe seed down logs push-policy e2e simulate loadtest dashboard
+.PHONY: build test test-all lint bench up observe seed down logs push-policy e2e simulate loadtest chaos dashboard
 
 build:
 	go build -trimpath -o bin/ ./cmd/...
@@ -52,6 +52,11 @@ simulate:
 # machine. Needs redis-server and taskset. See docs/performance.md.
 loadtest:
 	./scripts/loadtest.sh
+
+# Breaks Redis, Redpanda, ClickHouse, Postgres, the control plane and one
+# proxy in turn while traffic flows, and checks nothing reaches people.
+chaos:
+	./scripts/chaos.sh
 
 logs:
 	$(COMPOSE) logs -f proxy-a proxy-b control scorer

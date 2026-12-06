@@ -134,3 +134,14 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose -f deploy/docker-compose.yml down -v
+
+  chaos:
+    runs-on: ubuntu-latest
+    needs: [test]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Break each dependency in turn while traffic flows
+        run: ./scripts/chaos.sh
