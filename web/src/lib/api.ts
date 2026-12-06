@@ -1,0 +1,265 @@
+// A small typed client for the control plane API. The session cookie is
+// sent by the browser; we add the CSRF token on anything that changes data.
+
+export type Role = "owner" | "admin" | "analyst" | "viewer";
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  superadmin: boolean;
+  disabled: boolean;
+  has_password: boolean;
+  sso: boolean;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface Me {
+  user: User;
+  roles: Record<string, Role>;
+  csrf_token: string;
+  expires_at: string;
+}
+
+export interface AuthConfig {
+  password: boolean;
+  sso: boolean;
+  sso_label?: string;
+}
+
+export interface Tenant {
+  id: string;
+  name: string;
+  hosts: string[];
+  upstream: string;
+  disabled: boolean;
+  policy_version: number;
+  created_at: string;
+  updated_at: string;
+  role?: Role;
+}
+
+export interface Revision {
+  version: number;
+  author: string;
+  created_at: string;
+}
+
+export interface Member {
+  user_id: string;
+  email: string;
+  name: string;
+  role: Role;
+}
+
+export interface ApiKey {
+  id: string;
+  tenant_id: string;
+  name: string;
+  prefix: string;
+  role: Role;
+  created_by: string;
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  tenant_id: string | null;
+  actor: string;
+  action: string;
+  target: string;
+  details: Record<string, unknown>;
+}
+
+export interface Point {
+  time: string;
+  action: string;
+  count: number;
+}
+
+export interface Overview {
+  window: string;
+  step: string;
+  requests: number;
+  clients: number;
+  by_action: Record<string, number>;
+  series: Point[];
+  top_rules: { rule: string; action: string; count: number }[];
+  latency_p50_ms: number;
+  latency_p95_ms: number;
+  latency_p99_ms: number;
+}
+
+export interface ClientSummary {
+  client_id: string;
+  ip: string;
+  user_agent: string;
+  requests: number;
+  first_seen: string;
+  last_seen: string;
+  by_action: Record<string, number>;
+  risk_score: number;
+  peak_risk: number;
+  reasons: string[];
+}
+
+export interface ClientDetail extends ClientSummary {
+  tls_hash: string;
+  header_shape: string;
+  events: {
+    ts: string;
+    method: string;
+    path: string;
+    action: string;
+    rule: string;
+    status: number;
+    risk_score: number;
+    rate_per_minute: number;
+    duration_ms: number;
+    bytes_out: number;
+  }[];
+  scores: { ts: string; score: number; reasons: string[] }[];
+}
+
+export interface Sighting {
+  token: string;
+  tenant_id: string;
+  client_id: string;
+  ip: string;
+  route: string;
+  first_seen: string;
+}
+
+// ApiError carries the status so callers can react to 401, 412 and so on.
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+let csrfToken = "";
+let onUnauthorized: () => void = () => {};
+
+export function setCsrfToken(token: string) {
+  csrfToken = token;
+}
+
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn;
+}
+
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  raw?: string;
+  headers?: Record<string, string>;
+}
+
+export interface Response<T> {
+  data: T;
+  etag: string | null;
+}
+
+async function request<T>(path: string, opts: RequestOptions = {}): Promise<Response<T>> {
+  const method = opts.method ?? "GET";
+  const headers: Record<string, string> = { Accept: "application/json", ...opts.headers };
+  if (method !== "GET") headers["X-CSRF-Token"] = csrfToken;
+  let body: string | undefined;
+  if (opts.raw !== undefined) {
+    body = opts.raw;
+    headers["Content-Type"] = "application/json";
+  } else if (opts.body !== undefined) {
+    body = JSON.stringify(opts.body);
+    headers["Content-Type"] = "application/json";
+  }
+  const res = await fetch(path, { method, headers, body, credentials: "same-origin" });
+  if (res.status === 401 && !path.startsWith("/v1/auth/")) onUnauthorized();
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      const j = (await res.json()) as { error?: string };
+      if (j.error) msg = j.error;
+    } catch {
+      // Not JSON; keep the status text.
+    }
+    throw new ApiError(res.status, msg);
+  }
+  const data = res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+  return { data, etag: res.headers.get("ETag") };
+}
+
+async function get<T>(path: string): Promise<T> {
+  return (await request<T>(path)).data;
+}
+
+const t = (tenant: string) => `/v1/tenants/${encodeURIComponent(tenant)}`;
+
+export const api = {
+  authConfig: () => get<AuthConfig>("/v1/auth/config"),
+  me: () => get<Me>("/v1/auth/me"),
+  login: async (email: string, password: string) =>
+    (await request<Me>("/v1/auth/login", { method: "POST", body: { email, password } })).data,
+  logout: () => request<void>("/v1/auth/logout", { method: "POST" }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<void>("/v1/auth/password", { method: "POST", body: { current_password, new_password } }),
+
+  tenants: () => get<Tenant[]>("/v1/tenants"),
+  tenant: (id: string) => get<Tenant>(t(id)),
+  createTenant: (body: { id: string; name: string; hosts: string[]; upstream: string; owner_email?: string }) =>
+    request<Tenant>("/v1/tenants", { method: "POST", body }),
+  updateTenant: (id: string, body: Partial<Pick<Tenant, "name" | "hosts" | "upstream" | "disabled">>) =>
+    request<Tenant>(t(id), { method: "PATCH", body }),
+
+  policy: (id: string) => request<Record<string, unknown>>(`${t(id)}/policy`),
+  publishPolicy: (id: string, raw: string, etag: string | null) =>
+    request<Record<string, unknown>>(`${t(id)}/policy`, {
+      method: "PUT",
+      raw,
+      headers: etag ? { "If-Match": etag } : {},
+    }),
+  validatePolicy: async (id: string, raw: string) =>
+    (await request<{ valid: boolean; errors: string[] }>(`${t(id)}/policy/validate`, { method: "POST", raw })).data,
+  policyHistory: (id: string) => get<Revision[]>(`${t(id)}/policy/history?limit=100`),
+  policyVersion: (id: string, v: number) => get<Record<string, unknown>>(`${t(id)}/policy/versions/${v}`),
+  rollback: (id: string, version: number) =>
+    request<Record<string, unknown>>(`${t(id)}/policy/rollback`, { method: "POST", body: { version } }),
+
+  members: (id: string) => get<Member[]>(`${t(id)}/members`),
+  setMember: (id: string, body: { email: string; role: Role; name?: string; password?: string }) =>
+    request<Member>(`${t(id)}/members`, { method: "PUT", body }),
+  removeMember: (id: string, userId: string) =>
+    request<void>(`${t(id)}/members/${encodeURIComponent(userId)}`, { method: "DELETE" }),
+
+  keys: (id: string) => get<ApiKey[]>(`${t(id)}/keys`),
+  createKey: async (id: string, body: { name: string; role: Role; expires_in?: string }) =>
+    (await request<{ key: ApiKey; secret: string }>(`${t(id)}/keys`, { method: "POST", body })).data,
+  revokeKey: (id: string, keyId: string) =>
+    request<void>(`${t(id)}/keys/${encodeURIComponent(keyId)}`, { method: "DELETE" }),
+
+  audit: (id: string, before?: number) => get<AuditEntry[]>(`${t(id)}/audit?limit=100${before ? `&before=${before}` : ""}`),
+  canary: (id: string, token: string) => get<Sighting>(`${t(id)}/canaries/${encodeURIComponent(token)}`),
+
+  overview: (id: string, window: string) => get<Overview>(`${t(id)}/analytics/overview?window=${window}`),
+  clients: (id: string, window: string) => get<ClientSummary[]>(`${t(id)}/analytics/clients?window=${window}&limit=100`),
+  client: (id: string, client: string) =>
+    get<ClientDetail>(`${t(id)}/analytics/clients/${encodeURIComponent(client)}?limit=200`),
+
+  users: () => get<User[]>("/v1/users"),
+  updateUser: (id: string, body: { name?: string; disabled?: boolean; superadmin?: boolean; password?: string }) =>
+    request<User>(`/v1/users/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+};
+
+// atLeast mirrors the server's role order, so the UI can hide what a
+// person cannot do. The server still checks every request.
+const rank: Record<Role, number> = { viewer: 1, analyst: 2, admin: 3, owner: 4 };
+export function atLeast(role: Role | undefined, min: Role): boolean {
+  return role !== undefined && rank[role] >= rank[min];
+}

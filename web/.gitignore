@@ -1,0 +1,4 @@
+node_modules/
+# The built app goes to dist/app. dist/.gitkeep stays so the Go embed
+# always has a directory to read, even before the first build.
+dist/app/

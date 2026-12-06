@@ -2,3 +2,6 @@
 .github
 bin
 *.md
+dist
+web/node_modules
+web/dist/app

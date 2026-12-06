@@ -57,7 +57,7 @@ me=$(curl -sS --fail -c "$jar" "$CONTROL/v1/auth/login" -H 'Content-Type: applic
 	-d '{"email":"admin@example.com","password":"change-me-local-password"}')
 echo "$me" | grep -q '"superadmin":true' || fail "login did not return a superadmin: $me"
 curl -sS --fail -b "$jar" "$CONTROL/v1/tenants" | grep -q '"id":"demo"' || fail "signed in admin cannot see the demo tenant"
-curl -sS --fail "$CONTROL/" | grep -qi '<html' || fail "dashboard is not served"
+curl -sS --fail "$CONTROL/t/demo" | grep -q 'id="root"' || fail "dashboard is not served"
 echo "login, session and dashboard work"
 
 # A person: a few pages with think time in between, full browser headers.

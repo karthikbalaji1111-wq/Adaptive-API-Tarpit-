@@ -189,14 +189,15 @@ func (c *ClickHouse) Overview(ctx context.Context, tenantID string, window time.
 
 // Clients lists the riskiest and busiest clients over the last window.
 func (c *ClickHouse) Clients(ctx context.Context, tenantID string, window time.Duration, limit int) ([]ClientSummary, error) {
-	ctx = params(ctx, map[string]string{"tenant": tenantID, "window": secs(window), "limit": strconv.Itoa(limit)})
+	ctx = params(ctx, map[string]string{"tenant": tenantID, "window": secs(window)})
+	// LIMIT takes a plain number; limit is an int, so formatting it in is safe.
 	rows, err := c.conn.Query(ctx, `SELECT client_id, argMax(ip, ts), argMax(user_agent, ts), count(),
 			min(ts), max(ts), sumMap(map(toString(action), toUInt64(1))), argMax(risk_score, ts), max(risk_score)
 		FROM requests
 		WHERE tenant_id = {tenant:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})
 		GROUP BY client_id
 		ORDER BY max(risk_score) DESC, count() DESC
-		LIMIT {limit:UInt32}`)
+		LIMIT `+strconv.Itoa(limit))
 	if err != nil {
 		return nil, fmt.Errorf("clients: %w", err)
 	}
@@ -262,7 +263,7 @@ func (c *ClickHouse) latestScores(ctx context.Context, tenantID string, ids []st
 // requests and its score history.
 func (c *ClickHouse) Client(ctx context.Context, tenantID, clientID string, limit int) (*ClientDetail, error) {
 	const window = 24 * time.Hour
-	ctx = params(ctx, map[string]string{"tenant": tenantID, "client": clientID, "window": secs(window), "limit": strconv.Itoa(limit)})
+	ctx = params(ctx, map[string]string{"tenant": tenantID, "client": clientID, "window": secs(window)})
 	const where = `tenant_id = {tenant:String} AND client_id = {client:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})`
 
 	d := &ClientDetail{ClientSummary: ClientSummary{ClientID: clientID, Reasons: []string{}}, Events: []Event{}, Scores: []ScorePoint{}}
@@ -280,7 +281,7 @@ func (c *ClickHouse) Client(ctx context.Context, tenantID, clientID string, limi
 	d.RiskScore, d.PeakRisk = float64(risk), float64(peak)
 
 	rows, err := c.conn.Query(ctx, `SELECT ts, method, path, action, rule, status, risk_score, rate_per_minute, duration_ms, bytes_out
-		FROM requests WHERE `+where+` ORDER BY ts DESC LIMIT {limit:UInt32}`)
+		FROM requests WHERE `+where+` ORDER BY ts DESC LIMIT `+strconv.Itoa(limit))
 	if err != nil {
 		return nil, fmt.Errorf("client events: %w", err)
 	}

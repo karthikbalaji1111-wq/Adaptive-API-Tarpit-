@@ -1,0 +1,169 @@
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+
+import { ACTIONS, ActionPill, RiskBar, ScoreLine } from "../components/charts";
+import { Empty, ErrorBanner, Loading, PageHead, Segmented, Tile, WINDOWS, type WindowValue } from "../components/ui";
+import { api } from "../lib/api";
+import { ago, bytes, clock, count, dateTime, ms } from "../lib/format";
+import { useLoad } from "../lib/hooks";
+
+// Clients lists the riskiest and busiest clients.
+export function Clients() {
+  const { tenant = "" } = useParams();
+  const navigate = useNavigate();
+  const [win, setWin] = useState<WindowValue>("1h");
+  const [filter, setFilter] = useState("");
+  const list = useLoad(`clients:${tenant}:${win}`, () => api.clients(tenant, win), 15_000);
+
+  const q = filter.trim().toLowerCase();
+  const rows = (list.data ?? []).filter(
+    (c) => !q || c.client_id.includes(q) || c.ip.includes(q) || c.user_agent.toLowerCase().includes(q),
+  );
+
+  return (
+    <div className="stack">
+      <PageHead title="Clients" sub="Riskiest first, then busiest">
+        <input placeholder="Filter by id, IP or user agent" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <Segmented label="Time range" options={WINDOWS} value={win} onChange={setWin} />
+      </PageHead>
+      <ErrorBanner error={list.error} />
+      {!list.data && list.loading && <Loading />}
+      {list.data && (
+        <div className="card">
+          {rows.length === 0 ? (
+            <Empty>No clients match.</Empty>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Risk</th>
+                  <th>Client</th>
+                  <th>Why</th>
+                  <th>Handled as</th>
+                  <th className="num">Requests</th>
+                  <th className="num">Last seen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((c) => (
+                  <tr key={c.client_id} className="clickable" onClick={() => navigate(`/t/${tenant}/clients/${c.client_id}`)}>
+                    <td style={{ width: 150 }}>
+                      <RiskBar score={c.risk_score} />
+                    </td>
+                    <td>
+                      <Link to={`/t/${tenant}/clients/${c.client_id}`} className="mono" onClick={(e) => e.stopPropagation()}>
+                        {c.client_id.slice(0, 12)}
+                      </Link>
+                      <div className="muted mono">{c.ip}</div>
+                      <div className="muted" style={{ maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {c.user_agent || "no user agent"}
+                      </div>
+                    </td>
+                    <td className="muted" style={{ maxWidth: 280 }}>
+                      {c.reasons.length ? c.reasons.join("; ") : "nothing unusual"}
+                    </td>
+                    <td>
+                      <div className="row" style={{ gap: 4 }}>
+                        {ACTIONS.filter((a) => (c.by_action[a] ?? 0) > 0).map((a) => (
+                          <ActionPill key={a} action={a} n={c.by_action[a] ?? 0} />
+                        ))}
+                      </div>
+                    </td>
+                    <td className="num">{count(c.requests)}</td>
+                    <td className="num">{ago(c.last_seen)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ClientView shows one client: who it looks like, how its score moved,
+// and its latest requests.
+export function ClientView() {
+  const { tenant = "", client = "" } = useParams();
+  const d = useLoad(`client:${tenant}:${client}`, () => api.client(tenant, client), 15_000);
+  const c = d.data;
+
+  return (
+    <div className="stack">
+      <PageHead title={`Client ${client.slice(0, 12)}`} sub={<Link to={`/t/${tenant}/clients`}>Back to clients</Link>} />
+      <ErrorBanner error={d.error} />
+      {!c && d.loading && <Loading />}
+      {c && (
+        <>
+          <div className="tiles">
+            <Tile label="Risk score now" value={Math.round(c.risk_score)} sub={`peak ${Math.round(c.peak_risk)}`} />
+            <Tile label="Requests, last 24h" value={count(c.requests)} sub={`since ${dateTime(c.first_seen)}`} />
+            <Tile label="Last IP" value={<span className="mono" style={{ fontSize: 18 }}>{c.ip}</span>} sub={`seen ${ago(c.last_seen)}`} />
+            <Tile
+              label="Fingerprint"
+              value={<span className="mono" style={{ fontSize: 14 }}>{c.tls_hash || "no TLS hash"}</span>}
+              sub={<span className="mono">headers {c.header_shape || "unknown"}</span>}
+            />
+          </div>
+          <div className="card">
+            <h2>Why it scored this way</h2>
+            {c.reasons.length ? (
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {c.reasons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            ) : (
+              <div className="muted">The scorer found nothing unusual about this client.</div>
+            )}
+            <div className="muted" style={{ marginTop: 8 }}>
+              User agent: {c.user_agent || "none"}
+            </div>
+          </div>
+          <div className="card">
+            <h2>Risk score over time</h2>
+            {c.scores.length < 2 ? <Empty>Not enough scores yet to draw a trend.</Empty> : <ScoreLine points={c.scores} />}
+          </div>
+          <div className="card">
+            <h2>Latest requests</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Request</th>
+                  <th>Action</th>
+                  <th>Rule</th>
+                  <th className="num">Status</th>
+                  <th className="num">Risk</th>
+                  <th className="num">Rate/min</th>
+                  <th className="num">Took</th>
+                  <th className="num">Sent</th>
+                </tr>
+              </thead>
+              <tbody>
+                {c.events.map((e, i) => (
+                  <tr key={`${e.ts}-${i}`}>
+                    <td className="num">{clock(e.ts, true)}</td>
+                    <td className="mono" style={{ maxWidth: 320, wordBreak: "break-all" }}>
+                      {e.method} {e.path}
+                    </td>
+                    <td>
+                      <ActionPill action={e.action} />
+                    </td>
+                    <td className="mono">{e.rule || "default"}</td>
+                    <td className="num">{e.status}</td>
+                    <td className="num">{Math.round(e.risk_score)}</td>
+                    <td className="num">{Math.round(e.rate_per_minute)}</td>
+                    <td className="num">{ms(e.duration_ms)}</td>
+                    <td className="num">{bytes(e.bytes_out)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
