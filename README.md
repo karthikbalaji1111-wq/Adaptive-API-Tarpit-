@@ -24,7 +24,7 @@ The client IP is taken from X-Forwarded-For only when the hop that added it is a
 
 For each client the scorer looks at eight things: how fast it sends requests, how widely it spreads over different pages, how often it hits errors, how rarely it sends a Referer, how machine-like the timing between requests is, whether it walks through ids in order, how rare its header set is, and whether its TLS handshake matches the browser it claims to be.
 
-Two opinions are combined. The first asks how unusual the client looks next to everyone else right now. It measures each feature against the median and the typical spread of the current population, so a few loud bots cannot drag the idea of normal towards themselves. The second is a small logistic model that trains itself every round. Clients that the plain rules caught are its examples of bots, and long, quiet sessions with nothing but normal answers are its examples of people. Clients caught only because of their score are never used for training, so the model cannot feed on its own decisions. The model is saved in Redis, so a restart does not lose what it has learned, and a Redis lock makes sure only one scorer replica works at a time.
+Two opinions are combined. The first asks how unusual the client looks next to everyone else right now. It measures each feature against the median and the typical spread of the current population, so a few loud bots cannot drag the idea of normal towards themselves, and only clients seen often enough help decide what normal is, so a botnet spread thinly over thousands of addresses cannot become the norm either. The second is a small logistic model that trains itself every round. Clients that the plain rules caught are its examples of bots, and long, quiet sessions with nothing but normal answers are its examples of people. Clients caught only because of their score are never used for training, so the model cannot feed on its own decisions. The model is saved in Redis, so a restart does not lose what it has learned, and a Redis lock makes sure only one scorer replica works at a time.
 
 Every score is stored in ClickHouse with plain reasons, such as "walks through ids in order" or "sends requests at machine-like regular intervals", so it is always possible to see why a client was treated the way it was.
 
@@ -51,24 +51,37 @@ make seed
 
 The seed step creates a demo tenant that answers on every host and gives it the sample policy. The proxies listen on ports 8080 and 8082, and their metrics are on 9090 and 9092. The control plane API is on 8081; sign in as admin@example.com with the password change-me-local-password. Try a request as a browser would send it, then the same request with a python-requests user agent, and compare the prices you get back.
 
-To run the tests:
+The dashboard is at http://localhost:8081 once the stack is up. make observe starts the same stack with Prometheus, Grafana and Jaeger beside it.
+
+## How it is tested
 
 ```
 make test
 make lint
 make e2e
+make simulate
+make chaos
+make loadtest
 ```
 
-The Postgres and ClickHouse tests run when TARPIT_TEST_POSTGRES_DSN and TARPIT_TEST_CLICKHOUSE_DSN point to databases they may wipe. The end to end test starts the whole stack, sends traffic from twenty people, a declared scraper and a stealth bot that no rule can catch, and checks that people are never slowed, the scraper gets traceable fake data, and the scorer finds the stealth bot on its own. CI runs all of it on every push.
+The unit tests cover every package, and the Postgres and ClickHouse tests run when TARPIT_TEST_POSTGRES_DSN and TARPIT_TEST_CLICKHOUSE_DSN point to databases they may wipe. The end to end test starts the whole stack in Docker and checks people, a declared scraper and a stealth bot that no rule can catch, along with sign in, the dashboard and the canary trail.
+
+The simulator plays twenty people, three declared scrapers, three stealth crawlers and a botnet rotating over two hundred addresses at once, and reports what each could observe: refusals, slow answers, and how much of the data it got back was fake. CI fails the run if any person is refused, slowed or deceived, or if a declared scraper gets real data. It already earned its place: it caught a large botnet making ordinary people look like bots, which changed how the scorer decides what normal is.
+
+The chaos test freezes Redis, Redpanda and Postgres, stops ClickHouse and the control plane, and restarts a proxy, each while traffic flows, and requires every request to get a fast, correct answer and every dependency to be picked up again afterwards. The load test measures what the proxy adds to each kind of decision; the numbers and the method are in docs/performance.md. CI runs all of this on every push.
 
 ## Configuration
 
 Everything is set through environment variables, and each service lists its own at the top of its main.go.
 
-For the proxy, the important ones are TARPIT_CONTROL_URL and TARPIT_CONTROL_TOKEN for the control plane, TARPIT_REDIS_ADDRS for shared state, TARPIT_KAFKA_BROKERS for events, TARPIT_TRUSTED_PROXIES for the networks your load balancers live in, and TARPIT_DECEPTION_SECRET, at least 32 characters, to turn on deception. TARPIT_FAIL_OPEN decides what happens if Redis is down: by default the proxy keeps serving and skips rate checks, because most APIs would rather stay up. A proxy can also run on its own without a control plane, using TARPIT_UPSTREAM_URL and an optional TARPIT_POLICY_FILE.
+For the proxy, the important ones are TARPIT_CONTROL_URL and TARPIT_CONTROL_TOKEN for the control plane, TARPIT_REDIS_ADDRS for shared state, TARPIT_KAFKA_BROKERS for events, TARPIT_TRUSTED_PROXIES for the networks your load balancers live in, and TARPIT_DECEPTION_SECRET, at least 32 characters, to turn on deception. TARPIT_FAIL_OPEN decides what happens if Redis is down: by default the proxy keeps serving and skips rate checks, because most APIs would rather stay up. A proxy can also run on its own without a control plane, using TARPIT_UPSTREAM_URL and an optional TARPIT_POLICY_FILE. Every service takes TARPIT_REDIS_TLS and TARPIT_KAFKA_TLS for managed services that require encryption in transit.
 
 For the control plane, set TARPIT_DATABASE_URL, TARPIT_ADMIN_TOKEN and TARPIT_READ_TOKEN, each token at least 32 characters. TARPIT_BOOTSTRAP_ADMIN_EMAIL and TARPIT_BOOTSTRAP_ADMIN_PASSWORD create the first superadmin. TARPIT_REDIS_ADDRS enables canary lookups and TARPIT_CLICKHOUSE_DSN enables traffic analytics. Single sign-on is turned on with TARPIT_OIDC_ISSUER, TARPIT_OIDC_CLIENT_ID, TARPIT_OIDC_CLIENT_SECRET and TARPIT_OIDC_REDIRECT_URL. For the scorer, set TARPIT_CLICKHOUSE_DSN, TARPIT_REDIS_ADDRS, and TARPIT_CLICKHOUSE_KAFKA_BROKERS if ClickHouse should read events from Kafka itself.
 
-## Where it is going
+## Running it in production
 
-Next comes the web dashboard with live views of what the engine is doing, and after that load tests, chaos tests, Kubernetes and Terraform for deploying it for real.
+deploy/helm/tarpit is a Helm chart for the three services, with autoscaling proxies, disruption budgets, zone spreading, network policies, hardened containers and optional Prometheus Operator resources. deploy/terraform/aws builds a full AWS setup around it: a three zone VPC, EKS in Auto Mode, Valkey on ElastiCache, MSK, Postgres on RDS and ClickHouse, then installs the chart. Pushing a version tag publishes multi-arch images to GHCR.
+
+## Further reading
+
+docs/architecture.md explains how the pieces fit together and how each one fails. docs/operations.md is the runbook, with what every alert means and what to do about it. docs/api.md is the control plane API reference, docs/security.md is the security model, and docs/performance.md has the load test results.

@@ -1,0 +1,126 @@
+# Security model
+
+The tarpit is itself an attack target: it sits in front of an API, it is
+the first thing a hostile client talks to, and its control plane can turn
+protection off. This page lists what it defends against, how, and what it
+leaves to the operator.
+
+## What it is protecting against
+
+Scrapers that copy data in bulk, from honest libraries to stealth crawlers
+that copy a browser's headers and spread their traffic over thousands of
+residential addresses. Abusive automation that hammers expensive
+endpoints. And, for the control plane, anyone who would like to change
+policies, read traffic data, or learn which client took a canary.
+
+It is not a web application firewall. It does not inspect payloads for
+injection attacks, and it does not stop volumetric floods that fill the
+network before reaching it; put it behind a provider that does.
+
+## The proxy as an exposed service
+
+The proxy treats every request as hostile. Header size, header read time
+and idle connections are all bounded. Client addresses come from
+X-Forwarded-For only when the previous hop is in TARPIT_TRUSTED_PROXIES,
+walking the chain from the right, so a client cannot pick its own address
+by sending the header. On AWS the chart's load balancer keeps the real
+client address, so no header needs to be trusted at all.
+
+Holding connections is what a tarpit does, so it is the obvious way to
+exhaust one. Every held response takes a slot from a fixed pool and has a
+hard time limit; when the pool is full, new tarpit decisions are answered
+at once with 429 instead. Deceived responses are built in memory up to a
+size cap, and a response that cannot be faked safely is withheld rather
+than passed through real.
+
+The proxy tells the upstream what it decided in a few X-Tarpit headers.
+It removes any such headers a client sent before adding its own, so the
+upstream can trust them.
+
+The admin port, which serves metrics and the canary lookup, is meant for
+the cluster network only. The chart puts it on a separate Service that
+network policy restricts to the monitoring namespace, and the canary
+lookup also requires its own token.
+
+## Deception and canaries
+
+Fake data has to be believable and consistent, and it must never leak
+real data by accident. Fake numbers are derived from a keyed hash of the
+deception secret and the client's identity, so the same client always
+sees the same values, and nobody without the secret can tell which values
+are real. Identifiers, paging fields, text and flags are left alone so
+that following links keeps working and nothing reveals the rewrite.
+
+Each list gains one planted record whose id is a canary tied to that
+client. The registry of canaries lives in Redis. Looking one up through
+the control plane needs the analyst role in that tenant, another tenant's
+canary answers 404, and every lookup is written to the audit log.
+
+Changing the deception secret makes earlier canaries untraceable. Treat it
+as a long lived key.
+
+## Accounts and access
+
+Passwords are hashed with argon2id at the parameters OWASP recommends,
+and must be 12 to 256 characters. A sign in for an unknown email still
+runs a full hash, so response time does not reveal which emails exist.
+Failures are limited to ten in fifteen minutes per address and per
+account. The limit is kept in each control plane replica's memory, so
+with several replicas an attacker gets that many tries per replica; put
+the control plane behind a rate limiting ingress if that matters.
+
+Session ids, API keys and tokens are random 256 bit values. Only their
+SHA-256 hashes are stored, so a copy of the database does not let anyone
+sign in. Sessions are HttpOnly, SameSite=Lax and Secure cookies, and any
+change made with a session needs the X-CSRF-Token header as well, which a
+cross site request cannot send. Disabling a user or changing a password
+ends every one of their sessions.
+
+Single sign-on uses OpenID Connect with state, nonce and PKCE, all kept in
+a short lived cookie scoped to the callback path. A person is matched by
+the issuer and subject the provider gives, and the first sign in links
+only to an account that was already invited with that verified email.
+
+Roles are checked on every request, per tenant. A tenant the caller has no
+role in answers 404, not 403, so tenant names do not leak. An API key can
+never be stronger than the person who made it, and can never be an
+owner. The last owner of a tenant cannot be removed or demoted.
+
+The machine admin token acts as a superadmin and the read token can only
+read the bundle. Both must be at least 32 characters, and must differ.
+
+Every change to a tenant, policy, member, key or user is written to the
+audit log in the same transaction as the change itself, so there is no
+change without a record.
+
+## The dashboard
+
+The dashboard is a static app served by the control plane, with a strict
+Content-Security-Policy that allows scripts only from the same origin,
+X-Frame-Options DENY, nosniff, and no-store on every API answer.
+
+## Data and transport
+
+Proxies send each event with the client's address, path, user agent and
+decision. That is personal data in many places. It stays in ClickHouse
+for the configured number of days, 30 by default, and then expires.
+
+The Terraform setup encrypts every store at rest. Redis and Kafka are
+reached over TLS, Postgres requires TLS, and each data service accepts
+connections only from the cluster's nodes. Inside the cluster, traffic
+between the services is plain HTTP; use a service mesh if your policy
+requires encryption there too.
+
+## Containers
+
+Images are distroless, with no shell or package manager. Every container
+runs as a non-root user on a read-only file system, drops every Linux
+capability, and uses the runtime's default seccomp profile, which the
+namespace enforces with the restricted Pod Security Standard. Pods do not
+mount a Kubernetes service account token, since none of them talk to the
+Kubernetes API.
+
+## Reporting a problem
+
+Please report security issues privately to the repository owner rather
+than in a public issue.

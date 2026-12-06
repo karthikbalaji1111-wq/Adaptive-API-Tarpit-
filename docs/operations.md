@@ -1,0 +1,128 @@
+# Operations
+
+This is the runbook: how to deploy the tarpit, what to watch, what each
+alert means and what to do about it, and how to handle the routine jobs.
+
+## Deploying
+
+On AWS, deploy/terraform/aws builds everything: a VPC across three zones,
+an EKS Auto Mode cluster, Valkey on ElastiCache, MSK, Postgres on RDS, one
+ClickHouse server in the cluster unless you give it a ClickHouse Cloud
+DSN, and the Helm release itself. Copy terraform.tfvars.example to
+terraform.tfvars, fill it in, then:
+
+    terraform init
+    terraform apply
+    terraform output -raw admin_token
+
+Point your API's DNS at the proxy_hostname output, and create a tenant for
+it as described in the chart's notes.
+
+Anywhere else, install the chart from deploy/helm/tarpit and give it Redis,
+Kafka, ClickHouse and Postgres of your own. The values file explains every
+setting. Create the Secret yourself in production rather than passing
+credentials as values, and name it in secrets.existingSecret.
+
+Images are published to GHCR when a version tag is pushed. Pin
+image.tag to a version rather than following a moving tag.
+
+## Sizing
+
+One proxy core handles roughly 9,000 allowed requests a second, and more
+for blocked ones; see performance.md. The chart's autoscaler targets 65%
+CPU, which leaves room for a sudden attack while new pods start. Give each
+proxy memory for its tarpit pool: about 100 KiB per held connection, so the
+default cap of 10,000 needs about 1 GiB above normal use.
+
+Redis load grows with requests, not clients: one small Lua call per
+request. A single shard of a modern instance handles well over 100,000
+calls a second, and Redis Cluster spreads clients across more shards.
+
+ClickHouse load grows with stored events and with the scorer's window.
+The in-cluster single server is fine for a few thousand requests a second.
+Beyond that, use ClickHouse Cloud or a replicated cluster.
+
+## What to watch
+
+Every service serves Prometheus metrics on its admin port, and the chart
+can create a ServiceMonitor and the alert rules for the Prometheus
+Operator. deploy/grafana has a dashboard with one row per concern and a
+tenant selector. The numbers that matter most are the decision latency
+histogram, requests by action and rule, upstream errors, tarpit pool use,
+dropped events, the configuration version on each proxy, and scorer
+rounds.
+
+## Alerts and what to do
+
+TarpitStateStoreErrors means proxies cannot reach Redis. Requests are
+still served, but rate limits and risk scores are not applied, so the API
+is less protected until it is fixed. Check Redis health and failovers
+first, then the network path and security groups from the nodes. The
+tarpit_state_store_skipped gauge shows which proxies have set Redis aside;
+they go back to it on their own once a probe succeeds.
+
+TarpitUpstreamErrors means more than 5% of forwarded requests fail. This
+is almost always the protected API itself, not the tarpit. Compare with
+the API's own error rate. If only the proxy sees errors, check
+TARPIT_UPSTREAM_TIMEOUT and the network path to the upstream.
+
+TarpitPoolNearlyFull means the tarpit is holding nearly as many
+connections as it may. New tarpit decisions are answered with 429 while it
+is full, which is safe but less effective. A sustained attack is the usual
+cause. Scale the proxies out, or raise proxy.maxTarpitted together with the
+memory limit.
+
+TarpitEventsDropped means proxies cannot send events as fast as they make
+them, usually because Kafka is unavailable or slow. Requests are not
+affected, but the scorer sees less traffic and scores go stale. Check
+broker health and disk.
+
+TarpitProxiesOnDifferentConfig means proxies disagree on the bundle
+version for longer than a rollout should take. Look for proxies that
+cannot reach the control plane, or a control plane replica that cannot
+reach Postgres. A proxy keeps its last bundle while it is cut off, so this
+is a consistency problem, not an outage.
+
+TarpitScorerStalled means no scoring round has finished for ten minutes.
+Scores expire after fifteen minutes by default, after which risk rules stop
+matching. Check the scorer's logs, then ClickHouse. If every replica
+reports standby, a stale leader lock may be the cause; it expires on its
+own within three intervals.
+
+TarpitSlowDecisions means the 99th percentile decision time is over 10 ms.
+The usual cause is a slow Redis. Check Redis latency and CPU, and whether
+one shard is much busier than the others.
+
+## Routine jobs
+
+Upgrading is a rolling update. Proxies never drop below their full count
+during a rollout, stop taking new requests a few seconds before they shut
+down, and give requests in flight up to 25 seconds to finish. Database
+migrations run when the control plane and scorer start. Postgres
+migrations take an advisory lock and ClickHouse ones only create what is
+missing, so several replicas starting together is safe. Keep at most one version of
+difference between replicas during a rollout.
+
+Rotating the read token: add the new value to the Secret's read-token key
+and restart the control plane and then the proxies. Proxies that still
+hold the old token keep their last bundle until they restart, so traffic
+is never affected.
+
+Rotating the admin token works the same way, restarting only the control
+plane. Anything that used the old token must be updated.
+
+Rotating the deception secret changes every fake number and makes canaries
+planted before the change impossible to trace. Do it only when the secret
+has leaked, and keep a record of when it happened.
+
+Backups: RDS keeps 14 days of automated backups and snapshots on delete.
+ClickHouse holds traffic, which is useful but can be lost; back it up if
+you rely on it for investigations. Redis holds only short lived counters
+and scores and needs no backup.
+
+## Local tools
+
+make up and make seed start the full stack in Docker. make simulate plays
+people and bots through it and prints how each was treated. make loadtest
+measures the proxy on this machine. make chaos breaks each dependency in
+turn while traffic flows. make observe adds Prometheus, Grafana and Jaeger.

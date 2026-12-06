@@ -1,0 +1,149 @@
+# Control plane API
+
+The control plane serves a JSON API under /v1 and the dashboard everywhere
+else. The dashboard uses the same API as everyone else, so anything it can
+do, a script can do too.
+
+## Signing in
+
+There are four ways to call the API.
+
+A dashboard session comes from POST /v1/auth/login or from single sign-on.
+It is an HttpOnly cookie. Any request that changes something must also
+send the X-CSRF-Token header with the token returned at sign in.
+
+An API key belongs to one tenant and carries a role in it. Send it as
+Authorization: Bearer tp_... . Keys never need a CSRF token.
+
+The admin token, set with TARPIT_ADMIN_TOKEN, acts as a superadmin. Keep it
+for automation that manages tenants.
+
+The read token, set with TARPIT_READ_TOKEN, can only read the bundle. It is
+what the proxies use.
+
+## Roles
+
+Each person has one role in each tenant. From weakest to strongest:
+viewer can read the tenant, its policy and its traffic. Analyst can also
+read the audit log and look up canaries. Admin can also change the tenant,
+publish policies and manage API keys. Owner can also manage members.
+Superadmins can do everything in every tenant and are the only ones who
+can create tenants or manage users.
+
+A tenant the caller has no role in answers 404, so its existence is not
+revealed.
+
+## Errors
+
+Every error is JSON with one field, error, holding a plain message. The
+status codes mean:
+
+    400  the request is malformed
+    401  not signed in, or the token is wrong
+    403  signed in, but the role is too weak, or the CSRF token is missing
+    404  no such thing, or no access to it
+    409  it already exists, the host is taken by another tenant, or the
+         change would remove the tenant's last owner
+    412  the policy changed since the version given in If-Match
+    422  the request is well formed but the values are not valid
+    429  too many failed sign ins; wait and try again
+
+## Endpoints
+
+Authentication:
+
+    GET    /v1/auth/config                 which sign in methods are on
+    POST   /v1/auth/login                  {"email", "password"}
+    POST   /v1/auth/logout
+    GET    /v1/auth/me                     the caller, their tenants and roles
+    POST   /v1/auth/password               {"current_password", "new_password"}
+    GET    /v1/auth/oidc/login?next=/path  starts single sign-on
+    GET    /v1/auth/oidc/callback          where the identity provider returns
+
+Sign ins are limited to ten failures in fifteen minutes, per address and
+per account. Passwords must be 12 to 256 characters.
+
+Users, superadmin only:
+
+    GET    /v1/users
+    PATCH  /v1/users/{id}                  {"name", "disabled", "superadmin", "password"}
+
+Every field is optional. Disabling a user or changing their password ends
+all of their sessions. Nobody can disable or demote themselves.
+
+Tenants:
+
+    GET    /v1/tenants                     the tenants the caller can see
+    POST   /v1/tenants                     superadmin only
+    GET    /v1/tenants/{tenant}            viewer
+    PATCH  /v1/tenants/{tenant}            admin
+
+Creating a tenant takes {"id", "name", "hosts", "upstream",
+"owner_email"}. The id is a short slug. Hosts are the Host header values
+the tenant answers on, with an optional port; "*" matches every host no
+other tenant claims. A host can belong to one tenant only. The owner is invited by email and gets the owner role. PATCH takes
+any of name, hosts, upstream and disabled.
+
+Policies:
+
+    GET    /v1/tenants/{t}/policy                       viewer, returns an ETag
+    PUT    /v1/tenants/{t}/policy                       admin, send If-Match
+    POST   /v1/tenants/{t}/policy/validate              viewer, checks without saving
+    GET    /v1/tenants/{t}/policy/history?limit=50      viewer
+    GET    /v1/tenants/{t}/policy/versions/{version}    viewer
+    POST   /v1/tenants/{t}/policy/rollback              admin, {"version"}
+
+PUT publishes a new version. Send If-Match with the ETag from the last GET
+so that a change made by someone else in between is refused with 412
+instead of being overwritten. Rolling back publishes the old version
+again as a new one.
+
+Members and keys:
+
+    GET    /v1/tenants/{t}/members                      admin
+    PUT    /v1/tenants/{t}/members                      owner, {"email", "name", "role", "password"}
+    DELETE /v1/tenants/{t}/members/{user}               owner
+    GET    /v1/tenants/{t}/keys                         admin
+    POST   /v1/tenants/{t}/keys                         admin, {"name", "role", "expires_in"}
+    DELETE /v1/tenants/{t}/keys/{key}                   admin
+
+PUT on members adds a person or changes their role. The password is only
+used when the email belongs to nobody yet; otherwise the person keeps
+their own. A key can have any role up to admin, never stronger than the
+person who makes it, and expires_in is a duration such as 720h. The key
+itself is shown once, in the answer to POST, and only its hash is kept.
+
+Audit and canaries:
+
+    GET    /v1/tenants/{t}/audit?limit=100&before=ID    analyst
+    GET    /v1/tenants/{t}/canaries/{token}             analyst
+
+The audit log lists every change with who made it and when, newest first;
+page backwards with before. A canary lookup says which client received a
+planted record, from which address and when. Each lookup is itself
+written to the audit log.
+
+Traffic, when ClickHouse is configured:
+
+    GET    /v1/tenants/{t}/analytics/overview?window=1h          viewer
+    GET    /v1/tenants/{t}/analytics/clients?window=1h&limit=50  viewer
+    GET    /v1/tenants/{t}/analytics/clients/{client}?window=1h  viewer
+
+The window is a duration up to 168h. The overview has request counts by
+action over time and the busiest rules. Clients are listed riskiest first
+with their latest score and reasons. One client's view adds its recent
+requests and how its score moved.
+
+Bundle, for proxies and superadmins:
+
+    GET    /v1/bundle
+    GET    /v1/bundle/watch?after=VERSION&timeout=30s
+
+watch answers as soon as a bundle newer than after exists, or with 204
+when the timeout passes first. The timeout can be up to 60s.
+
+## Limits
+
+List endpoints take limit from 1 to 500. Request bodies are capped in
+size, and unknown JSON fields are refused so that a typo is reported
+rather than ignored.
