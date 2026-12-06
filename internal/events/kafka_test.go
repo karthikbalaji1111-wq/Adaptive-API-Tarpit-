@@ -1,0 +1,105 @@
+package events
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/twmb/franz-go/pkg/kfake"
+	"github.com/twmb/franz-go/pkg/kgo"
+)
+
+func TestEventJSON(t *testing.T) {
+	e := Event{Time: time.Date(2026, 3, 4, 5, 6, 7, 890_000_000, time.UTC), ClientID: "c", Status: 200}
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, `"ts":"2026-03-04 05:06:07.890"`) || strings.Count(s, `"ts"`) != 1 {
+		t.Fatalf("bad time encoding: %s", s)
+	}
+	if !strings.Contains(s, `"client_id":"c"`) || !strings.Contains(s, `"status":200`) {
+		t.Fatalf("fields missing: %s", s)
+	}
+}
+
+func TestKafkaDeliversEvents(t *testing.T) {
+	cluster, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "events"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cluster.Close()
+
+	reg := prometheus.NewRegistry()
+	k, err := NewKafka(KafkaConfig{Brokers: cluster.ListenAddrs(), Topic: "events", Linger: time.Millisecond, Registry: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = k.Run(ctx); close(done) }()
+
+	for i := 0; i < 20; i++ {
+		k.Emit(Event{Time: time.Now(), ClientID: "client-1", Path: "/p", Status: 200})
+	}
+	cancel()
+	<-done
+
+	if n := testutil.ToFloat64(k.sent); n != 20 {
+		t.Fatalf("sent = %v", n)
+	}
+
+	consumer, err := kgo.NewClient(kgo.SeedBrokers(cluster.ListenAddrs()...), kgo.ConsumeTopics("events"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer consumer.Close()
+	readCtx, readCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer readCancel()
+
+	got := 0
+	for got < 20 {
+		fetches := consumer.PollFetches(readCtx)
+		if readCtx.Err() != nil {
+			t.Fatalf("only read %d events", got)
+		}
+		fetches.EachRecord(func(r *kgo.Record) {
+			if string(r.Key) != "client-1" {
+				t.Errorf("record key = %q", r.Key)
+			}
+			got++
+		})
+	}
+}
+
+func TestKafkaDropsWhenBufferFull(t *testing.T) {
+	// Point at a broker that does not exist, so nothing ever leaves.
+	k, err := NewKafka(KafkaConfig{Brokers: []string{"127.0.0.1:1"}, Topic: "events", Buffer: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.client.Close()
+
+	start := time.Now()
+	for i := 0; i < 50; i++ {
+		k.Emit(Event{ClientID: "c"})
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("Emit must not block when the buffer is full")
+	}
+	// A few records can be in flight outside the buffer, so allow some slack.
+	if n := testutil.ToFloat64(k.dropped.WithLabelValues("buffer_full")); n < 35 {
+		t.Fatalf("dropped = %v, want at least 35", n)
+	}
+}
+
+func TestNewKafkaValidates(t *testing.T) {
+	if _, err := NewKafka(KafkaConfig{}); err == nil {
+		t.Fatal("expected an error")
+	}
+}

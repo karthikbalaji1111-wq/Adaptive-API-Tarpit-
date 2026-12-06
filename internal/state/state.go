@@ -9,11 +9,25 @@ import (
 	"time"
 )
 
-// Store records requests and reports request rates.
+// Observation is what the store knows about a client right now.
+type Observation struct {
+	// Rate is requests per minute, counting the current request.
+	Rate float64
+
+	// RiskScore is the latest score from the scoring service, from 0 for
+	// clearly human to 100 for clearly a bot. Zero when there is none.
+	RiskScore float64
+}
+
+// Store records requests and reports what is known about each client.
 type Store interface {
-	// Hit records one request from the client and returns how many
-	// requests per minute the client is now sending, this one included.
-	Hit(ctx context.Context, clientID string, now time.Time) (float64, error)
+	// Hit records one request from the client and returns its current
+	// rate and risk score, in a single round trip.
+	Hit(ctx context.Context, clientID string, now time.Time) (Observation, error)
+
+	// SetScores saves risk scores from the scoring service. Scores expire
+	// after ttl, so a client the scorer stops seeing goes back to zero.
+	SetScores(ctx context.Context, scores map[string]float64, ttl time.Duration) error
 
 	// Ping checks that the store can be reached.
 	Ping(ctx context.Context) error

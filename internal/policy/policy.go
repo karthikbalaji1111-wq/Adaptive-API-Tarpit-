@@ -124,6 +124,10 @@ type Match struct {
 	// MinRequestsPerMinute matches clients that are already sending at
 	// least this many requests per minute.
 	MinRequestsPerMinute int `json:"min_requests_per_minute,omitempty"`
+
+	// MinRiskScore matches clients the scoring service rates at least
+	// this high, on a scale from 0 to 100.
+	MinRiskScore float64 `json:"min_risk_score,omitempty"`
 }
 
 // Limits that keep a bad policy from hurting the proxy.
@@ -237,6 +241,9 @@ func (r *Rule) validate() []error {
 	}
 	if m.MinRequestsPerMinute < 0 {
 		errs = append(errs, errors.New("min_requests_per_minute must not be negative"))
+	}
+	if m.MinRiskScore < 0 || m.MinRiskScore > 100 {
+		errs = append(errs, errors.New("min_risk_score must be between 0 and 100"))
 	}
 	return errs
 }

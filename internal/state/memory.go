@@ -18,6 +18,12 @@ type Memory struct {
 type memoryShard struct {
 	mu      sync.Mutex
 	clients map[string]*counter
+	scores  map[string]score
+}
+
+type score struct {
+	value   float64
+	expires time.Time
 }
 
 type counter struct {
@@ -31,12 +37,13 @@ func NewMemory() *Memory {
 	m := &Memory{seed: maphash.MakeSeed()}
 	for i := range m.shards {
 		m.shards[i].clients = make(map[string]*counter)
+		m.shards[i].scores = make(map[string]score)
 	}
 	return m
 }
 
 // Hit implements Store.
-func (m *Memory) Hit(_ context.Context, clientID string, now time.Time) (float64, error) {
+func (m *Memory) Hit(_ context.Context, clientID string, now time.Time) (Observation, error) {
 	s := m.shard(clientID)
 	b := bucketOf(now)
 
@@ -49,9 +56,26 @@ func (m *Memory) Hit(_ context.Context, clientID string, now time.Time) (float64
 	c.roll(b)
 	c.curr++
 	prev, curr := c.prev, c.curr
+	sc := s.scores[clientID]
 	s.mu.Unlock()
 
-	return slidingRate(prev, curr, now), nil
+	obs := Observation{Rate: slidingRate(prev, curr, now)}
+	if now.Before(sc.expires) {
+		obs.RiskScore = sc.value
+	}
+	return obs, nil
+}
+
+// SetScores implements Store.
+func (m *Memory) SetScores(_ context.Context, scores map[string]float64, ttl time.Duration) error {
+	expires := time.Now().Add(ttl)
+	for id, v := range scores {
+		s := m.shard(id)
+		s.mu.Lock()
+		s.scores[id] = score{value: v, expires: expires}
+		s.mu.Unlock()
+	}
+	return nil
 }
 
 // Ping implements Store. Memory is always reachable.
@@ -67,6 +91,11 @@ func (m *Memory) Sweep(now time.Time) {
 		for id, c := range s.clients {
 			if b-c.bucket >= 2 {
 				delete(s.clients, id)
+			}
+		}
+		for id, sc := range s.scores {
+			if !now.Before(sc.expires) {
+				delete(s.scores, id)
 			}
 		}
 		s.mu.Unlock()

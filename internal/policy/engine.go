@@ -20,6 +20,9 @@ type Request struct {
 	// RequestsPerMinute is how fast this client has been sending requests,
 	// counted across every proxy in the cluster.
 	RequestsPerMinute float64
+
+	// RiskScore is the scoring service's view of this client, 0 to 100.
+	RiskScore float64
 }
 
 // Decision is the result of evaluating a request.
@@ -56,6 +59,7 @@ type compiledRule struct {
 	prefixes       []netip.Prefix
 	missingHeaders []string
 	minRPM         float64
+	minRisk        float64
 }
 
 // Compile checks the policy and turns it into an Engine.
@@ -77,6 +81,7 @@ func Compile(p *Policy) (*Engine, error) {
 			tarpit:     copyTarpit(r.Tarpit),
 			pathPrefix: r.Match.PathPrefix,
 			minRPM:     float64(r.Match.MinRequestsPerMinute),
+			minRisk:    r.Match.MinRiskScore,
 		}
 		if len(r.Match.Methods) > 0 {
 			cr.methods = make(map[string]struct{}, len(r.Match.Methods))
@@ -102,14 +107,16 @@ func Compile(p *Policy) (*Engine, error) {
 // Version reports which policy version this engine was built from.
 func (e *Engine) Version() int64 { return e.version }
 
-// NeedsRate reports whether any rule or limit depends on the client's
-// request rate. When it does not, the proxy can skip the shared state lookup.
-func (e *Engine) NeedsRate() bool {
+// NeedsState reports whether any rule depends on the client's request
+// rate or risk score. When none does, the proxy can skip the shared state
+// lookup and keep a network round trip off the request path.
+func (e *Engine) NeedsState() bool {
 	if e.defaultRateLimit > 0 {
 		return true
 	}
 	for i := range e.rules {
-		if e.rules[i].minRPM > 0 || e.rules[i].action == ActionThrottle {
+		r := &e.rules[i]
+		if r.minRPM > 0 || r.minRisk > 0 || r.action == ActionThrottle {
 			return true
 		}
 	}
@@ -142,6 +149,9 @@ func (r *compiledRule) matches(req *Request) bool {
 		}
 	}
 	if r.minRPM > 0 && req.RequestsPerMinute < r.minRPM {
+		return false
+	}
+	if r.minRisk > 0 && req.RiskScore < r.minRisk {
 		return false
 	}
 	for _, h := range r.missingHeaders {

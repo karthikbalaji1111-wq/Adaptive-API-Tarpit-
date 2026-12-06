@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/events"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policysync"
@@ -41,8 +43,11 @@ type harness struct {
 
 type brokenStore struct{}
 
-func (brokenStore) Hit(context.Context, string, time.Time) (float64, error) {
-	return 0, errors.New("connection refused")
+func (brokenStore) Hit(context.Context, string, time.Time) (state.Observation, error) {
+	return state.Observation{}, errors.New("connection refused")
+}
+func (brokenStore) SetScores(context.Context, map[string]float64, time.Duration) error {
+	return errors.New("connection refused")
 }
 func (brokenStore) Ping(context.Context) error { return errors.New("down") }
 
@@ -362,5 +367,66 @@ func TestDeceiveWithoutDeceiverBlocks(t *testing.T) {
 	h.proxy.cfg.Policies = policysync.NewHolder(eng)
 	if rec := h.do("/x", "Mozilla/5.0", nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("got %d", rec.Code)
+	}
+}
+
+// eventCollector keeps every event in memory.
+type eventCollector struct {
+	mu  sync.Mutex
+	got []events.Event
+}
+
+func (c *eventCollector) Emit(e events.Event) {
+	c.mu.Lock()
+	c.got = append(c.got, e)
+	c.mu.Unlock()
+}
+
+func TestEventsDescribeEachRequest(t *testing.T) {
+	h := newHarness(t, state.NewMemory(), true)
+	col := &eventCollector{}
+	h.proxy.cfg.Events = col
+	h.proxy.cfg.ProxyID = "proxy-1"
+
+	h.do("/products", "Mozilla/5.0", http.Header{"Referer": {"https://shop.example"}})
+	<-h.seen
+	h.do("/products", "Scrapy/2.11", nil)
+
+	if len(col.got) != 2 {
+		t.Fatalf("got %d events", len(col.got))
+	}
+	ok, blocked := col.got[0], col.got[1]
+	if ok.Action != "allow" || ok.Status != http.StatusOK || ok.BytesOut != int64(len(`{"ok":true}`)) || !ok.Referer || ok.ProxyID != "proxy-1" {
+		t.Fatalf("allowed event: %+v", ok)
+	}
+	if blocked.Action != "block" || blocked.Rule != "bots" || blocked.Status != http.StatusForbidden || blocked.ClientID == ok.ClientID {
+		t.Fatalf("blocked event: %+v", blocked)
+	}
+	if ok.PolicyVersion != 1 || ok.IP != "203.0.113.9" || ok.Time.IsZero() {
+		t.Fatalf("missing fields: %+v", ok)
+	}
+}
+
+func TestRiskScoreDrivesDecision(t *testing.T) {
+	store := state.NewMemory()
+	h := newHarness(t, store, true)
+	p, _ := policy.Parse([]byte(`{"version":5,"rules":[{"id":"risky","match":{"min_risk_score":80},"action":"block"}]}`))
+	eng, _ := policy.Compile(p)
+	h.proxy.cfg.Policies = policysync.NewHolder(eng)
+	col := &eventCollector{}
+	h.proxy.cfg.Events = col
+
+	if rec := h.do("/x", "Mozilla/5.0", nil); rec.Code != http.StatusOK {
+		t.Fatalf("before score: %d", rec.Code)
+	}
+	<-h.seen
+	clientID := col.got[0].ClientID
+	_ = store.SetScores(context.Background(), map[string]float64{clientID: 92}, time.Hour)
+
+	if rec := h.do("/x", "Mozilla/5.0", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("after score: %d", rec.Code)
+	}
+	if col.got[1].RiskScore != 92 {
+		t.Fatalf("event risk = %v", col.got[1].RiskScore)
 	}
 }

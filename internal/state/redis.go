@@ -22,36 +22,73 @@ func NewRedis(client redis.UniversalClient, prefix string) *Redis {
 	return &Redis{client: client, prefix: prefix}
 }
 
-// hitScript bumps this minute's counter and reads last minute's in one
-// round trip. Both keys carry the same {hash tag}, so in Redis Cluster
-// they always live on the same node and the script stays legal.
+// hitScript bumps this minute's counter, reads last minute's, and reads
+// the risk score, all in one round trip. Every key carries the same
+// {hash tag}, so in Redis Cluster they live on the same node and the
+// script stays legal. The score comes back as a string because Redis
+// turns Lua numbers into integers.
 var hitScript = redis.NewScript(`
 local curr = redis.call('INCR', KEYS[1])
 if curr == 1 then
   redis.call('PEXPIRE', KEYS[1], ARGV[1])
 end
 local prev = redis.call('GET', KEYS[2])
-return {curr, tonumber(prev) or 0}
+local score = redis.call('GET', KEYS[3])
+return {curr, tonumber(prev) or 0, score or "0"}
 `)
 
 // Hit implements Store.
-func (r *Redis) Hit(ctx context.Context, clientID string, now time.Time) (float64, error) {
+func (r *Redis) Hit(ctx context.Context, clientID string, now time.Time) (Observation, error) {
 	b := bucketOf(now)
 	base := r.prefix + "rate:{" + clientID + "}:"
-	keys := []string{base + strconv.FormatInt(b, 10), base + strconv.FormatInt(b-1, 10)}
+	keys := []string{
+		base + strconv.FormatInt(b, 10),
+		base + strconv.FormatInt(b-1, 10),
+		r.scoreKey(clientID),
+	}
 
 	// Keep each bucket for two windows so it is still there to be read as
 	// "last minute" during the next one.
 	ttl := strconv.FormatInt((2 * window).Milliseconds(), 10)
 
-	res, err := hitScript.Run(ctx, r.client, keys, ttl).Int64Slice()
+	res, err := hitScript.Run(ctx, r.client, keys, ttl).Slice()
 	if err != nil {
-		return 0, fmt.Errorf("redis hit: %w", err)
+		return Observation{}, fmt.Errorf("redis hit: %w", err)
 	}
-	if len(res) != 2 {
-		return 0, fmt.Errorf("redis hit: unexpected reply length %d", len(res))
+	if len(res) != 3 {
+		return Observation{}, fmt.Errorf("redis hit: unexpected reply length %d", len(res))
 	}
-	return slidingRate(res[1], res[0], now), nil
+	curr, ok1 := res[0].(int64)
+	prev, ok2 := res[1].(int64)
+	raw, ok3 := res[2].(string)
+	if !ok1 || !ok2 || !ok3 {
+		return Observation{}, fmt.Errorf("redis hit: unexpected reply %v", res)
+	}
+	score, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		score = 0
+	}
+	return Observation{Rate: slidingRate(prev, curr, now), RiskScore: score}, nil
+}
+
+// SetScores implements Store. Scores are written in one pipeline. In
+// Redis Cluster the client splits the pipeline by node for us.
+func (r *Redis) SetScores(ctx context.Context, scores map[string]float64, ttl time.Duration) error {
+	if len(scores) == 0 {
+		return nil
+	}
+	pipe := r.client.Pipeline()
+	for id, v := range scores {
+		pipe.Set(ctx, r.scoreKey(id), strconv.FormatFloat(v, 'f', 2, 64), ttl)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return fmt.Errorf("redis set scores: %w", err)
+	}
+	return nil
+}
+
+func (r *Redis) scoreKey(clientID string) string {
+	return r.prefix + "score:{" + clientID + "}"
 }
 
 // Ping implements Store.

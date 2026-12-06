@@ -15,7 +15,8 @@ const samplePolicy = `{
     {"id": "known-bots", "match": {"user_agent_regex": "(?i)(curl|python-requests|scrapy)"}, "action": "block"},
     {"id": "no-accept", "match": {"missing_headers": ["accept"]}, "action": "block"},
     {"id": "search", "match": {"path_prefix": "/api/search", "methods": ["GET"]}, "action": "throttle", "rate_limit_per_minute": 30},
-    {"id": "too-fast", "match": {"min_requests_per_minute": 300}, "action": "block"}
+    {"id": "too-fast", "match": {"min_requests_per_minute": 300}, "action": "block"},
+    {"id": "risky", "match": {"min_risk_score": 85}, "action": "deceive"}
   ]
 }`
 
@@ -70,6 +71,8 @@ func TestEvaluate(t *testing.T) {
 			r.Method = http.MethodPost
 		}, want: ActionThrottle, wantRate: 600},
 		{name: "fast client is blocked", change: func(r *Request) { r.RequestsPerMinute = 450 }, wantRule: "too-fast", want: ActionBlock},
+		{name: "risky client is deceived", change: func(r *Request) { r.RiskScore = 91 }, wantRule: "risky", want: ActionDeceive},
+		{name: "slightly odd client is not", change: func(r *Request) { r.RiskScore = 60 }, want: ActionThrottle, wantRate: 600},
 		{name: "unknown client ip skips cidr rules", change: func(r *Request) { r.ClientIP = netip.Addr{} }, want: ActionThrottle, wantRate: 600},
 	}
 	for _, tt := range tests {
@@ -106,18 +109,22 @@ func TestEmptyPolicyAllowsEverything(t *testing.T) {
 	if got := e.Evaluate(browserRequest()); got.Action != ActionAllow {
 		t.Fatalf("got %+v", got)
 	}
-	if e.NeedsRate() {
-		t.Fatal("empty policy should not need rate lookups")
+	if e.NeedsState() {
+		t.Fatal("empty policy should not need state lookups")
 	}
 }
 
 func TestNeedsRate(t *testing.T) {
-	if !mustEngine(t, samplePolicy).NeedsRate() {
+	if !mustEngine(t, samplePolicy).NeedsState() {
 		t.Fatal("sample policy uses rates")
 	}
 	e := mustEngine(t, `{"rules":[{"id":"a","match":{"path_prefix":"/x"},"action":"block"}]}`)
-	if e.NeedsRate() {
-		t.Fatal("block-only policy should not need rates")
+	if e.NeedsState() {
+		t.Fatal("block-only policy should not need state")
+	}
+	e = mustEngine(t, `{"rules":[{"id":"a","match":{"min_risk_score":80},"action":"block"}]}`)
+	if !e.NeedsState() {
+		t.Fatal("score rules need state")
 	}
 }
 
@@ -144,6 +151,7 @@ func TestParseRejectsBadPolicies(t *testing.T) {
 		{"tarpit too long", `{"rules":[{"id":"a","action":"tarpit","tarpit":{"delay_ms":1,"max_seconds":9999}}]}`, "max_seconds"},
 		{"tarpit rate too low", `{"rules":[{"id":"a","action":"tarpit","tarpit":{"bytes_per_second":1,"max_seconds":5}}]}`, "bytes_per_second"},
 		{"tarpit delay past cap", `{"rules":[{"id":"a","action":"tarpit","tarpit":{"delay_ms":6000,"max_seconds":5}}]}`, "longer than"},
+		{"risk out of range", `{"rules":[{"id":"a","action":"block","match":{"min_risk_score":101}}]}`, "min_risk_score"},
 		{"negative default", `{"default_rate_limit_per_minute": -1}`, "must not be negative"},
 	}
 	for _, tt := range tests {

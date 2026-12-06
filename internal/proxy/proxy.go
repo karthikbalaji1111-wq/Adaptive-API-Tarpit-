@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/events"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
@@ -69,6 +70,12 @@ type Config struct {
 	// Bigger bodies are dropped rather than passed through for real.
 	MaxDeceiveBytes int64
 
+	// Events receives a record of every request. Defaults to discarding.
+	Events events.Sink
+
+	// ProxyID names this proxy in events, usually the pod or host name.
+	ProxyID string
+
 	Transport http.RoundTripper
 	Logger    *slog.Logger
 	Metrics   *Metrics
@@ -108,6 +115,9 @@ func New(cfg Config) (*Proxy, error) {
 	}
 	if cfg.Transport == nil {
 		cfg.Transport = NewTransport(30 * time.Second)
+	}
+	if cfg.Events == nil {
+		cfg.Events = events.Discard{}
 	}
 	if cfg.Tarpits == nil {
 		cfg.Tarpits = tarpit.NewPool(10_000)
@@ -161,6 +171,29 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fp := p.cfg.Fingerprints.Build(r)
 	engine := p.cfg.Policies.Current()
 
+	// Record what happened once the response is finished, whatever path
+	// the request took. The recorder also catches the status code.
+	rec := &statusRecorder{ResponseWriter: w}
+	ev := events.Event{
+		Time:          start,
+		ProxyID:       p.cfg.ProxyID,
+		ClientID:      fp.ClientID,
+		IP:            fp.IP.String(),
+		Method:        r.Method,
+		Path:          r.URL.Path,
+		UserAgent:     fp.UserAgent,
+		TLSHash:       fp.TLS,
+		HeaderShape:   fp.Headers,
+		Referer:       r.Header.Get("Referer") != "",
+		PolicyVersion: engine.Version(),
+	}
+	defer func() {
+		ev.Status = rec.status()
+		ev.BytesOut = rec.bytes
+		ev.DurationMS = float64(p.cfg.Now().Sub(start).Microseconds()) / 1000
+		p.cfg.Events.Emit(ev)
+	}()
+
 	req := policy.Request{
 		Method:    r.Method,
 		Path:      r.URL.Path,
@@ -169,28 +202,33 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ClientIP:  fp.IP,
 	}
 
-	// Only touch the shared store when the policy actually uses rates.
+	// Only touch the shared store when the policy uses rates or scores.
 	// This keeps a network round trip off the hot path when it is not needed.
 	rateKnown := true
-	if engine.NeedsRate() {
-		rate, err := p.hit(r.Context(), fp.ClientID, start)
+	if engine.NeedsState() {
+		obs, err := p.hit(r.Context(), fp.ClientID, start)
 		if err != nil {
 			p.cfg.Metrics.storeErrors.Inc()
 			p.cfg.Logger.Warn("state store unavailable", "err", err, "fail_open", p.cfg.FailOpen)
 			if !p.cfg.FailOpen {
-				p.finish(start, "unavailable", "")
-				writeJSONError(w, http.StatusServiceUnavailable, "service temporarily unavailable")
+				ev.Action = "unavailable"
+				p.finish(start, ev.Action, "")
+				writeJSONError(rec, http.StatusServiceUnavailable, "service temporarily unavailable")
 				return
 			}
 			rateKnown = false
 		}
-		req.RequestsPerMinute = rate
+		req.RequestsPerMinute = obs.Rate
+		req.RiskScore = obs.RiskScore
 	}
+	ev.RatePerMinute = req.RequestsPerMinute
+	ev.RiskScore = req.RiskScore
 
 	d := engine.Evaluate(&req)
+	ev.Rule = d.RuleID
 	logger := p.cfg.Logger.With(
 		"client_id", fp.ClientID,
-		"ip", fp.IP.String(),
+		"ip", ev.IP,
 		"method", r.Method,
 		"path", r.URL.Path,
 		"rule", d.RuleID,
@@ -204,15 +242,17 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case d.Action == policy.ActionBlock:
-		p.finish(start, "block", d.RuleID)
+		ev.Action = "block"
+		p.finish(start, ev.Action, d.RuleID)
 		logger.Info("request blocked")
-		writeJSONError(w, http.StatusForbidden, "forbidden")
+		writeJSONError(rec, http.StatusForbidden, "forbidden")
 		return
 
 	case d.Action == policy.ActionThrottle && rateKnown && req.RequestsPerMinute > float64(d.RateLimit):
-		p.finish(start, "throttle", d.RuleID)
+		ev.Action = "throttle"
+		p.finish(start, ev.Action, d.RuleID)
 		logger.Info("request throttled", "rate", req.RequestsPerMinute, "limit", d.RateLimit)
-		p.tooManyRequests(w, start)
+		p.tooManyRequests(rec, start)
 		return
 	}
 
@@ -221,34 +261,37 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if d.Tarpit != nil {
 		release, ok := p.cfg.Tarpits.TryAcquire()
 		if !ok {
+			ev.Action = "throttle"
 			p.cfg.Metrics.tarpitOverflow.Inc()
-			p.finish(start, "throttle", d.RuleID)
+			p.finish(start, ev.Action, d.RuleID)
 			logger.Warn("tarpit pool full, answering 429 instead")
-			p.tooManyRequests(w, start)
+			p.tooManyRequests(rec, start)
 			return
 		}
 		defer release()
 	}
 
-	p.finish(start, string(d.Action), d.RuleID)
-	logger.Debug("request forwarded", "action", d.Action, "rate", req.RequestsPerMinute)
+	ev.Action = string(d.Action)
+	p.finish(start, ev.Action, d.RuleID)
+	logger.Debug("request forwarded", "action", d.Action, "rate", req.RequestsPerMinute, "risk", req.RiskScore)
 
 	if d.Action == policy.ActionDeceive {
 		r = r.WithContext(withDeceive(r.Context(), deceiveInfo{
 			clientID: fp.ClientID,
-			ip:       fp.IP.String(),
+			ip:       ev.IP,
 			route:    r.URL.Path,
 		}))
 		// Ask for a plain body so it can be rewritten.
 		r.Header.Set("Accept-Encoding", "identity")
 	}
 
+	var out http.ResponseWriter = rec
 	if d.Tarpit != nil {
 		deadline := p.cfg.Now().Add(time.Duration(d.Tarpit.MaxSeconds) * time.Second)
 		if err := tarpit.Sleep(r.Context(), time.Duration(d.Tarpit.DelayMS)*time.Millisecond); err != nil {
 			return
 		}
-		w = tarpit.NewWriter(r.Context(), w, d.Tarpit.BytesPerSecond, deadline)
+		out = tarpit.NewWriter(r.Context(), rec, d.Tarpit.BytesPerSecond, deadline)
 	}
 
 	stripInternalHeaders(r.Header)
@@ -257,7 +300,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if d.RuleID != "" {
 		r.Header.Set(HeaderRule, d.RuleID)
 	}
-	p.forward.ServeHTTP(w, r)
+	p.forward.ServeHTTP(out, r)
 }
 
 func (p *Proxy) tooManyRequests(w http.ResponseWriter, now time.Time) {
@@ -265,7 +308,7 @@ func (p *Proxy) tooManyRequests(w http.ResponseWriter, now time.Time) {
 	writeJSONError(w, http.StatusTooManyRequests, "too many requests")
 }
 
-func (p *Proxy) hit(ctx context.Context, clientID string, now time.Time) (float64, error) {
+func (p *Proxy) hit(ctx context.Context, clientID string, now time.Time) (state.Observation, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.StoreTimeout)
 	defer cancel()
 	return p.cfg.Store.Hit(ctx, clientID, now)

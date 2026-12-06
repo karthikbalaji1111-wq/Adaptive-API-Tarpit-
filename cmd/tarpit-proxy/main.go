@@ -22,6 +22,7 @@ import (
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/events"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policysync"
@@ -47,6 +48,10 @@ type settings struct {
 	redisPrefix   string
 	stateTimeout  time.Duration
 	failOpen      bool
+
+	kafkaBrokers []string
+	kafkaTopic   string
+	proxyID      string
 
 	deceptionSecret string
 	maxTarpitted    int
@@ -74,6 +79,9 @@ func loadSettings(env *config.Env) (*settings, error) {
 		redisPrefix:     env.String("TARPIT_REDIS_PREFIX", "tarpit:"),
 		stateTimeout:    env.Duration("TARPIT_STATE_TIMEOUT", 50*time.Millisecond),
 		failOpen:        env.Bool("TARPIT_FAIL_OPEN", true),
+		kafkaBrokers:    env.List("TARPIT_KAFKA_BROKERS"),
+		kafkaTopic:      env.String("TARPIT_KAFKA_TOPIC", "tarpit.requests"),
+		proxyID:         env.String("TARPIT_PROXY_ID", hostname()),
 		deceptionSecret: env.String("TARPIT_DECEPTION_SECRET", ""),
 		maxTarpitted:    env.Int("TARPIT_MAX_TARPITTED", 10_000),
 		adminAPIToken:   env.String("TARPIT_ADMIN_API_TOKEN", ""),
@@ -174,6 +182,23 @@ func run() error {
 		tlsRec = fingerprint.NewTLSRecorder()
 	}
 
+	var sink events.Sink = events.Discard{}
+	var eventRunner events.Runner
+	if len(cfg.kafkaBrokers) > 0 {
+		k, err := events.NewKafka(events.KafkaConfig{
+			Brokers:  cfg.kafkaBrokers,
+			Topic:    cfg.kafkaTopic,
+			Logger:   log,
+			Registry: reg,
+		})
+		if err != nil {
+			return err
+		}
+		sink, eventRunner = k, k
+	} else {
+		log.Warn("no TARPIT_KAFKA_BROKERS set, request events are not recorded")
+	}
+
 	handler, err := proxy.New(proxy.Config{
 		Upstream:     cfg.upstream,
 		PreserveHost: cfg.preserveHost,
@@ -185,6 +210,8 @@ func run() error {
 		Tarpits:      tarpit.NewPool(cfg.maxTarpitted),
 		Deceiver:     deceiver,
 		Canaries:     canaries,
+		Events:       sink,
+		ProxyID:      cfg.proxyID,
 		Transport:    proxy.NewTransport(cfg.upstreamTimeout),
 		Logger:       log,
 		Metrics:      proxy.NewMetrics(reg),
@@ -230,6 +257,9 @@ func run() error {
 	g.Go(func() error {
 		return telemetry.Serve(ctx, admin, 5*time.Second, admin.ListenAndServe)
 	})
+	if eventRunner != nil {
+		g.Go(func() error { return eventRunner.Run(ctx) })
+	}
 	if cfg.controlURL != "" {
 		client, err := policysync.NewClient(cfg.controlURL, cfg.controlToken, holder, log)
 		if err != nil {
@@ -244,6 +274,14 @@ func run() error {
 	err = g.Wait()
 	log.Info("proxy stopped")
 	return err
+}
+
+func hostname() string {
+	h, err := os.Hostname()
+	if err != nil {
+		return "proxy"
+	}
+	return h
 }
 
 // newStores picks Redis when addresses are given, and memory otherwise.

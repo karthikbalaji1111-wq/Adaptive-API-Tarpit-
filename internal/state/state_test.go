@@ -41,16 +41,16 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 
 	t.Run("counts within a window", func(t *testing.T) {
 		s := newStore(t)
-		var rate float64
+		var obs Observation
 		for i := 0; i < 5; i++ {
 			var err error
-			rate, err = s.Hit(ctx, "a", start.Add(time.Duration(i)*time.Second))
+			obs, err = s.Hit(ctx, "a", start.Add(time.Duration(i)*time.Second))
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
-		if rate != 5 {
-			t.Fatalf("got %v, want 5", rate)
+		if obs.Rate != 5 || obs.RiskScore != 0 {
+			t.Fatalf("got %+v, want rate 5 and no score", obs)
 		}
 	})
 
@@ -58,9 +58,9 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 		s := newStore(t)
 		_, _ = s.Hit(ctx, "a", start)
 		_, _ = s.Hit(ctx, "a", start)
-		rate, err := s.Hit(ctx, "b", start)
-		if err != nil || rate != 1 {
-			t.Fatalf("got %v, %v", rate, err)
+		obs, err := s.Hit(ctx, "b", start)
+		if err != nil || obs.Rate != 1 {
+			t.Fatalf("got %v, %v", obs, err)
 		}
 	})
 
@@ -70,12 +70,12 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 			_, _ = s.Hit(ctx, "a", start.Add(10*time.Second))
 		}
 		// Half way through the next minute, 10 old requests count as 5.
-		rate, err := s.Hit(ctx, "a", start.Add(90*time.Second))
+		obs, err := s.Hit(ctx, "a", start.Add(90*time.Second))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if math.Abs(rate-6) > 0.01 {
-			t.Fatalf("got %v, want 6", rate)
+		if math.Abs(obs.Rate-6) > 0.01 {
+			t.Fatalf("got %v, want 6", obs.Rate)
 		}
 	})
 
@@ -84,9 +84,9 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 		for i := 0; i < 10; i++ {
 			_, _ = s.Hit(ctx, "a", start)
 		}
-		rate, err := s.Hit(ctx, "a", start.Add(3*time.Minute))
-		if err != nil || rate != 1 {
-			t.Fatalf("got %v, %v", rate, err)
+		obs, err := s.Hit(ctx, "a", start.Add(3*time.Minute))
+		if err != nil || obs.Rate != 1 {
+			t.Fatalf("got %v, %v", obs, err)
 		}
 	})
 
@@ -106,9 +106,27 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 			}()
 		}
 		wg.Wait()
-		rate, _ := s.Hit(ctx, "shared", start)
-		if rate != 401 {
-			t.Fatalf("got %v, want 401", rate)
+		obs, _ := s.Hit(ctx, "shared", start)
+		if obs.Rate != 401 {
+			t.Fatalf("got %v, want 401", obs.Rate)
+		}
+	})
+
+	t.Run("scores come back with hits", func(t *testing.T) {
+		s := newStore(t)
+		if err := s.SetScores(ctx, map[string]float64{"bot": 87.5, "human": 3}, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetScores(ctx, nil, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		obs, err := s.Hit(ctx, "bot", time.Now())
+		if err != nil || obs.RiskScore != 87.5 {
+			t.Fatalf("got %+v, %v", obs, err)
+		}
+		obs, _ = s.Hit(ctx, "nobody", time.Now())
+		if obs.RiskScore != 0 {
+			t.Fatalf("unknown client should score 0, got %v", obs.RiskScore)
 		}
 	})
 
