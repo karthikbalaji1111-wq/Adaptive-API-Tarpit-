@@ -1,6 +1,7 @@
 # Local stack: two proxies behind one control plane, sharing Redis, with
 # events flowing through Redpanda into ClickHouse and back out as scores.
 # Start it with: make up, then make seed to add a demo tenant.
+# make observe also starts Prometheus, Grafana and Jaeger.
 #
 # Every secret here is a throwaway default for local use. Set the
 # variables to real values anywhere else.
@@ -16,6 +17,10 @@ x-proxy: &proxy
     TARPIT_DECEPTION_SECRET: ${TARPIT_DECEPTION_SECRET:-local-deception-secret-change-me-0123456789}
     TARPIT_ADMIN_API_TOKEN: ${TARPIT_ADMIN_API_TOKEN:-local-proxy-admin-token}
     TARPIT_LOG_LEVEL: info
+    # Tracing is off unless an OTLP endpoint is given; make observe sets it.
+    OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_traceidratio}
+    OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-0.1}
   depends_on:
     redis: { condition: service_healthy }
     control: { condition: service_started }
@@ -44,6 +49,7 @@ services:
       TARPIT_CLICKHOUSE_DSN: clickhouse://tarpit:tarpit@clickhouse:9000/tarpit
       # The local stack is served over plain HTTP.
       TARPIT_INSECURE_COOKIES: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports: ["8081:8081", "9091:9091"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -117,6 +123,33 @@ services:
       test: ["CMD", "pg_isready", "-U", "tarpit"]
       interval: 2s
       retries: 15
+
+  # Observability, started only with the observability profile.
+  prometheus:
+    image: prom/prometheus:v3.13.6
+    profiles: [observability]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["9095:9090"]
+
+  grafana:
+    image: grafana/grafana:13.0.14
+    profiles: [observability]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/tarpit.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    profiles: [observability]
+    ports: ["16686:16686"]
 
 volumes:
   pgdata:

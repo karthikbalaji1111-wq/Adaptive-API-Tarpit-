@@ -76,6 +76,20 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  deploy-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Prometheus config and alert rules
+        run: >-
+          docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro"
+          --entrypoint promtool prom/prometheus:v3.13.6
+          check config /etc/prometheus/prometheus.yml
+      - name: Check the Grafana dashboard matches its generator
+        run: python3 deploy/grafana/build_dashboard.py && git diff --exit-code deploy/grafana/dashboards
+      - name: Check the compose file
+        run: docker compose -f deploy/docker-compose.yml --profile observability config -q
+
   docker:
     runs-on: ubuntu-latest
     strategy:

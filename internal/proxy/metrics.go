@@ -1,7 +1,13 @@
 package proxy
 
 import (
+	"context"
+
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/events"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/tarpit"
 )
@@ -23,8 +29,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "tarpit",
 			Name:      "requests_total",
-			Help:      "Requests handled, by the action taken and the rule that matched.",
-		}, []string{"action", "rule"}),
+			Help:      "Requests handled, by tenant, the action taken and the rule that matched.",
+		}, []string{"tenant", "action", "rule"}),
 		decisionTime: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: "tarpit",
 			Name:      "decision_duration_seconds",
@@ -57,6 +63,24 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	return m
 }
 
+// annotateSpan adds the decision to the request's trace span, when the
+// request is being traced, so a trace shows why a request was slow.
+func annotateSpan(ctx context.Context, ev *events.Event) {
+	span := trace.SpanFromContext(ctx)
+	if !span.IsRecording() {
+		return
+	}
+	span.SetAttributes(
+		attribute.String("tarpit.tenant", ev.TenantID),
+		attribute.String("tarpit.client_id", ev.ClientID),
+		attribute.String("tarpit.action", ev.Action),
+		attribute.String("tarpit.rule", ev.Rule),
+		attribute.Float64("tarpit.risk_score", ev.RiskScore),
+		attribute.Float64("tarpit.rate_per_minute", ev.RatePerMinute),
+		attribute.Int64("tarpit.policy_version", ev.PolicyVersion),
+	)
+}
+
 // watchTarpits exports how many tarpit slots are in use.
 func (m *Metrics) watchTarpits(pool *tarpit.Pool) {
 	m.reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
@@ -64,4 +88,9 @@ func (m *Metrics) watchTarpits(pool *tarpit.Pool) {
 		Name:      "tarpit_active",
 		Help:      "Responses being slowed down right now.",
 	}, func() float64 { return float64(pool.InUse()) }))
+	m.reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Namespace: "tarpit",
+		Name:      "tarpit_capacity",
+		Help:      "Responses that can be slowed down at once.",
+	}, func() float64 { return float64(pool.Cap()) }))
 }

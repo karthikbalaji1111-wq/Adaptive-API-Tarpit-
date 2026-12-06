@@ -140,7 +140,7 @@ func TestBlockedRequestNeverReachesUpstream(t *testing.T) {
 		t.Fatal("blocked request reached the upstream")
 	default:
 	}
-	if n := testutil.ToFloat64(h.metrics.requests.WithLabelValues("block", "bots")); n != 1 {
+	if n := testutil.ToFloat64(h.metrics.requests.WithLabelValues("default", "block", "bots")); n != 1 {
 		t.Fatalf("block counter = %v", n)
 	}
 }

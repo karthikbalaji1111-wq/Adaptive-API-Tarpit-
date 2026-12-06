@@ -2,7 +2,7 @@ COMPOSE := docker compose -f deploy/docker-compose.yml
 ADMIN_TOKEN ?= local-admin-token-change-me-0123456789
 TENANT ?= demo
 
-.PHONY: build test test-all lint bench up seed down logs push-policy e2e dashboard
+.PHONY: build test test-all lint bench up observe seed down logs push-policy e2e dashboard
 
 build:
 	go build -trimpath -o bin/ ./cmd/...
@@ -27,12 +27,17 @@ bench:
 up:
 	$(COMPOSE) up -d --build
 
+# Like up, plus Prometheus on 9095, Grafana on 3000 and Jaeger on 16686,
+# with tracing turned on.
+observe:
+	OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 $(COMPOSE) --profile observability up -d --build
+
 # Adds the demo tenant with the default policy.
 seed:
 	./scripts/seed.sh
 
 down:
-	$(COMPOSE) down
+	$(COMPOSE) --profile observability down
 
 # Starts the full stack in Docker and checks it end to end.
 e2e:

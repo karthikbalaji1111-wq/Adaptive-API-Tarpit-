@@ -174,7 +174,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	route, ok := p.cfg.Routes.Current().Lookup(r.Host)
 	if !ok {
-		p.finish(start, "unknown_host", "")
+		p.finish(start, "", "unknown_host", "")
 		writeJSONError(w, http.StatusMisdirectedRequest, "unknown host")
 		return
 	}
@@ -205,6 +205,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ev.BytesOut = rec.bytes
 		ev.DurationMS = float64(p.cfg.Now().Sub(start).Microseconds()) / 1000
 		p.cfg.Events.Emit(ev)
+		annotateSpan(r.Context(), &ev)
 	}()
 
 	req := policy.Request{
@@ -225,7 +226,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.cfg.Logger.Warn("state store unavailable", "err", err, "fail_open", p.cfg.FailOpen)
 			if !p.cfg.FailOpen {
 				ev.Action = "unavailable"
-				p.finish(start, ev.Action, "")
+				p.finish(start, route.TenantID, ev.Action, "")
 				writeJSONError(rec, http.StatusServiceUnavailable, "service temporarily unavailable")
 				return
 			}
@@ -257,14 +258,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case d.Action == policy.ActionBlock:
 		ev.Action = "block"
-		p.finish(start, ev.Action, d.RuleID)
+		p.finish(start, route.TenantID, ev.Action, d.RuleID)
 		logger.Info("request blocked")
 		writeJSONError(rec, http.StatusForbidden, "forbidden")
 		return
 
 	case d.Action == policy.ActionThrottle && rateKnown && req.RequestsPerMinute > float64(d.RateLimit):
 		ev.Action = "throttle"
-		p.finish(start, ev.Action, d.RuleID)
+		p.finish(start, route.TenantID, ev.Action, d.RuleID)
 		logger.Info("request throttled", "rate", req.RequestsPerMinute, "limit", d.RateLimit)
 		p.tooManyRequests(rec, start)
 		return
@@ -277,7 +278,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			ev.Action = "throttle"
 			p.cfg.Metrics.tarpitOverflow.Inc()
-			p.finish(start, ev.Action, d.RuleID)
+			p.finish(start, route.TenantID, ev.Action, d.RuleID)
 			logger.Warn("tarpit pool full, answering 429 instead")
 			p.tooManyRequests(rec, start)
 			return
@@ -286,7 +287,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ev.Action = string(d.Action)
-	p.finish(start, ev.Action, d.RuleID)
+	p.finish(start, route.TenantID, ev.Action, d.RuleID)
 	logger.Debug("request forwarded", "action", d.Action, "rate", req.RequestsPerMinute, "risk", req.RiskScore)
 
 	if d.Action == policy.ActionDeceive {
@@ -331,9 +332,9 @@ func (p *Proxy) hit(ctx context.Context, clientID string, now time.Time) (state.
 	return p.cfg.Store.Hit(ctx, clientID, now)
 }
 
-func (p *Proxy) finish(start time.Time, action, rule string) {
+func (p *Proxy) finish(start time.Time, tenant, action, rule string) {
 	p.cfg.Metrics.decisionTime.Observe(p.cfg.Now().Sub(start).Seconds())
-	p.cfg.Metrics.requests.WithLabelValues(action, rule).Inc()
+	p.cfg.Metrics.requests.WithLabelValues(tenant, action, rule).Inc()
 }
 
 func (p *Proxy) upstreamError(w http.ResponseWriter, r *http.Request, err error) {

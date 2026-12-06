@@ -18,6 +18,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
@@ -142,6 +143,16 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	shutdownTracing, err := telemetry.SetupTracing(ctx, "tarpit-proxy", telemetry.Version())
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = shutdownTracing(flushCtx)
+	}()
+
 	reg := telemetry.NewRegistry()
 
 	initial, err := initialRoutes(cfg)
@@ -216,9 +227,10 @@ func run() error {
 		Canaries:     canaries,
 		Events:       sink,
 		ProxyID:      cfg.proxyID,
-		Transport:    proxy.NewTransport(cfg.upstreamTimeout),
-		Logger:       log,
-		Metrics:      proxy.NewMetrics(reg),
+		// The transport passes trace context on to the upstream.
+		Transport: otelhttp.NewTransport(proxy.NewTransport(cfg.upstreamTimeout)),
+		Logger:    log,
+		Metrics:   proxy.NewMetrics(reg),
 	})
 	if err != nil {
 		return err
@@ -226,7 +238,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.listenAddr,
-		Handler:           handler,
+		Handler:           telemetry.TraceHandler(handler, "proxy"),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,

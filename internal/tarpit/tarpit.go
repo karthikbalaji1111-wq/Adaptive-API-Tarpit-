@@ -43,6 +43,9 @@ func (p *Pool) TryAcquire() (release func(), ok bool) {
 // InUse reports how many slots are taken.
 func (p *Pool) InUse() int { return len(p.slots) }
 
+// Cap returns how many responses can be slowed down at once.
+func (p *Pool) Cap() int { return cap(p.slots) }
+
 // Sleep waits for d, or returns early with the context's error.
 func Sleep(ctx context.Context, d time.Duration) error {
 	if d <= 0 {

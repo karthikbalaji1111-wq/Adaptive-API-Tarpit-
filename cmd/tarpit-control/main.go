@@ -105,6 +105,16 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	shutdownTracing, err := telemetry.SetupTracing(ctx, "tarpit-control", telemetry.Version())
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = shutdownTracing(flushCtx)
+	}()
+
 	pool, err := connect(ctx, cfg.dbURL)
 	if err != nil {
 		return err
@@ -191,7 +201,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.listenAddr,
-		Handler:           api.Handler(),
+		Handler:           telemetry.TraceHandler(api.Handler(), "control"),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Long polls hold a request open for up to a minute.
 		WriteTimeout: 75 * time.Second,
