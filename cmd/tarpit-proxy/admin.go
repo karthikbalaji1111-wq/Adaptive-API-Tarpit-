@@ -10,15 +10,14 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
-	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/telemetry"
 )
 
 // adminRoutes adds the canary lookup to the usual health and metrics
 // routes. The lookup reveals client IPs, so it only exists when a token
 // is configured, and it needs that token.
-func adminRoutes(reg *prometheus.Registry, store state.Store, canaries deception.Registry, token string) http.Handler {
-	base := telemetry.AdminHandler(reg, telemetry.Check{Name: "state-store", Fn: store.Ping})
+func adminRoutes(reg *prometheus.Registry, checks []telemetry.Check, canaries deception.Registry, token string) http.Handler {
+	base := telemetry.AdminHandler(reg, checks...)
 	if token == "" {
 		return base
 	}

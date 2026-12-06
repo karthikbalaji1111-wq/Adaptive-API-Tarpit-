@@ -234,7 +234,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		obs, err := p.hit(r.Context(), stateKey, start)
 		if err != nil {
 			p.cfg.Metrics.storeErrors.Inc()
-			p.cfg.Logger.Warn("state store unavailable", "err", err, "fail_open", p.cfg.FailOpen)
+			if !errors.Is(err, state.ErrSkipped) {
+				// Skipped calls were already reported when the store
+				// was set aside, so they are not logged one by one.
+				p.cfg.Logger.Warn("state store unavailable", "err", err, "fail_open", p.cfg.FailOpen)
+			}
 			if !p.cfg.FailOpen {
 				ev.Action = "unavailable"
 				p.finish(start, route.TenantID, ev.Action, "")

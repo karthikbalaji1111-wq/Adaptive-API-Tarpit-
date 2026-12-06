@@ -47,7 +47,7 @@ func TestLoadSettingsReportsEveryProblem(t *testing.T) {
 func TestCanaryLookupRoute(t *testing.T) {
 	reg := deception.NewMemoryRegistry()
 	_ = reg.Record(context.Background(), deception.Sighting{Token: "123456789", ClientID: "abc", IP: "203.0.113.1"})
-	h := adminRoutes(telemetry.NewRegistry(), state.NewMemory(), reg, "admin-api-token-123")
+	h := adminRoutes(telemetry.NewRegistry(), nil, reg, "admin-api-token-123")
 
 	get := func(path, token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -74,10 +74,20 @@ func TestCanaryLookupRoute(t *testing.T) {
 	}
 
 	// Without a token the route does not exist at all.
-	bare := adminRoutes(telemetry.NewRegistry(), state.NewMemory(), reg, "")
+	bare := adminRoutes(telemetry.NewRegistry(), nil, reg, "")
 	rec = httptest.NewRecorder()
 	bare.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/canaries/123456789", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("route should be absent: %d", rec.Code)
+	}
+}
+
+func TestRedisOnlyGatesReadinessWhenFailingClosed(t *testing.T) {
+	store := state.NewMemory()
+	if checks := readiness(&settings{failOpen: true}, store); len(checks) != 0 {
+		t.Fatalf("failing open, readiness should not depend on Redis, got %d checks", len(checks))
+	}
+	if checks := readiness(&settings{failOpen: false}, store); len(checks) != 1 {
+		t.Fatalf("failing closed, readiness should check Redis, got %d checks", len(checks))
 	}
 }

@@ -174,11 +174,27 @@ func run() error {
 	track(initial)
 	holder.OnChange(track)
 
-	store, canaries, closeStore, err := newStores(ctx, cfg, log)
+	rawStore, canaries, closeStore, err := newStores(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
 	defer closeStore()
+	// After a few failures in a row, stop waiting on Redis for a second at
+	// a time, so an outage costs a handful of slow requests, not all of them.
+	storeOpen := prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: "tarpit", Name: "state_store_skipped",
+		Help: "1 while the proxy has stopped calling the state store after repeated failures.",
+	})
+	reg.MustRegister(storeOpen)
+	store := state.NewBreaker(rawStore, 5, time.Second, func(open bool) {
+		if open {
+			storeOpen.Set(1)
+			log.Error("state store keeps failing, skipping it until it recovers", "fail_open", cfg.failOpen)
+			return
+		}
+		storeOpen.Set(0)
+		log.Info("state store recovered")
+	})
 
 	var deceiver *deception.Mutator
 	if cfg.deceptionSecret != "" {
@@ -257,7 +273,7 @@ func run() error {
 	admin := &http.Server{
 		Addr:              cfg.adminAddr,
 		ReadHeaderTimeout: 5 * time.Second,
-		Handler:           adminRoutes(reg, store, canaries, cfg.adminAPIToken),
+		Handler:           adminRoutes(reg, readiness(cfg, store), canaries, cfg.adminAPIToken),
 	}
 
 	g, ctx := errgroup.WithContext(ctx)
@@ -351,7 +367,7 @@ func newStores(ctx context.Context, cfg *settings, log *slog.Logger) (state.Stor
 	defer cancel()
 	if err := client.Ping(pingCtx).Err(); err != nil {
 		// Starting anyway matches fail open: the proxy serves traffic and
-		// the readiness check reports the problem.
+		// the state store error metric reports the problem.
 		if !cfg.failOpen {
 			_ = client.Close()
 			return nil, nil, nil, fmt.Errorf("redis: %w", err)
@@ -364,4 +380,18 @@ func newStores(ctx context.Context, cfg *settings, log *slog.Logger) (state.Stor
 		}
 	}
 	return state.NewRedis(client, cfg.redisPrefix), deception.NewRedisRegistry(client, cfg.redisPrefix), closer, nil
+}
+
+// readiness lists what must work before the proxy takes traffic. Failing
+// open, the proxy still serves every request while Redis is down, so Redis
+// is left out: if it were checked, one Redis outage would pull every proxy
+// out of the load balancer at once and turn a degraded service into no
+// service. The state store error metric and its alert report the outage.
+// Failing closed, the proxy refuses requests without Redis, so it should
+// step aside until Redis is back.
+func readiness(cfg *settings, store state.Store) []telemetry.Check {
+	if cfg.failOpen {
+		return nil
+	}
+	return []telemetry.Check{{Name: "state-store", Fn: store.Ping}}
 }
