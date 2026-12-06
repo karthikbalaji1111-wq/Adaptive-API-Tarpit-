@@ -61,12 +61,12 @@ func population(seed uint64, humans, bots int, caught float64) []Client {
 func TestBaselineIgnoresLoudMinority(t *testing.T) {
 	vs := []Vector{{FeatRate: 5}, {FeatRate: 6}, {FeatRate: 5}, {FeatRate: 7}, {FeatRate: 1000}}
 	b := NewBaseline(vs)
-	if b.Median[FeatRate] != 6 {
+	// Rate is kept on a log scale, so the median is log(1 + 6).
+	if b.Median[FeatRate] != math.Log1p(6) {
 		t.Fatalf("median = %v", b.Median[FeatRate])
 	}
-	z := b.Z(Vector{FeatRate: 1000})
-	if z[FeatRate] != 10 {
-		t.Fatalf("z should be capped at 10, got %v", z[FeatRate])
+	if z := b.Z(Vector{FeatRate: 1000}); z[FeatRate] < 4 {
+		t.Fatalf("a client 150 times faster than normal should stand out, got z %v", z[FeatRate])
 	}
 	if z := b.Z(Vector{FeatRate: 1}); z[FeatRate] != 0 {
 		t.Fatalf("slow clients must not be suspicious, got %v", z[FeatRate])
@@ -210,5 +210,66 @@ func TestEachTenantHasItsOwnNormal(t *testing.T) {
 	}
 	if got["search:busy"] > 50 {
 		t.Fatalf("search:busy=%v, a normal pace for that API should not look like a bot", got["search:busy"])
+	}
+}
+
+// TestSwarmCannotMakePeopleLookOdd covers a botnet that spreads a crawl
+// over hundreds of addresses. Each address is slow and quiet, and there
+// are many more of them than people, so they set the median. People then
+// look fast next to that median, and must still not score as bots.
+func TestSwarmCannotMakePeopleLookOdd(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 1))
+	var clients []Client
+	for i := range 200 {
+		clients = append(clients, Client{
+			TenantID: "acme", ID: fmt.Sprintf("swarm%d", i),
+			Requests:        uint64(3 + r.IntN(6)),
+			RatePerMinute:   0.3 + r.Float64()*0.5,
+			DistinctPaths:   1,
+			RefererRatio:    0,
+			GapCV:           0.3 + r.Float64()*3,
+			SequentialRatio: 0.6 + r.Float64()*0.3,
+			HeaderShare:     0.9,
+			TLSShare:        -1,
+		})
+	}
+	for i := range 20 {
+		clients = append(clients, Client{
+			TenantID: "acme", ID: fmt.Sprintf("person%d", i),
+			Requests:        uint64(40 + r.IntN(40)),
+			RatePerMinute:   12 + r.Float64()*20,
+			DistinctPaths:   0.7 + r.Float64()*0.3,
+			RefererRatio:    0.9 + r.Float64()*0.1,
+			GapCV:           0.7 + r.Float64()*0.6,
+			SequentialRatio: r.Float64() * 0.03,
+			HeaderShare:     0.9,
+			TLSShare:        -1,
+			QuietAllows:     true,
+		})
+	}
+	for i := range 3 {
+		clients = append(clients, Client{
+			TenantID: "acme", ID: fmt.Sprintf("stealth%d", i),
+			Requests:        uint64(600 + r.IntN(200)),
+			RatePerMinute:   220 + r.Float64()*40,
+			DistinctPaths:   1,
+			RefererRatio:    0,
+			GapCV:           0.05,
+			SequentialRatio: 0.95,
+			HeaderShare:     0.9,
+			TLSShare:        -1,
+		})
+	}
+
+	s := NewScorer(nil)
+	for range 5 {
+		for _, res := range s.Score(clients) {
+			switch {
+			case strings.HasPrefix(res.ClientID, "person") && res.Score >= 50:
+				t.Fatalf("%s scored %.1f; people must stay under 50 (reasons %v)", res.ClientID, res.Score, res.Reasons)
+			case strings.HasPrefix(res.ClientID, "stealth") && res.Score < 90:
+				t.Fatalf("%s scored %.1f; a fast regular crawler should be over 90", res.ClientID, res.Score)
+			}
+		}
 	}
 }

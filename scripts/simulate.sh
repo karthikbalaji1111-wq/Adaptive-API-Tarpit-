@@ -43,3 +43,16 @@ args=(
 )
 "$OUT/tarpit-sim" mix "${args[@]}" -json >"$OUT/report.json"
 "$OUT/tarpit-sim" report "$OUT/report.json" | tee "$OUT/report.txt"
+
+# People must come through untouched, and the declared scrapers must be fed
+# fake data. Stealth crawlers and botnets are reported but not checked,
+# since how fast they are caught depends on how long the run is.
+jq -e '
+	.kinds.human as $h | .kinds.scraper as $s |
+	($h.requests > 0) and
+	(($h.status["403"] // 0) + ($h.status["429"] // 0)) <= 0.01 * $h.requests and
+	($h.fake_records + $h.canaries) <= 0.01 * ([$h.records, 1] | max) and
+	$h.slow <= 0.02 * $h.requests and
+	($s.fake_records + $s.canaries) >= 0.9 * $s.records
+' "$OUT/report.json" >/dev/null || { echo "FAIL: people were harmed or scrapers got real data" >&2; exit 1; }
+echo "people came through untouched and scrapers were fed fake data"

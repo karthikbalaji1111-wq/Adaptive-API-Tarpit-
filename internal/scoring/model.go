@@ -19,7 +19,8 @@ type Baseline struct {
 }
 
 // minSpread stops a feature where nearly everyone has the same value from
-// turning tiny differences into huge scores.
+// turning tiny differences into huge scores. Rate is compared on a log
+// scale (see logScale), so its spread of 1 means about 2.7 times faster.
 var minSpread = Vector{
 	FeatRate:         1,
 	FeatPathBreadth:  0.05,
@@ -31,6 +32,17 @@ var minSpread = Vector{
 	FeatTLSMismatch:  0.05,
 }
 
+// logScale puts request rate on a log scale before it is compared.
+// Rates span several orders of magnitude, from one request an hour to
+// thousands a minute. On a plain scale, a crowd of very slow clients, such
+// as a botnet spreading its crawl thin over many addresses, pulls the
+// median and spread so low that ordinary people look extreme. On a log
+// scale, being twice as fast counts the same at every speed.
+func logScale(v Vector) Vector {
+	v[FeatRate] = math.Log1p(math.Max(v[FeatRate], 0))
+	return v
+}
+
 // NewBaseline builds a baseline from a batch of feature vectors.
 func NewBaseline(vs []Vector) Baseline {
 	var b Baseline
@@ -38,6 +50,11 @@ func NewBaseline(vs []Vector) Baseline {
 		b.Spread = minSpread
 		return b
 	}
+	scaled := make([]Vector, len(vs))
+	for i := range vs {
+		scaled[i] = logScale(vs[i])
+	}
+	vs = scaled
 	col := make([]float64, len(vs))
 	for f := 0; f < numFeatures; f++ {
 		for i := range vs {
@@ -58,6 +75,7 @@ func NewBaseline(vs []Vector) Baseline {
 // normal are clipped to zero, since only the suspicious direction counts.
 // Very large values are capped so one feature cannot swamp the rest.
 func (b Baseline) Z(v Vector) Vector {
+	v = logScale(v)
 	var z Vector
 	for f := range v {
 		z[f] = clamp((v[f]-b.Median[f])/b.Spread[f], 0, 10)

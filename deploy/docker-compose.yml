@@ -130,7 +130,7 @@ services:
 
   # Observability, started only with the observability profile.
   prometheus:
-    image: prom/prometheus:v3.13.6
+    image: prom/prometheus:v3.16.0
     profiles: [observability]
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro

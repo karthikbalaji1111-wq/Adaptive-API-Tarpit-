@@ -83,7 +83,7 @@ jobs:
       - name: Check Prometheus config and alert rules
         run: >-
           docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro"
-          --entrypoint promtool prom/prometheus:v3.13.6
+          --entrypoint promtool prom/prometheus:v3.16.0
           check config /etc/prometheus/prometheus.yml
       - name: Check the Grafana dashboard matches its generator
         run: python3 deploy/grafana/build_dashboard.py && git diff --exit-code deploy/grafana/dashboards
