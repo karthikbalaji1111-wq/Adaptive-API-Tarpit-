@@ -1,7 +1,7 @@
 COMPOSE := docker compose -f deploy/docker-compose.yml
 ADMIN_TOKEN ?= local-admin-token-change-me
 
-.PHONY: build test test-all lint bench up down logs push-policy
+.PHONY: build test test-all lint bench up down logs push-policy e2e
 
 build:
 	go build -trimpath -o bin/ ./cmd/...
@@ -25,8 +25,12 @@ up:
 down:
 	$(COMPOSE) down
 
+# Starts the full stack in Docker and checks it end to end.
+e2e:
+	./scripts/e2e.sh
+
 logs:
-	$(COMPOSE) logs -f proxy-a proxy-b control
+	$(COMPOSE) logs -f proxy-a proxy-b control scorer
 
 # Publishes deploy/policies/default.json through the control plane.
 push-policy:
