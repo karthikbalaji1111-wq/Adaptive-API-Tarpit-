@@ -84,4 +84,4 @@ deploy/helm/tarpit is a Helm chart for the three services, with autoscaling prox
 
 ## Further reading
 
-docs/architecture.md explains how the pieces fit together and how each one fails. docs/operations.md is the runbook, with what every alert means and what to do about it. docs/api.md is the control plane API reference, docs/security.md is the security model, and docs/performance.md has the load test results.
+docs/architecture.md explains how the pieces fit together and how each one fails. docs/operations.md is the runbook, with what every alert means and what to do about it. docs/api.md is the control plane API reference, docs/security.md is the security model, docs/performance.md has the load test results, and docs/detection.md has the simulator's results and what they taught.
