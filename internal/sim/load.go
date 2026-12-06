@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,9 +43,18 @@ type LoadResult struct {
 }
 
 func (r LoadResult) String() string {
-	return fmt.Sprintf("%8.0f req/s  p50 %-9s p90 %-9s p99 %-9s p99.9 %-9s errors %d",
+	codes := make([]int, 0, len(r.Status))
+	for c := range r.Status {
+		codes = append(codes, c)
+	}
+	sort.Ints(codes)
+	var status strings.Builder
+	for _, c := range codes {
+		fmt.Fprintf(&status, " %d:%d", c, r.Status[c])
+	}
+	return fmt.Sprintf("%8.0f req/s  p50 %-9s p90 %-9s p99 %-9s p99.9 %-9s errors %d  status%s",
 		r.Throughput, r.P50.Round(time.Microsecond), r.P90.Round(time.Microsecond),
-		r.P99.Round(time.Microsecond), r.P999.Round(time.Microsecond), r.Errors)
+		r.P99.Round(time.Microsecond), r.P999.Round(time.Microsecond), r.Errors, status.String())
 }
 
 // Load runs a load test.

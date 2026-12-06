@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
@@ -146,9 +147,19 @@ func New(cfg Config) (*Proxy, error) {
 		ModifyResponse: p.modifyResponse,
 		// Flush streamed responses straight away instead of buffering.
 		FlushInterval: -1,
+		BufferPool:    copyBuffers{},
 	}
 	return p, nil
 }
+
+// copyBuffers reuses the buffers that response bodies are copied through,
+// so busy proxies do not allocate a fresh 32 KiB for every request.
+type copyBuffers struct{}
+
+var copyBufferPool = sync.Pool{New: func() any { b := make([]byte, 32<<10); return &b }}
+
+func (copyBuffers) Get() []byte  { return *copyBufferPool.Get().(*[]byte) }
+func (copyBuffers) Put(b []byte) { copyBufferPool.Put(&b) }
 
 // NewTransport returns an HTTP transport tuned for talking to one busy
 // upstream: many idle connections kept warm, and firm timeouts everywhere.

@@ -2,7 +2,7 @@ COMPOSE := docker compose -f deploy/docker-compose.yml
 ADMIN_TOKEN ?= local-admin-token-change-me-0123456789
 TENANT ?= demo
 
-.PHONY: build test test-all lint bench up observe seed down logs push-policy e2e simulate dashboard
+.PHONY: build test test-all lint bench up observe seed down logs push-policy e2e simulate loadtest dashboard
 
 build:
 	go build -trimpath -o bin/ ./cmd/...
@@ -47,6 +47,11 @@ e2e:
 # and prints how each was treated. DURATION=5m make simulate runs longer.
 simulate:
 	./scripts/simulate.sh
+
+# Measures throughput and added latency for each decision path on this
+# machine. Needs redis-server and taskset. See docs/performance.md.
+loadtest:
+	./scripts/loadtest.sh
 
 logs:
 	$(COMPOSE) logs -f proxy-a proxy-b control scorer
