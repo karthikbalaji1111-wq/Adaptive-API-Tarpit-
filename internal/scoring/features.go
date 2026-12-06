@@ -58,6 +58,7 @@ type Vector [numFeatures]float64
 
 // Client is one client's recent behaviour, as read from ClickHouse.
 type Client struct {
+	TenantID string
 	ID       string
 	Requests uint64
 
@@ -68,7 +69,7 @@ type Client struct {
 	RefererRatio    float64 // share of requests with a Referer
 	GapCV           float64 // spread of time between requests; low means regular
 	SequentialRatio float64 // share of requests for the id right after the last
-	HeaderShare     float64 // share of all clients using the same header set
+	HeaderShare     float64 // share of the tenant's clients using the same header set
 	TLSShare        float64 // share of same-browser clients with this TLS hash; -1 if unknown
 
 	// Label hints from the proxy's own rules.

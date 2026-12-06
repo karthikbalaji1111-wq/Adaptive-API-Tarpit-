@@ -12,22 +12,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
 )
 
-func engineAt(t *testing.T, version int64) *policy.Engine {
+func engineAt(t *testing.T, version int64) *bundle.Runtime {
 	t.Helper()
-	e, err := policy.Compile(&policy.Policy{Version: version})
+	rt, err := bundle.Compile(&bundle.Bundle{Version: version})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return e
+	return rt
 }
 
 func TestHolderNeverGoesBackwards(t *testing.T) {
 	h := NewHolder(engineAt(t, 5))
 	var changes atomic.Int32
-	h.OnChange(func(*policy.Engine) { changes.Add(1) })
+	h.OnChange(func(*bundle.Runtime) { changes.Add(1) })
 
 	if h.Swap(engineAt(t, 4)) || h.Swap(engineAt(t, 5)) {
 		t.Fatal("old versions must be ignored")
@@ -59,19 +59,40 @@ func TestHolderConcurrentSwaps(t *testing.T) {
 
 func TestLoadFile(t *testing.T) {
 	dir := t.TempDir()
-	good := filepath.Join(dir, "good.json")
-	bad := filepath.Join(dir, "bad.json")
-	_ = os.WriteFile(good, []byte(`{"version":2,"rules":[]}`), 0o600)
-	_ = os.WriteFile(bad, []byte(`{"rules":[{"id":"x"}]}`), 0o600)
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	single := write("single.json", `{"version":2,"rules":[]}`)
+	multi := write("bundle.json", `{"version":7,"tenants":[
+		{"id":"shop","name":"Shop","hosts":["api.shop.example"],"upstream":"http://shop:8000","policy":{"rules":[]}}]}`)
+	bad := write("bad.json", `{"rules":[{"id":"x"}]}`)
+	typo := write("typo.json", `{"version":1,"tenants":[],"tenantz":[]}`)
 
-	if e, err := LoadFile(good); err != nil || e.Version() != 2 {
-		t.Fatalf("good file: %v", err)
+	rt, err := LoadFile(single, "http://api:8000")
+	if err != nil || rt.Version() != 2 {
+		t.Fatalf("single policy: %v", err)
 	}
-	if _, err := LoadFile(bad); err == nil {
-		t.Fatal("bad file should fail")
+	if r, ok := rt.Lookup("anything"); !ok || r.Upstream.Host != "api:8000" {
+		t.Fatal("single policy should answer every host")
 	}
-	if _, err := LoadFile(filepath.Join(dir, "missing.json")); err == nil {
-		t.Fatal("missing file should fail")
+	if _, err := LoadFile(single, ""); err == nil {
+		t.Fatal("single policy without upstream should fail")
+	}
+	rt, err = LoadFile(multi, "")
+	if err != nil || rt.Version() != 7 {
+		t.Fatalf("bundle: %v", err)
+	}
+	if r, ok := rt.Lookup("api.shop.example"); !ok || r.TenantID != "shop" {
+		t.Fatal("bundle tenant not found")
+	}
+	for _, p := range []string{bad, typo, filepath.Join(dir, "missing.json")} {
+		if _, err := LoadFile(p, "http://api:8000"); err == nil {
+			t.Errorf("%s should fail", filepath.Base(p))
+		}
 	}
 }
 
@@ -121,8 +142,8 @@ func statusReply(code int) func(http.ResponseWriter) {
 func TestClientAppliesUpdatesAndSurvivesErrors(t *testing.T) {
 	cp := &fakeControlPlane{replies: []func(http.ResponseWriter){
 		statusReply(http.StatusInternalServerError),
-		jsonReply(`{"version":1,"rules":[{"id":"x","action":"explode"}]}`), // invalid, must be ignored
-		jsonReply(`{"version":3,"rules":[{"id":"bots","action":"block"}]}`),
+		jsonReply(`{"version":1,"tenants":[{"id":"bad"}]}`), // invalid, must be ignored
+		jsonReply(`{"version":3,"tenants":[{"id":"shop","name":"Shop","hosts":["*"],"upstream":"http://shop:80","policy":{"rules":[{"id":"bots","action":"block"}]}}]}`),
 	}}
 	srv := httptest.NewServer(cp)
 	defer srv.Close()
@@ -172,7 +193,7 @@ func TestNewClientRejectsBadURL(t *testing.T) {
 
 // The sample policy shipped in the repo must always be valid.
 func TestShippedPolicyIsValid(t *testing.T) {
-	if _, err := LoadFile("../../deploy/policies/default.json"); err != nil {
+	if _, err := LoadFile("../../deploy/policies/default.json", "http://api:8000"); err != nil {
 		t.Fatal(err)
 	}
 }

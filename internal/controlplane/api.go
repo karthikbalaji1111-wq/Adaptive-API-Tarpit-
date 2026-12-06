@@ -8,52 +8,85 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/analytics"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
 )
 
 // Limits for the HTTP API.
 const (
-	maxPolicyBytes   = 1 << 20
+	maxBodyBytes     = 1 << 20
 	maxWatchTimeout  = 60 * time.Second
 	defaultWatchWait = 30 * time.Second
-	maxHistory       = 200
+	maxListLimit     = 500
 )
 
-// API serves the control plane HTTP endpoints.
-type API struct {
-	store      Store
-	bc         *Broadcaster
-	log        *slog.Logger
-	adminToken string
-	readToken  string
-}
+// SessionCookie holds the dashboard session token.
+const SessionCookie = "tarpit_session"
+
+// csrfHeader must carry the session's CSRF token on any request that
+// changes something. Browsers never add it on their own, so a page on
+// another site cannot make a signed in user's browser change things.
+const csrfHeader = "X-CSRF-Token"
 
 // APIConfig holds the settings for NewAPI.
 type APIConfig struct {
-	Store       Store
+	DB          *DB
 	Broadcaster *Broadcaster
 	Logger      *slog.Logger
 
-	// AdminToken is needed to change the policy.
+	// AdminToken acts as a superadmin. It is meant for automation that
+	// sets up the system, such as Terraform or a deploy script.
 	AdminToken string
 
-	// ReadToken is needed to read or watch the policy. Proxies use it.
-	// The admin token also works for reading.
+	// ReadToken may only read the configuration bundle. Proxies use it.
 	ReadToken string
+
+	// Canaries looks up who received a canary. Optional.
+	Canaries deception.Registry
+
+	// Analytics answers traffic questions. Optional.
+	Analytics analytics.Source
+
+	// OIDC enables single sign-on. Optional.
+	OIDC *OIDC
+
+	// SessionTTL is how long a dashboard login lasts. Default 12 hours.
+	SessionTTL time.Duration
+
+	// SecureCookies marks cookies as HTTPS only. Turn off only for local
+	// development over plain HTTP.
+	SecureCookies bool
+
+	// ClientIP finds the caller's address, for login rate limits. The
+	// default uses the connection's address.
+	ClientIP func(*http.Request) string
+
+	// Dashboard serves the web app on every path the API does not use.
+	// Optional.
+	Dashboard http.Handler
+}
+
+// API serves the control plane HTTP endpoints.
+type API struct {
+	cfg     APIConfig
+	db      *DB
+	log     *slog.Logger
+	limiter *loginLimiter
 }
 
 // NewAPI checks the config and builds the API.
 func NewAPI(cfg APIConfig) (*API, error) {
-	if cfg.Store == nil || cfg.Broadcaster == nil {
-		return nil, errors.New("controlplane: store and broadcaster are required")
+	if cfg.DB == nil || cfg.Broadcaster == nil {
+		return nil, errors.New("controlplane: db and broadcaster are required")
 	}
-	if len(cfg.AdminToken) < 16 || len(cfg.ReadToken) < 16 {
-		return nil, errors.New("controlplane: admin and read tokens must be at least 16 characters")
+	if len(cfg.AdminToken) < 32 || len(cfg.ReadToken) < 32 {
+		return nil, errors.New("controlplane: admin and read tokens must be at least 32 characters")
 	}
 	if cfg.AdminToken == cfg.ReadToken {
 		return nil, errors.New("controlplane: admin and read tokens must differ")
@@ -61,194 +94,269 @@ func NewAPI(cfg APIConfig) (*API, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &API{
-		store:      cfg.Store,
-		bc:         cfg.Broadcaster,
-		log:        cfg.Logger,
-		adminToken: cfg.AdminToken,
-		readToken:  cfg.ReadToken,
-	}, nil
+	if cfg.SessionTTL <= 0 {
+		cfg.SessionTTL = 12 * time.Hour
+	}
+	if cfg.ClientIP == nil {
+		cfg.ClientIP = func(r *http.Request) string {
+			host, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				return r.RemoteAddr
+			}
+			return host
+		}
+	}
+	return &API{cfg: cfg, db: cfg.DB, log: cfg.Logger, limiter: newLoginLimiter(10, 15*time.Minute)}, nil
 }
 
-// Handler returns the routes.
-//
-//	GET  /v1/policy                 the active policy
-//	GET  /v1/policy/watch?after=N   wait for a policy newer than N
-//	GET  /v1/policy/history         recent versions
-//	GET  /v1/policy/versions/{v}    one past version
-//	PUT  /v1/policy                 publish a new version (admin)
-func (a *API) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("GET /v1/policy", a.reader(a.getPolicy))
-	mux.Handle("GET /v1/policy/watch", a.reader(a.watchPolicy))
-	mux.Handle("GET /v1/policy/history", a.reader(a.history))
-	mux.Handle("GET /v1/policy/versions/{version}", a.reader(a.getVersion))
-	mux.Handle("PUT /v1/policy", a.admin(a.putPolicy))
-	return mux
-}
-
-// Refresh reloads the latest policy from the store and wakes any watchers.
-// It runs on start up and whenever Postgres says a policy was published.
+// Refresh reloads the bundle from Postgres and wakes any watching proxies.
+// It runs on start up and whenever Postgres says something changed.
 func (a *API) Refresh(ctx context.Context) error {
-	p, err := a.store.Latest(ctx)
+	b, err := a.db.Bundle(ctx)
 	if err != nil {
 		return err
 	}
-	if a.bc.Offer(p) {
-		a.log.Info("policy loaded", "version", p.Version)
+	if a.cfg.Broadcaster.Offer(b) {
+		a.log.Info("configuration loaded", "version", b.Version, "tenants", len(b.Tenants))
 	}
 	return nil
 }
 
-func (a *API) getPolicy(w http.ResponseWriter, _ *http.Request) {
-	writePolicy(w, http.StatusOK, a.bc.Latest())
+// Handler returns every route. Routes are grouped by who may call them;
+// see the handler files for what each one does.
+func (a *API) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Proxies.
+	mux.Handle("GET /v1/bundle", a.authed(a.getBundle))
+	mux.Handle("GET /v1/bundle/watch", a.authed(a.watchBundle))
+
+	// Signing in and out.
+	mux.HandleFunc("GET /v1/auth/config", a.authConfig)
+	mux.HandleFunc("POST /v1/auth/login", a.login)
+	mux.Handle("POST /v1/auth/logout", a.authed(a.logout))
+	mux.Handle("GET /v1/auth/me", a.authed(a.me))
+	mux.Handle("POST /v1/auth/password", a.authed(a.changePassword))
+	mux.HandleFunc("GET /v1/auth/oidc/login", a.oidcLogin)
+	mux.HandleFunc("GET /v1/auth/oidc/callback", a.oidcCallback)
+
+	// People, for superadmins.
+	mux.Handle("GET /v1/users", a.authed(a.listUsers))
+	mux.Handle("PATCH /v1/users/{user}", a.authed(a.patchUser))
+
+	// Tenants and everything inside them.
+	mux.Handle("GET /v1/tenants", a.authed(a.listTenants))
+	mux.Handle("POST /v1/tenants", a.authed(a.createTenant))
+	mux.Handle("GET /v1/tenants/{tenant}", a.tenant(RoleViewer, a.getTenant))
+	mux.Handle("PATCH /v1/tenants/{tenant}", a.tenant(RoleAdmin, a.patchTenant))
+
+	mux.Handle("GET /v1/tenants/{tenant}/policy", a.tenant(RoleViewer, a.getPolicy))
+	mux.Handle("PUT /v1/tenants/{tenant}/policy", a.tenant(RoleAdmin, a.putPolicy))
+	mux.Handle("POST /v1/tenants/{tenant}/policy/validate", a.tenant(RoleViewer, a.validatePolicy))
+	mux.Handle("GET /v1/tenants/{tenant}/policy/history", a.tenant(RoleViewer, a.policyHistory))
+	mux.Handle("GET /v1/tenants/{tenant}/policy/versions/{version}", a.tenant(RoleViewer, a.policyVersion))
+	mux.Handle("POST /v1/tenants/{tenant}/policy/rollback", a.tenant(RoleAdmin, a.rollbackPolicy))
+
+	mux.Handle("GET /v1/tenants/{tenant}/members", a.tenant(RoleAdmin, a.listMembers))
+	mux.Handle("PUT /v1/tenants/{tenant}/members", a.tenant(RoleOwner, a.setMember))
+	mux.Handle("DELETE /v1/tenants/{tenant}/members/{user}", a.tenant(RoleOwner, a.removeMember))
+
+	mux.Handle("GET /v1/tenants/{tenant}/keys", a.tenant(RoleAdmin, a.listKeys))
+	mux.Handle("POST /v1/tenants/{tenant}/keys", a.tenant(RoleAdmin, a.createKey))
+	mux.Handle("DELETE /v1/tenants/{tenant}/keys/{key}", a.tenant(RoleAdmin, a.revokeKey))
+
+	mux.Handle("GET /v1/tenants/{tenant}/audit", a.tenant(RoleAnalyst, a.auditLog))
+	mux.Handle("GET /v1/tenants/{tenant}/canaries/{token}", a.tenant(RoleAnalyst, a.lookupCanary))
+
+	mux.Handle("GET /v1/tenants/{tenant}/analytics/overview", a.tenant(RoleViewer, a.analyticsOverview))
+	mux.Handle("GET /v1/tenants/{tenant}/analytics/clients", a.tenant(RoleViewer, a.analyticsClients))
+	mux.Handle("GET /v1/tenants/{tenant}/analytics/clients/{client}", a.tenant(RoleViewer, a.analyticsClient))
+
+	mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "no such endpoint")
+	}))
+	if a.cfg.Dashboard != nil {
+		mux.Handle("/", a.cfg.Dashboard)
+	}
+	return securityHeaders(mux)
 }
 
-// watchPolicy is a long poll. It answers as soon as a newer policy exists,
-// or with 204 No Content when the wait runs out. Long polling works through
-// every load balancer and needs nothing special on the proxy side.
-func (a *API) watchPolicy(w http.ResponseWriter, r *http.Request) {
-	after, err := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-	if err != nil || after < 0 {
-		writeError(w, http.StatusBadRequest, "after must be a non-negative version number")
-		return
-	}
-	wait := defaultWatchWait
-	if raw := r.URL.Query().Get("timeout"); raw != "" {
-		d, err := time.ParseDuration(raw)
-		if err != nil || d <= 0 || d > maxWatchTimeout {
-			writeError(w, http.StatusBadRequest, "timeout must be a duration up to 60s")
-			return
-		}
-		wait = d
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), wait)
-	defer cancel()
-	if p := a.bc.WaitNewer(ctx, after); p != nil {
-		writePolicy(w, http.StatusOK, p)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (a *API) history(w http.ResponseWriter, r *http.Request) {
-	limit := 20
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > maxHistory {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("limit must be between 1 and %d", maxHistory))
-			return
-		}
-		limit = n
-	}
-	revs, err := a.store.History(r.Context(), limit)
-	if err != nil {
-		a.internalError(w, "history", err)
-		return
-	}
-	if revs == nil {
-		revs = []Revision{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"revisions": revs})
-}
-
-func (a *API) getVersion(w http.ResponseWriter, r *http.Request) {
-	v, err := strconv.ParseInt(r.PathValue("version"), 10, 64)
-	if err != nil || v < 1 {
-		writeError(w, http.StatusBadRequest, "version must be a positive number")
-		return
-	}
-	p, err := a.store.Get(r.Context(), v)
-	if errors.Is(err, ErrNotFound) {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if err != nil {
-		a.internalError(w, "get version", err)
-		return
-	}
-	writePolicy(w, http.StatusOK, p)
-}
-
-// putPolicy publishes a new version. Callers should send If-Match with the
-// version they edited, so two people editing at once cannot overwrite each
-// other by accident. Without If-Match the change is applied regardless.
-func (a *API) putPolicy(w http.ResponseWriter, r *http.Request) {
-	base := AnyVersion
-	if raw := r.Header.Get("If-Match"); raw != "" {
-		v, err := strconv.ParseInt(strings.Trim(raw, `"`), 10, 64)
-		if err != nil || v < 0 {
-			writeError(w, http.StatusBadRequest, "If-Match must be a policy version")
-			return
-		}
-		base = v
-	}
-
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPolicyBytes))
-	if err != nil {
-		writeError(w, http.StatusRequestEntityTooLarge, "policy is too large")
-		return
-	}
-	p, err := policy.Parse(body)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-
-	author := strings.TrimSpace(r.Header.Get("X-Author"))
-	if author == "" {
-		author = "admin"
-	}
-	if len(author) > 128 {
-		author = author[:128]
-	}
-
-	saved, err := a.store.Publish(r.Context(), p, base, author)
-	if errors.Is(err, ErrVersionConflict) {
-		writeError(w, http.StatusPreconditionFailed, err.Error())
-		return
-	}
-	if err != nil {
-		a.internalError(w, "publish", err)
-		return
-	}
-	a.log.Info("policy published", "version", saved.Version, "author", author, "rules", len(saved.Rules))
-
-	// Our own Postgres listener will also hear about this, but offering it
-	// now means watchers on this replica do not have to wait for it.
-	a.bc.Offer(saved)
-	writePolicy(w, http.StatusCreated, saved)
-}
-
-func (a *API) reader(next http.HandlerFunc) http.Handler {
-	return a.auth(next, a.readToken, a.adminToken)
-}
-
-func (a *API) admin(next http.HandlerFunc) http.Handler {
-	return a.auth(next, a.adminToken)
-}
-
-func (a *API) auth(next http.HandlerFunc, allowed ...string) http.Handler {
+// securityHeaders adds headers that make the API and dashboard harder to
+// misuse from other sites.
+func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || !tokenMatches(token, allowed) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="tarpit-control"`)
-			writeError(w, http.StatusUnauthorized, "missing or invalid token")
-			return
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			h.Set("Cache-Control", "no-store")
 		}
-		next(w, r)
+		next.ServeHTTP(w, r)
 	})
 }
 
-// tokenMatches compares in constant time so the check does not leak how
-// many characters of a guess were right.
-func tokenMatches(got string, allowed []string) bool {
-	match := 0
-	for _, want := range allowed {
-		match |= subtle.ConstantTimeCompare([]byte(got), []byte(want))
+// principal is whoever is making a request.
+type principal struct {
+	// actor names them in the audit log.
+	actor string
+
+	superadmin bool
+	proxy      bool // the read token: may only read the bundle
+
+	user    *User
+	session *Session
+	roles   map[string]Role // a user's memberships
+
+	key *APIKey // set for API key callers
+}
+
+// role returns what p may do in a tenant.
+func (p *principal) role(tenantID string) Role {
+	switch {
+	case p.superadmin:
+		return RoleOwner
+	case p.key != nil:
+		if p.key.TenantID == tenantID {
+			return p.key.Role
+		}
+		return RoleNone
+	default:
+		return p.roles[tenantID]
 	}
-	return match == 1
+}
+
+// authenticate works out who is calling. It returns nil when the request
+// carries no valid credentials.
+func (a *API) authenticate(r *http.Request) (*principal, error) {
+	if auth := r.Header.Get("Authorization"); auth != "" {
+		token, ok := strings.CutPrefix(auth, "Bearer ")
+		if !ok {
+			return nil, nil
+		}
+		switch {
+		case subtle.ConstantTimeCompare([]byte(token), []byte(a.cfg.AdminToken)) == 1:
+			return &principal{actor: "admin-token", superadmin: true}, nil
+		case subtle.ConstantTimeCompare([]byte(token), []byte(a.cfg.ReadToken)) == 1:
+			return &principal{actor: "proxy", proxy: true}, nil
+		case strings.HasPrefix(token, APIKeyPrefix):
+			k, err := a.db.AuthenticateAPIKey(r.Context(), token)
+			if errors.Is(err, ErrNotFound) || errors.Is(err, errBadToken) {
+				return nil, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			return &principal{actor: "key:" + k.Prefix, key: &k}, nil
+		}
+		return nil, nil
+	}
+
+	c, err := r.Cookie(SessionCookie)
+	if err != nil {
+		return nil, nil
+	}
+	s, err := a.db.SessionByToken(r.Context(), c.Value)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, errBadToken) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if s.User.Disabled {
+		return nil, nil
+	}
+	roles, err := a.db.Memberships(r.Context(), s.User.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &principal{actor: s.User.Email, superadmin: s.User.Superadmin, user: &s.User, session: &s, roles: roles}, nil
+}
+
+// authed lets through any valid caller. Cookie sessions must also send
+// the CSRF header on anything that is not a read.
+func (a *API) authed(h func(http.ResponseWriter, *http.Request, *principal)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, err := a.authenticate(r)
+		if err != nil {
+			a.internalError(w, "authenticate", err)
+			return
+		}
+		if p == nil {
+			writeError(w, http.StatusUnauthorized, "sign in or send a valid bearer token")
+			return
+		}
+		if p.session != nil && !safeMethod(r.Method) &&
+			subtle.ConstantTimeCompare([]byte(r.Header.Get(csrfHeader)), []byte(p.session.CSRFToken)) != 1 {
+			writeError(w, http.StatusForbidden, "missing or wrong "+csrfHeader+" header")
+			return
+		}
+		// The read token is only for proxies fetching the bundle.
+		if p.proxy && !strings.HasPrefix(r.URL.Path, "/v1/bundle") {
+			writeError(w, http.StatusForbidden, "the read token can only fetch the configuration bundle")
+			return
+		}
+		h(w, r, p)
+	})
+}
+
+// tenant lets through callers with at least min in the tenant named in
+// the path. Callers with no access at all get 404, so they cannot probe
+// which tenants exist.
+func (a *API) tenant(min Role, h func(http.ResponseWriter, *http.Request, *principal, string)) http.Handler {
+	return a.authed(func(w http.ResponseWriter, r *http.Request, p *principal) {
+		id := r.PathValue("tenant")
+		role := p.role(id)
+		if role == RoleNone {
+			writeError(w, http.StatusNotFound, "tenant not found")
+			return
+		}
+		if !role.AtLeast(min) {
+			writeError(w, http.StatusForbidden, fmt.Sprintf("this needs the %s role or higher", min))
+			return
+		}
+		h(w, r, p, id)
+	})
+}
+
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
+
+// readJSON decodes a small JSON body and rejects unknown fields, so typos
+// in requests fail loudly instead of being ignored.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return false
+	}
+	if dec.More() {
+		writeError(w, http.StatusBadRequest, "unexpected data after the JSON body")
+		return false
+	}
+	return true
+}
+
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("body must be under %d bytes", maxBodyBytes))
+		return nil, false
+	}
+	return body, true
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
 }
 
 func (a *API) internalError(w http.ResponseWriter, op string, err error) {
@@ -256,18 +364,73 @@ func (a *API) internalError(w http.ResponseWriter, op string, err error) {
 	writeError(w, http.StatusInternalServerError, "internal error")
 }
 
-func writePolicy(w http.ResponseWriter, status int, p *policy.Policy) {
-	w.Header().Set("ETag", strconv.Quote(strconv.FormatInt(p.Version, 10)))
-	writeJSON(w, status, p)
+// storeError maps the store's known errors to HTTP answers.
+func (a *API) storeError(w http.ResponseWriter, op string, err error) {
+	var taken *HostTakenError
+	var bad *InvalidError
+	switch {
+	case errors.As(err, &bad):
+		writeError(w, http.StatusUnprocessableEntity, bad.Error())
+	case errors.Is(err, ErrNotFound):
+		writeError(w, http.StatusNotFound, "not found")
+	case errors.Is(err, ErrExists):
+		writeError(w, http.StatusConflict, "already exists")
+	case errors.Is(err, ErrVersionConflict):
+		writeError(w, http.StatusPreconditionFailed, err.Error())
+	case errors.Is(err, ErrLastOwner):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.As(err, &taken):
+		writeError(w, http.StatusConflict, err.Error())
+	default:
+		a.internalError(w, op, err)
+	}
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+// queryLimit reads the optional ?limit parameter.
+func queryLimit(w http.ResponseWriter, r *http.Request, def int) (int, bool) {
+	raw := r.URL.Query().Get("limit")
+	if raw == "" {
+		return def, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > maxListLimit {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("limit must be a number from 1 to %d", maxListLimit))
+		return 0, false
+	}
+	return n, true
 }
 
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+// setCookie sets an HTTP only cookie. A negative maxAge deletes it.
+func (a *API) setCookie(w http.ResponseWriter, name, value, path string, maxAge time.Duration) {
+	c := &http.Cookie{ //nolint:gosec // Secure is only turned off by TARPIT_INSECURE_COOKIES
+		Name:     name,
+		Value:    value,
+		Path:     path,
+		MaxAge:   int(maxAge.Seconds()),
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteLaxMode,
+	}
+	if maxAge < 0 {
+		c.MaxAge = -1
+	}
+	// Only turned off for local development over plain HTTP.
+	if !a.cfg.SecureCookies {
+		c.Secure = false
+	}
+	http.SetCookie(w, c)
+}
+
+// queryDuration reads an optional duration query parameter.
+func queryDuration(w http.ResponseWriter, r *http.Request, name string, def, hi time.Duration) (time.Duration, bool) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return def, true
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 || d > hi {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("%s must be a duration up to %s", name, hi))
+		return 0, false
+	}
+	return d, true
 }

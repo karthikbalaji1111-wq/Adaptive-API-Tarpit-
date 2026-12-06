@@ -13,6 +13,7 @@ import (
 // Sighting records who a canary was handed to.
 type Sighting struct {
 	Token     string    `json:"token"`
+	TenantID  string    `json:"tenant_id"`
 	ClientID  string    `json:"client_id"`
 	IP        string    `json:"ip"`
 	Route     string    `json:"route"`
@@ -49,6 +50,7 @@ func NewRedisRegistry(client redis.UniversalClient, prefix string) *RedisRegistr
 func (r *RedisRegistry) Record(ctx context.Context, s Sighting) error {
 	key := r.prefix + "canary:" + s.Token
 	pipe := r.client.TxPipeline()
+	pipe.HSetNX(ctx, key, "tenant_id", s.TenantID)
 	pipe.HSetNX(ctx, key, "client_id", s.ClientID)
 	pipe.HSetNX(ctx, key, "ip", s.IP)
 	pipe.HSetNX(ctx, key, "route", s.Route)
@@ -72,6 +74,7 @@ func (r *RedisRegistry) Lookup(ctx context.Context, token string) (*Sighting, er
 	seen, _ := time.Parse(time.RFC3339, vals["first_seen"])
 	return &Sighting{
 		Token:     token,
+		TenantID:  vals["tenant_id"],
 		ClientID:  vals["client_id"],
 		IP:        vals["ip"],
 		Route:     vals["route"],

@@ -1,22 +1,21 @@
 # Local stack: two proxies behind one control plane, sharing Redis, with
 # events flowing through Redpanda into ClickHouse and back out as scores.
-# Start it with: make up
+# Start it with: make up, then make seed to add a demo tenant.
+#
+# Every secret here is a throwaway default for local use. Set the
+# variables to real values anywhere else.
 name: tarpit
 
 x-proxy: &proxy
   build: { context: .., args: { SERVICE: tarpit-proxy } }
   environment: &proxy-env
-    TARPIT_UPSTREAM_URL: http://demo-api:8000
     TARPIT_REDIS_ADDRS: redis:6379
     TARPIT_KAFKA_BROKERS: redpanda:9092
     TARPIT_CONTROL_URL: http://control:8081
-    TARPIT_CONTROL_TOKEN: ${TARPIT_READ_TOKEN:-local-read-token-change-me}
-    TARPIT_POLICY_FILE: /etc/tarpit/policy.json
+    TARPIT_CONTROL_TOKEN: ${TARPIT_READ_TOKEN:-local-read-token-change-me-0123456789}
     TARPIT_DECEPTION_SECRET: ${TARPIT_DECEPTION_SECRET:-local-deception-secret-change-me-0123456789}
     TARPIT_ADMIN_API_TOKEN: ${TARPIT_ADMIN_API_TOKEN:-local-proxy-admin-token}
     TARPIT_LOG_LEVEL: info
-  volumes:
-    - ./policies/default.json:/etc/tarpit/policy.json:ro
   depends_on:
     redis: { condition: service_healthy }
     control: { condition: service_started }
@@ -37,11 +36,19 @@ services:
     build: { context: .., args: { SERVICE: tarpit-control } }
     environment:
       TARPIT_DATABASE_URL: postgres://tarpit:tarpit@postgres:5432/tarpit?sslmode=disable
-      TARPIT_ADMIN_TOKEN: ${TARPIT_ADMIN_TOKEN:-local-admin-token-change-me}
-      TARPIT_READ_TOKEN: ${TARPIT_READ_TOKEN:-local-read-token-change-me}
+      TARPIT_ADMIN_TOKEN: ${TARPIT_ADMIN_TOKEN:-local-admin-token-change-me-0123456789}
+      TARPIT_READ_TOKEN: ${TARPIT_READ_TOKEN:-local-read-token-change-me-0123456789}
+      TARPIT_BOOTSTRAP_ADMIN_EMAIL: ${TARPIT_BOOTSTRAP_ADMIN_EMAIL:-admin@example.com}
+      TARPIT_BOOTSTRAP_ADMIN_PASSWORD: ${TARPIT_BOOTSTRAP_ADMIN_PASSWORD:-change-me-local-password}
+      TARPIT_REDIS_ADDRS: redis:6379
+      TARPIT_CLICKHOUSE_DSN: clickhouse://tarpit:tarpit@clickhouse:9000/tarpit
+      # The local stack is served over plain HTTP.
+      TARPIT_INSECURE_COOKIES: "true"
     ports: ["8081:8081", "9091:9091"]
     depends_on:
       postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
     restart: unless-stopped
 
   scorer:

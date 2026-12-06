@@ -11,6 +11,7 @@ import (
 // human and bot make clients with typical behaviour, plus some noise.
 func human(r *rand.Rand, id string) Client {
 	return Client{
+		TenantID:        "acme",
 		ID:              id,
 		Requests:        uint64(10 + r.IntN(30)),
 		RatePerMinute:   2 + r.Float64()*6,
@@ -27,6 +28,7 @@ func human(r *rand.Rand, id string) Client {
 
 func bot(r *rand.Rand, id string, caught bool) Client {
 	c := Client{
+		TenantID:        "acme",
 		ID:              id,
 		Requests:        uint64(200 + r.IntN(400)),
 		RatePerMinute:   40 + r.Float64()*100,
@@ -174,5 +176,39 @@ func BenchmarkScore10k(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		s.Score(batch)
+	}
+}
+
+func TestEachTenantHasItsOwnNormal(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	var clients []Client
+	// A search API where every client is busy, and a quiet shop API.
+	for i := range 60 {
+		c := human(r, fmt.Sprintf("s%d", i))
+		c.TenantID = "search"
+		c.RatePerMinute = 60 + r.Float64()*20
+		clients = append(clients, c)
+	}
+	for i := range 60 {
+		c := human(r, fmt.Sprintf("q%d", i))
+		c.TenantID = "shop"
+		clients = append(clients, c)
+	}
+	// The same pace is ordinary on search and odd on the shop.
+	busySearch := human(r, "busy")
+	busySearch.TenantID, busySearch.RatePerMinute = "search", 70
+	busyShop := busySearch
+	busyShop.TenantID, busyShop.ID = "shop", "busy"
+	clients = append(clients, busySearch, busyShop)
+
+	got := map[string]float64{}
+	for _, res := range NewScorer(nil).Score(clients) {
+		got[res.TenantID+":"+res.ClientID] = res.Score
+	}
+	if got["search:busy"] >= got["shop:busy"] {
+		t.Fatalf("search:busy=%v shop:busy=%v, want the shop client to look odder", got["search:busy"], got["shop:busy"])
+	}
+	if got["search:busy"] > 50 {
+		t.Fatalf("search:busy=%v, a normal pace for that API should not look like a bot", got["search:busy"])
 	}
 }

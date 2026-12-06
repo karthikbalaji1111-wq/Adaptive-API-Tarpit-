@@ -8,6 +8,8 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/chconn"
 )
 
 // Warehouse reads recent traffic from ClickHouse and writes scores back.
@@ -18,19 +20,9 @@ type Warehouse struct {
 // OpenWarehouse connects using a DSN such as
 // clickhouse://user:pass@host:9000/tarpit.
 func OpenWarehouse(ctx context.Context, dsn string) (*Warehouse, error) {
-	opts, err := clickhouse.ParseDSN(dsn)
+	conn, err := chconn.Open(ctx, dsn, 8)
 	if err != nil {
-		return nil, fmt.Errorf("clickhouse dsn: %w", err)
-	}
-	opts.DialTimeout = 5 * time.Second
-	opts.MaxOpenConns = 8
-	conn, err := clickhouse.Open(opts)
-	if err != nil {
-		return nil, fmt.Errorf("clickhouse: %w", err)
-	}
-	if err := conn.Ping(ctx); err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("clickhouse ping: %w", err)
+		return nil, err
 	}
 	return &Warehouse{conn: conn}, nil
 }
@@ -61,11 +53,12 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 		cfg.RetentionDays = 30
 	}
 	stmts := []string{
-		// Raw events. Sorted by client and time, because almost every
-		// query asks "what has this client been doing lately".
+		// Raw events. Sorted by tenant, client and time, because almost
+		// every query asks "what has this client been doing lately".
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests (
 			ts              DateTime64(3, 'UTC'),
 			proxy_id        LowCardinality(String),
+			tenant_id       LowCardinality(String),
 			client_id       String,
 			ip              String,
 			method          LowCardinality(String),
@@ -84,13 +77,14 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 			duration_ms     Float32
 		) ENGINE = MergeTree
 		PARTITION BY toDate(ts)
-		ORDER BY (client_id, ts)
+		ORDER BY (tenant_id, client_id, ts)
 		TTL toDateTime(ts) + INTERVAL %d DAY`, cfg.RetentionDays),
 
 		// Every score the scorer produces, with its reasons. The dashboard
 		// reads this to explain why a client was treated the way it was.
 		`CREATE TABLE IF NOT EXISTS client_scores (
 			ts        DateTime64(3, 'UTC'),
+			tenant_id LowCardinality(String),
 			client_id String,
 			score     Float32,
 			anomaly   Float32,
@@ -99,7 +93,7 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 			features  Array(Float32)
 		) ENGINE = MergeTree
 		PARTITION BY toDate(ts)
-		ORDER BY (client_id, ts)
+		ORDER BY (tenant_id, client_id, ts)
 		TTL toDateTime(ts) + INTERVAL 14 DAY`,
 	}
 
@@ -144,21 +138,23 @@ const browserFamily = `multiIf(
 var featureQuery = `
 WITH
 recent AS (
-	SELECT client_id, ts, path, status, has_referer, header_shape, tls_hash, user_agent, action, rule, risk_score
+	SELECT tenant_id, client_id, ts, path, status, has_referer, header_shape, tls_hash, user_agent, action, rule, risk_score
 	FROM requests
 	WHERE ts >= now64(3) - toIntervalSecond({window:UInt32})
 ),
-total AS (SELECT greatest(uniqExact(client_id), 1) AS clients FROM recent),
+total AS (SELECT tenant_id, greatest(uniqExact(client_id), 1) AS clients FROM recent GROUP BY tenant_id),
 shapes AS (
-	SELECT header_shape, uniqExact(client_id) AS clients FROM recent GROUP BY header_shape
+	SELECT tenant_id, header_shape, uniqExact(client_id) AS clients FROM recent GROUP BY tenant_id, header_shape
 ),
 tls AS (
-	SELECT family, tls_hash, uniqExact(client_id) / sum(uniqExact(client_id)) OVER (PARTITION BY family) AS share
-	FROM (SELECT ` + fmt.Sprintf(browserFamily, "user_agent") + ` AS family, tls_hash, client_id FROM recent WHERE tls_hash != '')
-	GROUP BY family, tls_hash
+	SELECT tenant_id, family, tls_hash,
+		uniqExact(client_id) / sum(uniqExact(client_id)) OVER (PARTITION BY tenant_id, family) AS share
+	FROM (SELECT tenant_id, ` + fmt.Sprintf(browserFamily, "user_agent") + ` AS family, tls_hash, client_id FROM recent WHERE tls_hash != '')
+	GROUP BY tenant_id, family, tls_hash
 ),
 per_client AS (
 	SELECT
+		tenant_id,
 		client_id,
 		count() AS requests,
 		count() / ({window:UInt32} / 60) AS rpm,
@@ -180,19 +176,19 @@ per_client AS (
 		countIf(action IN ('block', 'deceive', 'tarpit') AND rule != '' AND risk_score < 50) AS rule_hits,
 		countIf(action != 'allow' OR status >= 400) = 0 AS quiet
 	FROM recent
-	GROUP BY client_id
+	GROUP BY tenant_id, client_id
 	HAVING requests >= {min_requests:UInt32}
 )
 SELECT
-	p.client_id, p.requests, p.rpm, p.distinct_paths, p.error_ratio, p.referer_ratio,
+	p.tenant_id, p.client_id, p.requests, p.rpm, p.distinct_paths, p.error_ratio, p.referer_ratio,
 	p.gap_cv, p.sequential,
 	s.clients / t.clients AS header_share,
 	if(p.tls_hash = '', -1, tls.share) AS tls_share,
 	p.rule_hits, p.quiet
 FROM per_client AS p
-CROSS JOIN total AS t
-LEFT JOIN shapes AS s ON s.header_shape = p.shape
-LEFT JOIN tls ON tls.tls_hash = p.tls_hash AND tls.family = p.family
+JOIN total AS t ON t.tenant_id = p.tenant_id
+LEFT JOIN shapes AS s ON s.tenant_id = p.tenant_id AND s.header_shape = p.shape
+LEFT JOIN tls ON tls.tenant_id = p.tenant_id AND tls.tls_hash = p.tls_hash AND tls.family = p.family
 LIMIT {max_clients:UInt32}`
 
 // RecentClients returns every client with at least minRequests requests in
@@ -213,7 +209,7 @@ func (w *Warehouse) RecentClients(ctx context.Context, window time.Duration, min
 	for rows.Next() {
 		var c Client
 		if err := rows.Scan(
-			&c.ID, &c.Requests, &c.RatePerMinute, &c.DistinctPaths, &c.ErrorRatio, &c.RefererRatio,
+			&c.TenantID, &c.ID, &c.Requests, &c.RatePerMinute, &c.DistinctPaths, &c.ErrorRatio, &c.RefererRatio,
 			&c.GapCV, &c.SequentialRatio, &c.HeaderShare, &c.TLSShare, &c.RuleHits, &c.QuietAllows,
 		); err != nil {
 			return nil, fmt.Errorf("feature row: %w", err)
@@ -241,7 +237,7 @@ func (w *Warehouse) SaveScores(ctx context.Context, at time.Time, results []Resu
 		if reasons == nil {
 			reasons = []string{}
 		}
-		if err := batch.Append(at, r.ClientID, float32(r.Score), float32(r.Anomaly), float32(r.Model), reasons, feats); err != nil {
+		if err := batch.Append(at, r.TenantID, r.ClientID, float32(r.Score), float32(r.Anomaly), float32(r.Model), reasons, feats); err != nil {
 			_ = batch.Abort()
 			return fmt.Errorf("append score: %w", err)
 		}

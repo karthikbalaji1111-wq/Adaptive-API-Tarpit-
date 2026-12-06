@@ -10,7 +10,9 @@ There are three services, plus the usual infrastructure around them.
 
 The proxy is the data plane. It is a reverse proxy written in Go that every request passes through. For each request it works out who the client really is, looks up how fast that client has been sending requests and how risky it currently looks, runs the policy, and then acts. Proxies keep no state of their own, so you can run one or a hundred of them behind a load balancer.
 
-The control plane owns the policy. Operators change the policy through its API, every version is saved in Postgres so changes can be audited and rolled back, and new versions reach every proxy within moments. Proxies hold a long poll open to the control plane, and control plane replicas use Postgres LISTEN and NOTIFY to tell each other when something was published. If the control plane goes away, proxies keep running on the last policy they had.
+The control plane owns configuration and access. One proxy fleet can protect many APIs at once, and each one is a tenant with its own host names, its own upstream, its own policy, and its own rates and scores, kept apart from every other tenant. Operators manage tenants through the control plane's API. Every policy version is saved in Postgres so changes can be audited and rolled back, and every change reaches all proxies within moments as one versioned bundle, so a proxy never runs half of an update. Proxies hold a long poll open to the control plane, and control plane replicas use Postgres LISTEN and NOTIFY to tell each other when something changed. If the control plane goes away, proxies keep running on the last bundle they had.
+
+People sign in with a password or through single sign-on with any OpenID Connect provider. Each person has a role in each tenant: owners manage members, admins change settings, policies and keys, analysts can also look up who received a canary, and viewers can read. Scripts use API keys that belong to one tenant and can never be stronger than the person who made them. Only hashes of passwords, keys and session ids are stored, sign in attempts are rate limited, dashboard sessions need a CSRF token for any change, and every change lands in an audit log.
 
 The scorer is the part that learns. Every request produces an event that the proxy sends to Kafka (Redpanda locally) without ever waiting on it. ClickHouse reads that topic directly. Every few seconds the scorer asks ClickHouse what each active client has been doing, turns that into a risk score from 0 to 100, and writes the scores to Redis. The proxy reads a client's score in the same Redis round trip it already makes for the request rate, so scoring adds no extra latency to a request.
 
@@ -32,7 +34,7 @@ Allow forwards the request untouched. Throttle answers 429 once a client goes ov
 
 Tarpit forwards the request, but holds it first and then sends the real response back a few bytes at a time. To the scraper it looks like a slow server, not a ban, so it keeps waiting instead of switching IP. Every tarpitted response takes a slot from a fixed pool and has a hard time limit, so a flood of bots cannot exhaust the proxy.
 
-Deceive rewrites the response. It keeps the exact shape of the real JSON, so the scraper's parser keeps working, but quietly nudges prices, counts and other numbers. The changes come from a seed made from the client id, so the same client always sees the same fake numbers and a consistency check finds nothing wrong. Ids, paging fields, text and flags are left alone so that following links still works. One extra record is slipped into each list with a canary id tied to that client. If that id ever turns up somewhere else, the proxy's admin API can say exactly which client took it, from which IP, and when. If a response cannot be faked safely, it is withheld rather than passed through.
+Deceive rewrites the response. It keeps the exact shape of the real JSON, so the scraper's parser keeps working, but quietly nudges prices, counts and other numbers. The changes come from a seed made from the client id, so the same client always sees the same fake numbers and a consistency check finds nothing wrong. Ids, paging fields, text and flags are left alone so that following links still works. One extra record is slipped into each list with a canary id tied to that client. If that id ever turns up somewhere else, the control plane can say exactly which client took it, from which IP, and when, and it records who asked. If a response cannot be faked safely, it is withheld rather than passed through.
 
 ## What a policy looks like
 
@@ -44,10 +46,10 @@ You need Docker. This starts two proxies, the control plane, the scorer, Redis, 
 
 ```
 make up
-make push-policy
+make seed
 ```
 
-The proxies listen on ports 8080 and 8082, and their metrics are on 9090 and 9092. Try a request as a browser would send it, then the same request with a python-requests user agent, and compare the prices you get back.
+The seed step creates a demo tenant that answers on every host and gives it the sample policy. The proxies listen on ports 8080 and 8082, and their metrics are on 9090 and 9092. The control plane API is on 8081; sign in as admin@example.com with the password change-me-local-password. Try a request as a browser would send it, then the same request with a python-requests user agent, and compare the prices you get back.
 
 To run the tests:
 
@@ -63,10 +65,10 @@ The Postgres and ClickHouse tests run when TARPIT_TEST_POSTGRES_DSN and TARPIT_T
 
 Everything is set through environment variables, and each service lists its own at the top of its main.go.
 
-For the proxy, the important ones are TARPIT_UPSTREAM_URL for the API being protected, TARPIT_REDIS_ADDRS for shared state, TARPIT_KAFKA_BROKERS for events, TARPIT_CONTROL_URL and TARPIT_CONTROL_TOKEN for the control plane, TARPIT_TRUSTED_PROXIES for the networks your load balancers live in, and TARPIT_DECEPTION_SECRET, at least 32 characters, to turn on deception. TARPIT_FAIL_OPEN decides what happens if Redis is down: by default the proxy keeps serving and skips rate checks, because most APIs would rather stay up.
+For the proxy, the important ones are TARPIT_CONTROL_URL and TARPIT_CONTROL_TOKEN for the control plane, TARPIT_REDIS_ADDRS for shared state, TARPIT_KAFKA_BROKERS for events, TARPIT_TRUSTED_PROXIES for the networks your load balancers live in, and TARPIT_DECEPTION_SECRET, at least 32 characters, to turn on deception. TARPIT_FAIL_OPEN decides what happens if Redis is down: by default the proxy keeps serving and skips rate checks, because most APIs would rather stay up. A proxy can also run on its own without a control plane, using TARPIT_UPSTREAM_URL and an optional TARPIT_POLICY_FILE.
 
-For the control plane, set TARPIT_DATABASE_URL, TARPIT_ADMIN_TOKEN and TARPIT_READ_TOKEN. For the scorer, set TARPIT_CLICKHOUSE_DSN, TARPIT_REDIS_ADDRS, and TARPIT_CLICKHOUSE_KAFKA_BROKERS if ClickHouse should read events from Kafka itself.
+For the control plane, set TARPIT_DATABASE_URL, TARPIT_ADMIN_TOKEN and TARPIT_READ_TOKEN, each token at least 32 characters. TARPIT_BOOTSTRAP_ADMIN_EMAIL and TARPIT_BOOTSTRAP_ADMIN_PASSWORD create the first superadmin. TARPIT_REDIS_ADDRS enables canary lookups and TARPIT_CLICKHOUSE_DSN enables traffic analytics. Single sign-on is turned on with TARPIT_OIDC_ISSUER, TARPIT_OIDC_CLIENT_ID, TARPIT_OIDC_CLIENT_SECRET and TARPIT_OIDC_REDIRECT_URL. For the scorer, set TARPIT_CLICKHOUSE_DSN, TARPIT_REDIS_ADDRS, and TARPIT_CLICKHOUSE_KAFKA_BROKERS if ClickHouse should read events from Kafka itself.
 
 ## Where it is going
 
-Next comes a multi tenant dashboard with proper access control and live views of what the engine is doing, and after that load tests, chaos tests, Kubernetes and Terraform for deploying it for real.
+Next comes the web dashboard with live views of what the engine is doing, and after that load tests, chaos tests, Kubernetes and Terraform for deploying it for real.

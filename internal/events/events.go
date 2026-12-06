@@ -16,6 +16,7 @@ import (
 type Event struct {
 	Time          time.Time `json:"ts"`
 	ProxyID       string    `json:"proxy_id"`
+	TenantID      string    `json:"tenant_id"`
 	ClientID      string    `json:"client_id"`
 	IP            string    `json:"ip"`
 	Method        string    `json:"method"`

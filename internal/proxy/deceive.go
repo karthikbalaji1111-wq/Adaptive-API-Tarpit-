@@ -18,9 +18,13 @@ type deceiveKey struct{}
 // deceiveInfo travels with a request through the reverse proxy, so the
 // response hook knows whose fake data to make.
 type deceiveInfo struct {
+	tenantID string
 	clientID string
-	ip       string
-	route    string
+	// seedKey picks the fake values. It includes the tenant, so the same
+	// client sees different fakes, and different canaries, on each API.
+	seedKey string
+	ip      string
+	route   string
 }
 
 func withDeceive(ctx context.Context, info deceiveInfo) context.Context {
@@ -61,7 +65,7 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 		return errDropped
 	}
 
-	res, err := p.cfg.Deceiver.Mutate(body, info.clientID, info.route)
+	res, err := p.cfg.Deceiver.Mutate(body, info.seedKey, info.route)
 	if err != nil {
 		p.cfg.Metrics.deceived.WithLabelValues("dropped_invalid_json").Inc()
 		return errDropped
@@ -91,6 +95,7 @@ func (p *Proxy) recordCanaries(ctx context.Context, info deceiveInfo, tokens []s
 	for _, t := range tokens {
 		err := p.cfg.Canaries.Record(ctx, deception.Sighting{
 			Token:     t,
+			TenantID:  info.tenantID,
 			ClientID:  info.clientID,
 			IP:        info.ip,
 			Route:     info.route,

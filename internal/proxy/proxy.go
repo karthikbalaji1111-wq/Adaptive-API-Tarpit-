@@ -11,11 +11,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/events"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
@@ -33,17 +33,20 @@ const (
 	HeaderRule     = "X-Tarpit-Rule"
 )
 
-// EngineSource returns the policy engine to use right now.
-type EngineSource interface {
-	Current() *policy.Engine
+// RouteSource returns the compiled configuration to use right now.
+type RouteSource interface {
+	Current() *bundle.Runtime
 }
+
+type routeKey struct{}
 
 // Config holds everything the proxy needs.
 type Config struct {
-	Upstream     *url.URL
+	// PreserveHost sends the client's Host header upstream instead of the
+	// upstream's own host name.
 	PreserveHost bool
 
-	Policies     EngineSource
+	Routes       RouteSource
 	Store        state.Store
 	Fingerprints *fingerprint.Builder
 
@@ -93,10 +96,8 @@ type Proxy struct {
 // New builds a Proxy and checks its config.
 func New(cfg Config) (*Proxy, error) {
 	switch {
-	case cfg.Upstream == nil || cfg.Upstream.Host == "":
-		return nil, errors.New("proxy: upstream URL is required")
-	case cfg.Policies == nil:
-		return nil, errors.New("proxy: policy source is required")
+	case cfg.Routes == nil:
+		return nil, errors.New("proxy: route source is required")
 	case cfg.Store == nil:
 		return nil, errors.New("proxy: state store is required")
 	case cfg.Fingerprints == nil:
@@ -133,7 +134,8 @@ func New(cfg Config) (*Proxy, error) {
 	p := &Proxy{cfg: cfg}
 	p.forward = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(cfg.Upstream)
+			route := pr.In.Context().Value(routeKey{}).(*bundle.Route)
+			pr.SetURL(route.Upstream)
 			pr.SetXForwarded()
 			if cfg.PreserveHost {
 				pr.Out.Host = pr.In.Host
@@ -169,7 +171,17 @@ func NewTransport(responseHeaderTimeout time.Duration) *http.Transport {
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := p.cfg.Now()
 	fp := p.cfg.Fingerprints.Build(r)
-	engine := p.cfg.Policies.Current()
+
+	route, ok := p.cfg.Routes.Current().Lookup(r.Host)
+	if !ok {
+		p.finish(start, "unknown_host", "")
+		writeJSONError(w, http.StatusMisdirectedRequest, "unknown host")
+		return
+	}
+	engine := route.Engine
+	// Rates, scores and fake data are all kept per tenant, so the same
+	// client seen on two different APIs is tracked separately on each.
+	stateKey := route.TenantID + ":" + fp.ClientID
 
 	// Record what happened once the response is finished, whatever path
 	// the request took. The recorder also catches the status code.
@@ -177,6 +189,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ev := events.Event{
 		Time:          start,
 		ProxyID:       p.cfg.ProxyID,
+		TenantID:      route.TenantID,
 		ClientID:      fp.ClientID,
 		IP:            fp.IP.String(),
 		Method:        r.Method,
@@ -206,7 +219,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// This keeps a network round trip off the hot path when it is not needed.
 	rateKnown := true
 	if engine.NeedsState() {
-		obs, err := p.hit(r.Context(), fp.ClientID, start)
+		obs, err := p.hit(r.Context(), stateKey, start)
 		if err != nil {
 			p.cfg.Metrics.storeErrors.Inc()
 			p.cfg.Logger.Warn("state store unavailable", "err", err, "fail_open", p.cfg.FailOpen)
@@ -227,6 +240,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d := engine.Evaluate(&req)
 	ev.Rule = d.RuleID
 	logger := p.cfg.Logger.With(
+		"tenant", route.TenantID,
 		"client_id", fp.ClientID,
 		"ip", ev.IP,
 		"method", r.Method,
@@ -277,7 +291,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if d.Action == policy.ActionDeceive {
 		r = r.WithContext(withDeceive(r.Context(), deceiveInfo{
+			tenantID: route.TenantID,
 			clientID: fp.ClientID,
+			seedKey:  stateKey,
 			ip:       ev.IP,
 			route:    r.URL.Path,
 		}))
@@ -300,6 +316,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if d.RuleID != "" {
 		r.Header.Set(HeaderRule, d.RuleID)
 	}
+	r = r.WithContext(context.WithValue(r.Context(), routeKey{}, route))
 	p.forward.ServeHTTP(out, r)
 }
 

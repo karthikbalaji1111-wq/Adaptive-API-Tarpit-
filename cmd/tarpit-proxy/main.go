@@ -20,6 +20,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/events"
@@ -35,7 +36,7 @@ import (
 type settings struct {
 	listenAddr      string
 	adminAddr       string
-	upstream        *url.URL
+	upstream        string
 	preserveHost    bool
 	upstreamTimeout time.Duration
 	tlsCert         string
@@ -91,13 +92,17 @@ func loadSettings(env *config.Env) (*settings, error) {
 		logLevel:        env.String("TARPIT_LOG_LEVEL", "info"),
 	}
 
-	raw := env.Required("TARPIT_UPSTREAM_URL")
-	if raw != "" {
-		u, err := url.Parse(raw)
+	// With a control plane, each tenant brings its own upstream. Without
+	// one, the proxy protects a single API given here.
+	s.upstream = env.String("TARPIT_UPSTREAM_URL", "")
+	if s.upstream != "" {
+		u, err := url.Parse(s.upstream)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			env.Fail("TARPIT_UPSTREAM_URL must be an http or https URL")
 		}
-		s.upstream = u
+	}
+	if s.controlURL == "" && s.upstream == "" {
+		env.Fail("TARPIT_UPSTREAM_URL is required when there is no TARPIT_CONTROL_URL")
 	}
 	if (s.tlsCert == "") != (s.tlsKey == "") {
 		env.Fail("TARPIT_TLS_CERT_FILE and TARPIT_TLS_KEY_FILE must be set together")
@@ -139,24 +144,24 @@ func run() error {
 
 	reg := telemetry.NewRegistry()
 
-	// Start with the policy file if there is one, otherwise with an empty
-	// policy that lets everything through until the control plane answers.
-	initial, err := policy.Compile(&policy.Policy{})
+	initial, err := initialRoutes(cfg)
 	if err != nil {
 		return err
 	}
-	if cfg.policyFile != "" {
-		if initial, err = policysync.LoadFile(cfg.policyFile); err != nil {
-			return err
-		}
-	}
 	holder := policysync.NewHolder(initial)
-	policyVersion := prometheus.NewGauge(prometheus.GaugeOpts{
-		Namespace: "tarpit", Name: "policy_version", Help: "Version of the policy this proxy is running.",
+	configVersion := prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: "tarpit", Name: "config_version", Help: "Version of the configuration bundle this proxy is running.",
 	})
-	reg.MustRegister(policyVersion)
-	policyVersion.Set(float64(initial.Version()))
-	holder.OnChange(func(e *policy.Engine) { policyVersion.Set(float64(e.Version())) })
+	tenants := prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: "tarpit", Name: "tenants", Help: "Tenants this proxy is serving.",
+	})
+	reg.MustRegister(configVersion, tenants)
+	track := func(rt *bundle.Runtime) {
+		configVersion.Set(float64(rt.Version()))
+		tenants.Set(float64(rt.Tenants()))
+	}
+	track(initial)
+	holder.OnChange(track)
 
 	store, canaries, closeStore, err := newStores(ctx, cfg, log)
 	if err != nil {
@@ -200,9 +205,8 @@ func run() error {
 	}
 
 	handler, err := proxy.New(proxy.Config{
-		Upstream:     cfg.upstream,
 		PreserveHost: cfg.preserveHost,
-		Policies:     holder,
+		Routes:       holder,
 		Store:        store,
 		Fingerprints: fingerprint.NewBuilder(ips, tlsRec),
 		StoreTimeout: cfg.stateTimeout,
@@ -246,7 +250,7 @@ func run() error {
 
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
-		log.Info("proxy listening", "addr", cfg.listenAddr, "upstream", cfg.upstream.String(), "tls", tlsRec != nil)
+		log.Info("proxy listening", "addr", cfg.listenAddr, "tenants", holder.Current().Tenants(), "tls", tlsRec != nil)
 		return telemetry.Serve(ctx, srv, 25*time.Second, func() error {
 			if tlsRec != nil {
 				return srv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey)
@@ -274,6 +278,20 @@ func run() error {
 	err = g.Wait()
 	log.Info("proxy stopped")
 	return err
+}
+
+// initialRoutes picks what to serve before the control plane answers: the
+// config file if there is one, otherwise a single tenant that lets
+// everything through to TARPIT_UPSTREAM_URL, otherwise nothing at all.
+func initialRoutes(cfg *settings) (*bundle.Runtime, error) {
+	switch {
+	case cfg.policyFile != "":
+		return policysync.LoadFile(cfg.policyFile, cfg.upstream)
+	case cfg.upstream != "":
+		return bundle.Compile(bundle.Single(&policy.Policy{Rules: []policy.Rule{}}, cfg.upstream))
+	default:
+		return bundle.Empty(), nil
+	}
 }
 
 func hostname() string {

@@ -160,7 +160,8 @@ func (s *Service) Round(ctx context.Context) error {
 
 	scores := make(map[string]float64, len(results))
 	for _, r := range results {
-		scores[r.ClientID] = r.Score
+		// Proxies keep state per tenant, so the key carries both.
+		scores[r.TenantID+":"+r.ClientID] = r.Score
 	}
 	if err := s.cfg.Store.SetScores(ctx, scores, s.cfg.ScoreTTL); err != nil {
 		s.rounds.WithLabelValues("error").Inc()

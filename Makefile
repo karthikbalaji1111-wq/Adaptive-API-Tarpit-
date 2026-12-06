@@ -1,10 +1,15 @@
 COMPOSE := docker compose -f deploy/docker-compose.yml
-ADMIN_TOKEN ?= local-admin-token-change-me
+ADMIN_TOKEN ?= local-admin-token-change-me-0123456789
+TENANT ?= demo
 
-.PHONY: build test test-all lint bench up down logs push-policy e2e
+.PHONY: build test test-all lint bench up seed down logs push-policy e2e dashboard
 
 build:
 	go build -trimpath -o bin/ ./cmd/...
+
+# Builds the dashboard into web/dist, where the control plane embeds it.
+dashboard:
+	cd web && npm ci && npm run build
 
 test:
 	go test -race ./...
@@ -22,6 +27,10 @@ bench:
 up:
 	$(COMPOSE) up -d --build
 
+# Adds the demo tenant with the default policy.
+seed:
+	./scripts/seed.sh
+
 down:
 	$(COMPOSE) down
 
@@ -32,9 +41,8 @@ e2e:
 logs:
 	$(COMPOSE) logs -f proxy-a proxy-b control scorer
 
-# Publishes deploy/policies/default.json through the control plane.
+# Publishes deploy/policies/default.json to one tenant.
 push-policy:
-	curl -sS -X PUT http://localhost:8081/v1/policy \
+	curl -sS -X PUT http://localhost:8081/v1/tenants/$(TENANT)/policy \
 		-H "Authorization: Bearer $(ADMIN_TOKEN)" \
-		-H "X-Author: $${USER:-local}" \
 		--data-binary @deploy/policies/default.json

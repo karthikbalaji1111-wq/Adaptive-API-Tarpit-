@@ -4,6 +4,7 @@ import "math"
 
 // Result is the score for one client.
 type Result struct {
+	TenantID string
 	ClientID string
 	Score    float64 // 0 to 100
 	Anomaly  float64 // 0 to 1, how unusual next to everyone else
@@ -11,6 +12,11 @@ type Result struct {
 	Reasons  []string
 	Features Vector
 }
+
+// minTenantClients is how many clients a tenant needs before it gets a
+// baseline of its own. Smaller tenants are compared with all traffic,
+// because a handful of clients says little about what normal looks like.
+const minTenantClients = 30
 
 // minExamples is how many of each label the model needs before its
 // opinion is trusted. Until then, scores come from the anomaly part only.
@@ -42,20 +48,33 @@ func (s *Scorer) Score(clients []Client) []Result {
 		return nil
 	}
 	vs := make([]Vector, len(clients))
+	byTenant := map[string][]Vector{}
 	for i := range clients {
 		vs[i] = clients[i].Vector()
+		byTenant[clients[i].TenantID] = append(byTenant[clients[i].TenantID], vs[i])
 	}
-	base := NewBaseline(vs)
+	// Each API has its own idea of normal: a search API sees far more
+	// requests per client than a checkout API. So clients are compared
+	// with others on the same tenant when there are enough of them.
+	global := NewBaseline(vs)
+	baselines := make(map[string]Baseline, len(byTenant))
+	for t, tv := range byTenant {
+		if len(tv) >= minTenantClients {
+			baselines[t] = NewBaseline(tv)
+		} else {
+			baselines[t] = global
+		}
+	}
 
 	var examples []Example
 	var pos, neg int
 	results := make([]Result, len(clients))
 	for i, c := range clients {
-		z := base.Z(vs[i])
+		z := baselines[c.TenantID].Z(vs[i])
 		anomaly, aContrib := anomalyProbability(z)
 		model, mContrib := s.model.Predict(z)
 
-		r := Result{ClientID: c.ID, Anomaly: anomaly, Model: model, Features: vs[i]}
+		r := Result{TenantID: c.TenantID, ClientID: c.ID, Anomaly: anomaly, Model: model, Features: vs[i]}
 		prob, contrib := anomaly, aContrib
 		if s.model.Trained > 0 {
 			prob = (anomaly + model) / 2

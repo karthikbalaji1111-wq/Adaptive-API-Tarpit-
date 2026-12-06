@@ -1,0 +1,492 @@
+package controlplane
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/analytics"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
+)
+
+// getBundle returns the whole configuration. Only proxies and superadmins
+// may see it, because it holds every tenant.
+func (a *API) getBundle(w http.ResponseWriter, _ *http.Request, p *principal) {
+	if !p.proxy && !p.superadmin {
+		writeError(w, http.StatusForbidden, "only proxies and superadmins can read the bundle")
+		return
+	}
+	writeJSON(w, http.StatusOK, a.cfg.Broadcaster.Latest())
+}
+
+// watchBundle is a long poll. It answers as soon as a bundle newer than
+// ?after exists, or with 204 No Content when the wait runs out. Long
+// polling works through every load balancer and needs nothing special on
+// the proxy side.
+func (a *API) watchBundle(w http.ResponseWriter, r *http.Request, p *principal) {
+	if !p.proxy && !p.superadmin {
+		writeError(w, http.StatusForbidden, "only proxies and superadmins can read the bundle")
+		return
+	}
+	after, err := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	if err != nil || after < 0 {
+		writeError(w, http.StatusBadRequest, "after must be a non-negative version number")
+		return
+	}
+	wait, ok := queryDuration(w, r, "timeout", defaultWatchWait, maxWatchTimeout)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), wait)
+	defer cancel()
+	if b := a.cfg.Broadcaster.WaitNewer(ctx, after); b != nil {
+		writeJSON(w, http.StatusOK, b)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) listTenants(w http.ResponseWriter, r *http.Request, p *principal) {
+	var ids []string
+	switch {
+	case p.superadmin:
+		ids = nil // all of them
+	case p.key != nil:
+		ids = []string{p.key.TenantID}
+	default:
+		ids = make([]string, 0, len(p.roles))
+		for id := range p.roles {
+			ids = append(ids, id)
+		}
+	}
+	ts, err := a.db.ListTenants(r.Context(), ids)
+	if err != nil {
+		a.internalError(w, "list tenants", err)
+		return
+	}
+	type withRole struct {
+		TenantInfo
+		Role Role `json:"role"`
+	}
+	out := make([]withRole, len(ts))
+	for i, t := range ts {
+		out[i] = withRole{t, p.role(t.ID)}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// createTenant is for superadmins. The new tenant starts with an empty
+// policy, so it forwards everything until someone writes rules.
+func (a *API) createTenant(w http.ResponseWriter, r *http.Request, p *principal) {
+	if !p.superadmin {
+		writeError(w, http.StatusForbidden, "only superadmins can create tenants")
+		return
+	}
+	var in struct {
+		TenantInput
+		OwnerEmail string `json:"owner_email"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Hosts = normalizeHosts(in.Hosts)
+	if in.OwnerEmail != "" {
+		// Check the email first, so a typo does not leave an ownerless tenant.
+		if _, err := NormalizeEmail(in.OwnerEmail); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "owner_email: "+err.Error())
+			return
+		}
+	}
+	ownerID := ""
+	if p.user != nil {
+		ownerID = p.user.ID
+	}
+	t, err := a.db.CreateTenant(r.Context(), in.TenantInput, ownerID, p.actor)
+	if err != nil {
+		a.storeError(w, "create tenant", err)
+		return
+	}
+	if in.OwnerEmail != "" {
+		if _, err := a.db.SetMember(r.Context(), t.ID, in.OwnerEmail, "", RoleOwner, "", p.actor); err != nil {
+			a.storeError(w, "add owner", err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusCreated, t)
+}
+
+func (a *API) getTenant(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	t, err := a.db.GetTenant(r.Context(), id)
+	if err != nil {
+		a.storeError(w, "get tenant", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+// patchTenant changes only the fields that are sent.
+func (a *API) patchTenant(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+	var in struct {
+		Name     *string   `json:"name"`
+		Hosts    *[]string `json:"hosts"`
+		Upstream *string   `json:"upstream"`
+		Disabled *bool     `json:"disabled"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	cur, err := a.db.GetTenant(r.Context(), id)
+	if err != nil {
+		a.storeError(w, "patch tenant", err)
+		return
+	}
+	next := TenantInput{ID: id, Name: cur.Name, Hosts: cur.Hosts, Upstream: cur.Upstream, Disabled: cur.Disabled}
+	if in.Name != nil {
+		next.Name = *in.Name
+	}
+	if in.Hosts != nil {
+		next.Hosts = normalizeHosts(*in.Hosts)
+	}
+	if in.Upstream != nil {
+		next.Upstream = *in.Upstream
+	}
+	if in.Disabled != nil {
+		next.Disabled = *in.Disabled
+	}
+	t, err := a.db.UpdateTenant(r.Context(), next, p.actor)
+	if err != nil {
+		a.storeError(w, "patch tenant", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func normalizeHosts(hosts []string) []string {
+	out := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), "."))
+	}
+	return out
+}
+
+func etag(version int64) string { return `"` + strconv.FormatInt(version, 10) + `"` }
+
+func writePolicy(w http.ResponseWriter, p *policy.Policy) {
+	w.Header().Set("ETag", etag(p.Version))
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (a *API) getPolicy(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	p, err := a.db.Policy(r.Context(), id)
+	if err != nil {
+		a.storeError(w, "get policy", err)
+		return
+	}
+	writePolicy(w, p)
+}
+
+// putPolicy publishes a new policy version. Send If-Match with the ETag of
+// the version you edited; if someone published in between, the request
+// fails with 412 instead of silently undoing their change.
+func (a *API) putPolicy(w http.ResponseWriter, r *http.Request, pr *principal, id string) {
+	base := int64(-1)
+	if m := r.Header.Get("If-Match"); m != "" {
+		v, err := strconv.ParseInt(strings.Trim(m, `"`), 10, 64)
+		if err != nil || v < 0 {
+			writeError(w, http.StatusBadRequest, "If-Match must be a policy ETag")
+			return
+		}
+		base = v
+	}
+	body, ok := readBody(w, r)
+	if !ok {
+		return
+	}
+	p, err := policy.Parse(body)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	saved, err := a.db.PublishPolicy(r.Context(), id, p, base, pr.actor)
+	if err != nil {
+		a.storeError(w, "publish policy", err)
+		return
+	}
+	a.log.Info("policy published", "tenant", id, "version", saved.Version, "actor", pr.actor)
+	writePolicy(w, saved)
+}
+
+// validatePolicy checks a policy without saving it, so editors can show
+// problems as the user types.
+func (a *API) validatePolicy(w http.ResponseWriter, r *http.Request, _ *principal, _ string) {
+	body, ok := readBody(w, r)
+	if !ok {
+		return
+	}
+	if _, err := policy.Parse(body); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"valid": false, "errors": strings.Split(err.Error(), "\n")})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"valid": true, "errors": []string{}})
+}
+
+func (a *API) policyHistory(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	limit, ok := queryLimit(w, r, 50)
+	if !ok {
+		return
+	}
+	revs, err := a.db.PolicyHistory(r.Context(), id, limit)
+	if err != nil {
+		a.internalError(w, "policy history", err)
+		return
+	}
+	if revs == nil {
+		revs = []Revision{}
+	}
+	writeJSON(w, http.StatusOK, revs)
+}
+
+func (a *API) policyVersion(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	v, err := strconv.ParseInt(r.PathValue("version"), 10, 64)
+	if err != nil || v < 1 {
+		writeError(w, http.StatusBadRequest, "version must be a positive number")
+		return
+	}
+	p, err := a.db.PolicyVersion(r.Context(), id, v)
+	if err != nil {
+		a.storeError(w, "policy version", err)
+		return
+	}
+	writePolicy(w, p)
+}
+
+// rollbackPolicy publishes an old version again as the newest one.
+// History only moves forward, so the rollback itself is on record too.
+func (a *API) rollbackPolicy(w http.ResponseWriter, r *http.Request, pr *principal, id string) {
+	var in struct {
+		Version int64 `json:"version"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	old, err := a.db.PolicyVersion(r.Context(), id, in.Version)
+	if err != nil {
+		a.storeError(w, "rollback", err)
+		return
+	}
+	saved, err := a.db.PublishPolicy(r.Context(), id, old, -1, pr.actor)
+	if err != nil {
+		a.storeError(w, "rollback", err)
+		return
+	}
+	a.log.Info("policy rolled back", "tenant", id, "to", in.Version, "as", saved.Version, "actor", pr.actor)
+	writePolicy(w, saved)
+}
+
+func (a *API) listMembers(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	ms, err := a.db.Members(r.Context(), id)
+	if err != nil {
+		a.internalError(w, "members", err)
+		return
+	}
+	if ms == nil {
+		ms = []Member{}
+	}
+	writeJSON(w, http.StatusOK, ms)
+}
+
+func (a *API) setMember(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+	var in struct {
+		Email    string `json:"email"`
+		Name     string `json:"name"`
+		Role     Role   `json:"role"`
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	m, err := a.db.SetMember(r.Context(), id, in.Email, in.Name, in.Role, in.Password, p.actor)
+	if err != nil {
+		a.storeError(w, "set member", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (a *API) removeMember(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+	if err := a.db.RemoveMember(r.Context(), id, r.PathValue("user"), p.actor); err != nil {
+		a.storeError(w, "remove member", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) listKeys(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	ks, err := a.db.APIKeys(r.Context(), id)
+	if err != nil {
+		a.internalError(w, "keys", err)
+		return
+	}
+	if ks == nil {
+		ks = []APIKey{}
+	}
+	writeJSON(w, http.StatusOK, ks)
+}
+
+// createKey returns the secret once. A key can never have more power than
+// the person who made it.
+func (a *API) createKey(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+	var in struct {
+		Name      string `json:"name"`
+		Role      Role   `json:"role"`
+		ExpiresIn string `json:"expires_in"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !p.role(id).AtLeast(in.Role) {
+		writeError(w, http.StatusForbidden, "a key cannot have a stronger role than yours")
+		return
+	}
+	var ttl time.Duration
+	if in.ExpiresIn != "" {
+		d, err := time.ParseDuration(in.ExpiresIn)
+		if err != nil || d < time.Minute {
+			writeError(w, http.StatusBadRequest, "expires_in must be a duration of at least 1m, such as 720h")
+			return
+		}
+		ttl = d
+	}
+	secret, k, err := a.db.CreateAPIKey(r.Context(), id, in.Name, in.Role, ttl, p.actor)
+	if err != nil {
+		a.storeError(w, "create key", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"key": k, "secret": secret})
+}
+
+func (a *API) revokeKey(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+	if err := a.db.RevokeAPIKey(r.Context(), id, r.PathValue("key"), p.actor); err != nil {
+		a.storeError(w, "revoke key", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) auditLog(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	limit, ok := queryLimit(w, r, 100)
+	if !ok {
+		return
+	}
+	var before int64
+	if raw := r.URL.Query().Get("before"); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || v < 1 {
+			writeError(w, http.StatusBadRequest, "before must be an entry id")
+			return
+		}
+		before = v
+	}
+	es, err := a.db.AuditLog(r.Context(), id, before, limit)
+	if err != nil {
+		a.internalError(w, "audit log", err)
+		return
+	}
+	if es == nil {
+		es = []AuditEntry{}
+	}
+	writeJSON(w, http.StatusOK, es)
+}
+
+// lookupCanary says which client received a canary value that turned up
+// somewhere. Lookups are audited, since they point at a specific scraper.
+func (a *API) lookupCanary(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+	if a.cfg.Canaries == nil {
+		writeError(w, http.StatusServiceUnavailable, "canary lookups are not configured")
+		return
+	}
+	token := r.PathValue("token")
+	s, err := a.cfg.Canaries.Lookup(r.Context(), token)
+	// A canary from another tenant looks the same as an unknown one.
+	if errors.Is(err, deception.ErrUnknownCanary) || (err == nil && s.TenantID != id) {
+		writeError(w, http.StatusNotFound, "unknown canary")
+		return
+	}
+	if err != nil {
+		a.internalError(w, "canary lookup", err)
+		return
+	}
+	if err := a.db.Audit(r.Context(), id, p.actor, "canary.lookup", token, map[string]any{"client_id": s.ClientID}); err != nil {
+		a.internalError(w, "canary lookup", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
+func (a *API) analyticsReady(w http.ResponseWriter) bool {
+	if a.cfg.Analytics == nil {
+		writeError(w, http.StatusServiceUnavailable, "analytics are not configured")
+		return false
+	}
+	return true
+}
+
+func (a *API) analyticsOverview(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	if !a.analyticsReady(w) {
+		return
+	}
+	window, ok := queryDuration(w, r, "window", time.Hour, analytics.MaxWindow)
+	if !ok {
+		return
+	}
+	o, err := a.cfg.Analytics.Overview(r.Context(), id, window)
+	if err != nil {
+		a.internalError(w, "analytics overview", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, o)
+}
+
+func (a *API) analyticsClients(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	if !a.analyticsReady(w) {
+		return
+	}
+	window, ok := queryDuration(w, r, "window", time.Hour, analytics.MaxWindow)
+	if !ok {
+		return
+	}
+	limit, ok := queryLimit(w, r, 50)
+	if !ok {
+		return
+	}
+	cs, err := a.cfg.Analytics.Clients(r.Context(), id, window, limit)
+	if err != nil {
+		a.internalError(w, "analytics clients", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cs)
+}
+
+func (a *API) analyticsClient(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	if !a.analyticsReady(w) {
+		return
+	}
+	limit, ok := queryLimit(w, r, 100)
+	if !ok {
+		return
+	}
+	d, err := a.cfg.Analytics.Client(r.Context(), id, r.PathValue("client"), limit)
+	if errors.Is(err, analytics.ErrNoData) {
+		writeError(w, http.StatusNotFound, "no recent traffic from this client")
+		return
+	}
+	if err != nil {
+		a.internalError(w, "analytics client", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}

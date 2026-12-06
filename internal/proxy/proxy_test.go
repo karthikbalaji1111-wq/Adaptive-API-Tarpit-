@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/events"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
@@ -33,6 +33,16 @@ const testPolicy = `{
     {"id": "search", "match": {"path_prefix": "/search"}, "action": "throttle", "rate_limit_per_minute": 3}
   ]
 }`
+
+// routesFor serves one policy on every host, like a standalone proxy.
+func routesFor(t *testing.T, p *policy.Policy, upstream string) *policysync.Holder {
+	t.Helper()
+	rt, err := bundle.Compile(bundle.Single(p, upstream))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policysync.NewHolder(rt)
+}
 
 type harness struct {
 	proxy    *Proxy
@@ -65,18 +75,12 @@ func newHarness(t *testing.T, store state.Store, failOpen bool) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng, err := policy.Compile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
 	ips, _ := fingerprint.NewIPResolver(nil)
-	u, _ := url.Parse(h.upstream.URL)
 	h.metrics = NewMetrics(prometheus.NewRegistry())
 
 	fixed := time.Date(2026, 1, 1, 12, 0, 10, 0, time.UTC)
 	h.proxy, err = New(Config{
-		Upstream:     u,
-		Policies:     policysync.NewHolder(eng),
+		Routes:       routesFor(t, p, h.upstream.URL),
 		Store:        store,
 		Fingerprints: fingerprint.NewBuilder(ips, nil),
 		FailOpen:     failOpen,
@@ -227,16 +231,13 @@ func newDeceptionHarness(t *testing.T, upstream http.HandlerFunc, pool *tarpit.P
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng, _ := policy.Compile(p)
 	ips, _ := fingerprint.NewIPResolver(nil)
-	u, _ := url.Parse(up.URL)
 	mut, _ := deception.NewMutator([]byte("0123456789abcdef0123456789abcdef"))
 	reg := deception.NewMemoryRegistry()
 	metrics := NewMetrics(prometheus.NewRegistry())
 
 	px, err := New(Config{
-		Upstream:     u,
-		Policies:     policysync.NewHolder(eng),
+		Routes:       routesFor(t, p, up.URL),
 		Store:        state.NewMemory(),
 		Fingerprints: fingerprint.NewBuilder(ips, nil),
 		Tarpits:      pool,
@@ -339,7 +340,7 @@ func TestDeceiveRewritesAndRecordsCanary(t *testing.T) {
 			if err != nil || s.IP != "198.51.100.4" || s.Route != "/fake/products" {
 				t.Fatalf("canary not recorded: %+v %v", s, err)
 			}
-			if it.ID != mut.Canary(s.ClientID) {
+			if it.ID != mut.Canary(s.TenantID+":"+s.ClientID) {
 				t.Fatal("canary does not match the client")
 			}
 		}
@@ -363,8 +364,7 @@ func TestDeceiveNeverLeaksUnsupportedBodies(t *testing.T) {
 func TestDeceiveWithoutDeceiverBlocks(t *testing.T) {
 	h := newHarness(t, state.NewMemory(), true)
 	p, _ := policy.Parse([]byte(`{"version":2,"rules":[{"id":"fake","action":"deceive"}]}`))
-	eng, _ := policy.Compile(p)
-	h.proxy.cfg.Policies = policysync.NewHolder(eng)
+	h.proxy.cfg.Routes = routesFor(t, p, h.upstream.URL)
 	if rec := h.do("/x", "Mozilla/5.0", nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("got %d", rec.Code)
 	}
@@ -411,8 +411,7 @@ func TestRiskScoreDrivesDecision(t *testing.T) {
 	store := state.NewMemory()
 	h := newHarness(t, store, true)
 	p, _ := policy.Parse([]byte(`{"version":5,"rules":[{"id":"risky","match":{"min_risk_score":80},"action":"block"}]}`))
-	eng, _ := policy.Compile(p)
-	h.proxy.cfg.Policies = policysync.NewHolder(eng)
+	h.proxy.cfg.Routes = routesFor(t, p, h.upstream.URL)
 	col := &eventCollector{}
 	h.proxy.cfg.Events = col
 
@@ -421,12 +420,66 @@ func TestRiskScoreDrivesDecision(t *testing.T) {
 	}
 	<-h.seen
 	clientID := col.got[0].ClientID
-	_ = store.SetScores(context.Background(), map[string]float64{clientID: 92}, time.Hour)
+	_ = store.SetScores(context.Background(), map[string]float64{"default:" + clientID: 92}, time.Hour)
 
 	if rec := h.do("/x", "Mozilla/5.0", nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("after score: %d", rec.Code)
 	}
 	if col.got[1].RiskScore != 92 {
 		t.Fatalf("event risk = %v", col.got[1].RiskScore)
+	}
+}
+
+func TestTenantsAreRoutedAndIsolated(t *testing.T) {
+	shopHits, newsHits := make(chan string, 8), make(chan string, 8)
+	shop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { shopHits <- r.URL.Path }))
+	news := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { newsHits <- r.URL.Path }))
+	defer shop.Close()
+	defer news.Close()
+
+	limited := policy.Policy{Rules: []policy.Rule{{ID: "tight", Action: policy.ActionThrottle, RateLimit: 1}}}
+	rt, err := bundle.Compile(&bundle.Bundle{Version: 1, Tenants: []bundle.Tenant{
+		{ID: "shop", Name: "Shop", Hosts: []string{"api.shop.example"}, Upstream: shop.URL, Policy: limited},
+		{ID: "news", Name: "News", Hosts: []string{"news.example"}, Upstream: news.URL, Policy: limited},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ips, _ := fingerprint.NewIPResolver(nil)
+	col := &eventCollector{}
+	px, err := New(Config{
+		Routes:       policysync.NewHolder(rt),
+		Store:        state.NewMemory(),
+		Fingerprints: fingerprint.NewBuilder(ips, nil),
+		Metrics:      NewMetrics(prometheus.NewRegistry()),
+		Events:       col,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(host string) int {
+		req := httptest.NewRequest(http.MethodGet, "/x", nil)
+		req.Host = host
+		req.RemoteAddr = "203.0.113.1:1"
+		rec := httptest.NewRecorder()
+		px.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if send("api.shop.example") != http.StatusOK || <-shopHits != "/x" {
+		t.Fatal("shop request should reach the shop upstream")
+	}
+	// The same client on another tenant has its own, fresh rate.
+	if send("news.example") != http.StatusOK || <-newsHits != "/x" {
+		t.Fatal("news request should reach the news upstream")
+	}
+	if send("api.shop.example") != http.StatusTooManyRequests {
+		t.Fatal("second shop request should be throttled")
+	}
+	if code := send("unknown.example"); code != http.StatusMisdirectedRequest {
+		t.Fatalf("unknown host got %d", code)
+	}
+	if col.got[0].TenantID != "shop" || col.got[1].TenantID != "news" {
+		t.Fatalf("events carry the wrong tenant: %+v", col.got[:2])
 	}
 }

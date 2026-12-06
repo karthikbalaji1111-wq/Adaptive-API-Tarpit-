@@ -14,8 +14,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 COMPOSE="docker compose -f deploy/docker-compose.yml"
-ADMIN_TOKEN=local-admin-token-change-me
-PROXY_ADMIN_TOKEN=local-proxy-admin-token
+ADMIN_TOKEN=local-admin-token-change-me-0123456789
+CONTROL=http://localhost:8081
 CH="http://localhost:8123/?user=tarpit&password=tarpit&database=tarpit"
 
 fail() {
@@ -24,7 +24,7 @@ fail() {
 	curl -s localhost:9090/metrics | grep -E '^tarpit_events' >&2 || true
 	ch "SELECT database, table, assignments.topic, exceptions.text FROM system.kafka_consumers FORMAT Vertical" >&2 || true
 	$COMPOSE exec -T clickhouse tail -n 30 /var/log/clickhouse-server/clickhouse-server.err.log >&2 || true
-	$COMPOSE logs --tail=40 scorer proxy-a >&2 || true
+	$COMPOSE logs --tail=40 scorer proxy-a control >&2 || true
 	exit 1
 }
 step() { echo; echo "== $*"; }
@@ -36,19 +36,29 @@ trap cleanup EXIT
 step "Starting the stack"
 $COMPOSE up -d --build --wait --wait-timeout 300
 
-step "Publishing the default policy"
-curl -sS --fail -X PUT http://localhost:8081/v1/policy \
-	-H "Authorization: Bearer $ADMIN_TOKEN" -H "X-Author: e2e" \
-	--data-binary @deploy/policies/default.json >/dev/null
+api() { curl -sS --fail -H "Authorization: Bearer $ADMIN_TOKEN" "$@"; }
+
+step "Creating the demo tenant and publishing the default policy"
+./scripts/seed.sh
+want=$(api "$CONTROL/v1/bundle" | grep -o '"version":[0-9]*' | head -1 | cut -d: -f2)
 for port in 9090 9092; do
 	for _ in $(seq 1 30); do
-		v=$(curl -s "localhost:$port/metrics" | awk '/^tarpit_policy_version /{print $2}')
-		[ "${v:-0}" != "0" ] && break
+		v=$(curl -s "localhost:$port/metrics" | awk '/^tarpit_config_version /{print $2}')
+		[ "${v:-0}" = "$want" ] && break
 		sleep 1
 	done
-	[ "${v:-0}" != "0" ] || fail "proxy on admin port $port never received the policy"
+	[ "${v:-0}" = "$want" ] || fail "proxy on admin port $port is on config ${v:-none}, expected $want"
 done
-echo "both proxies are on the new policy"
+echo "both proxies are on configuration version $want"
+
+step "Signing in to the dashboard API as the bootstrap admin"
+jar=$(mktemp)
+me=$(curl -sS --fail -c "$jar" "$CONTROL/v1/auth/login" -H 'Content-Type: application/json' \
+	-d '{"email":"admin@example.com","password":"change-me-local-password"}')
+echo "$me" | grep -q '"superadmin":true' || fail "login did not return a superadmin: $me"
+curl -sS --fail -b "$jar" "$CONTROL/v1/tenants" | grep -q '"id":"demo"' || fail "signed in admin cannot see the demo tenant"
+curl -sS --fail "$CONTROL/" | grep -qi '<html' || fail "dashboard is not served"
+echo "login, session and dashboard work"
 
 # A person: a few pages with think time in between, full browser headers.
 person() {
@@ -90,8 +100,9 @@ fake=$(curl -s localhost:8080/api/products -H "User-Agent: python-requests/2.32"
 echo "$fake" | grep -q '"items"' || fail "scraper did not get a catalog-shaped answer: $fake"
 canary=$(echo "$fake" | grep -o '"id":[0-9]\{9\}' | head -1 | cut -d: -f2)
 [ -n "$canary" ] || fail "no canary id found in the fake answer"
-who=$(curl -s "localhost:9090/canaries/$canary" -H "Authorization: Bearer $PROXY_ADMIN_TOKEN")
+who=$(api "$CONTROL/v1/tenants/demo/canaries/$canary")
 echo "$who" | grep -q '"route":"/api/products"' || fail "canary $canary is not traceable: $who"
+api "$CONTROL/v1/tenants/demo/audit" | grep -q '"action":"canary.lookup"' || fail "canary lookup was not audited"
 echo "canary $canary traces back to: $who"
 
 step "Waiting for events to reach ClickHouse"
@@ -119,6 +130,13 @@ people=$(ch "SELECT round(max(score), 1) FROM client_scores
 	WHERE client_id IN (SELECT DISTINCT client_id FROM requests WHERE user_agent LIKE '%Person%')")
 awk "BEGIN{exit !($people < 50)}" || fail "a person scored $people, expected under 50"
 echo "highest score among people: $people"
+
+step "Checking the analytics API"
+clients=$(api "$CONTROL/v1/tenants/demo/analytics/clients?window=1h&limit=5")
+echo "$clients" | grep -q 'Stealth' || fail "stealth bot is not among the riskiest clients: $clients"
+overview=$(api "$CONTROL/v1/tenants/demo/analytics/overview?window=1h")
+echo "$overview" | grep -q '"deceive"' || fail "overview has no deceive count: $overview"
+echo "analytics list the stealth bot among the riskiest clients"
 
 step "Checking that the stealth bot is now handled by the risk rules"
 marker=$(date +%s%N)

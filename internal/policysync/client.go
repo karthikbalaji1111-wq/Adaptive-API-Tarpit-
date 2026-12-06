@@ -1,7 +1,9 @@
 package policysync
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,22 +15,53 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
 )
 
-// LoadFile reads and compiles a policy from disk. Proxies use it to start
-// with a known policy before the control plane answers, or to run with no
-// control plane at all.
-func LoadFile(path string) (*policy.Engine, error) {
+// LoadFile reads a configuration file and compiles it. The file may hold
+// a full bundle with a "tenants" list, or a single policy. A single policy
+// becomes a one tenant bundle that forwards every host to upstream.
+// Proxies use this to start with a known configuration before the control
+// plane answers, or to run with no control plane at all.
+func LoadFile(path, upstream string) (*bundle.Runtime, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // the path comes from the operator's own config
 	if err != nil {
-		return nil, fmt.Errorf("read policy file: %w", err)
+		return nil, fmt.Errorf("read config file: %w", err)
+	}
+	b, err := parseConfig(data, upstream)
+	if err != nil {
+		return nil, fmt.Errorf("config file %s: %w", path, err)
+	}
+	return bundle.Compile(b)
+}
+
+func parseConfig(data []byte, upstream string) (*bundle.Bundle, error) {
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return nil, err
+	}
+	if _, ok := probe["tenants"]; ok {
+		return decodeBundle(data)
+	}
+	if upstream == "" {
+		return nil, errors.New("a single policy file needs an upstream URL")
 	}
 	p, err := policy.Parse(data)
 	if err != nil {
-		return nil, fmt.Errorf("policy file %s: %w", path, err)
+		return nil, err
 	}
-	return policy.Compile(p)
+	return bundle.Single(p, upstream), nil
+}
+
+func decodeBundle(data []byte) (*bundle.Bundle, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var b bundle.Bundle
+	if err := dec.Decode(&b); err != nil {
+		return nil, fmt.Errorf("decode bundle: %w", err)
+	}
+	return &b, b.Validate()
 }
 
 // Client keeps a Holder in step with the control plane.
@@ -94,7 +127,7 @@ func (c *Client) Run(ctx context.Context) {
 func (c *Client) pollOnce(ctx context.Context) error {
 	after := c.holder.Current().Version()
 
-	u := c.baseURL.JoinPath("/v1/policy/watch")
+	u := c.baseURL.JoinPath("/v1/bundle/watch")
 	q := url.Values{}
 	q.Set("after", strconv.FormatInt(after, 10))
 	q.Set("timeout", c.wait.String())
@@ -125,21 +158,21 @@ func (c *Client) pollOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p, err := policy.Parse(body)
+	b, err := decodeBundle(body)
 	if err != nil {
 		// The control plane validates too, so this means a version skew
-		// between the two. Keep the old policy rather than run a bad one.
-		return fmt.Errorf("received policy is invalid: %w", err)
+		// between the two. Keep the old bundle rather than run a bad one.
+		return fmt.Errorf("received bundle is invalid: %w", err)
 	}
-	engine, err := policy.Compile(p)
+	rt, err := bundle.Compile(b)
 	if err != nil {
 		return err
 	}
-	if p.Version <= after {
-		return errors.New("control plane sent an older policy")
+	if b.Version <= after {
+		return errors.New("control plane sent an older bundle")
 	}
-	if c.holder.Swap(engine) {
-		c.log.Info("policy updated", "version", p.Version, "rules", len(p.Rules))
+	if c.holder.Swap(rt) {
+		c.log.Info("configuration updated", "version", b.Version, "tenants", rt.Tenants())
 	}
 	return nil
 }

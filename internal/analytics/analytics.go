@@ -1,0 +1,354 @@
+// Package analytics answers the dashboard's questions about traffic, using
+// the request events and scores stored in ClickHouse.
+//
+// Every query is scoped to one tenant and filtered on the leading columns
+// of the table's sort key, so ClickHouse only reads that tenant's data.
+package analytics
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+)
+
+// MaxWindow is the longest time range a query may cover.
+const MaxWindow = 7 * 24 * time.Hour
+
+// Source is what the control plane needs. It is an interface so the API
+// can be tested without ClickHouse.
+type Source interface {
+	Overview(ctx context.Context, tenantID string, window time.Duration) (*Overview, error)
+	Clients(ctx context.Context, tenantID string, window time.Duration, limit int) ([]ClientSummary, error)
+	Client(ctx context.Context, tenantID, clientID string, limit int) (*ClientDetail, error)
+	Ping(ctx context.Context) error
+}
+
+// Overview is the headline view of a tenant's traffic.
+type Overview struct {
+	Window   string            `json:"window"`
+	Step     string            `json:"step"`
+	Requests uint64            `json:"requests"`
+	Clients  uint64            `json:"clients"`
+	ByAction map[string]uint64 `json:"by_action"`
+	Series   []Point           `json:"series"`
+	TopRules []RuleCount       `json:"top_rules"`
+	// Latency of allowed requests through the proxy, in milliseconds.
+	LatencyP50 float64 `json:"latency_p50_ms"`
+	LatencyP95 float64 `json:"latency_p95_ms"`
+	LatencyP99 float64 `json:"latency_p99_ms"`
+}
+
+// Point is the number of requests with one action in one time bucket.
+type Point struct {
+	Time   time.Time `json:"time"`
+	Action string    `json:"action"`
+	Count  uint64    `json:"count"`
+}
+
+// RuleCount is how often a rule decided a request.
+type RuleCount struct {
+	Rule   string `json:"rule"`
+	Action string `json:"action"`
+	Count  uint64 `json:"count"`
+}
+
+// ClientSummary is one client's recent activity.
+type ClientSummary struct {
+	ClientID  string            `json:"client_id"`
+	IP        string            `json:"ip"`
+	UserAgent string            `json:"user_agent"`
+	Requests  uint64            `json:"requests"`
+	FirstSeen time.Time         `json:"first_seen"`
+	LastSeen  time.Time         `json:"last_seen"`
+	ByAction  map[string]uint64 `json:"by_action"`
+	RiskScore float64           `json:"risk_score"`
+	PeakRisk  float64           `json:"peak_risk"`
+	Reasons   []string          `json:"reasons"`
+}
+
+// Event is one request as stored.
+type Event struct {
+	Time       time.Time `json:"ts"`
+	Method     string    `json:"method"`
+	Path       string    `json:"path"`
+	Action     string    `json:"action"`
+	Rule       string    `json:"rule"`
+	Status     uint16    `json:"status"`
+	RiskScore  float64   `json:"risk_score"`
+	RatePerMin float64   `json:"rate_per_minute"`
+	DurationMS float64   `json:"duration_ms"`
+	BytesOut   uint64    `json:"bytes_out"`
+}
+
+// ScorePoint is one score the scorer gave a client.
+type ScorePoint struct {
+	Time    time.Time `json:"ts"`
+	Score   float64   `json:"score"`
+	Reasons []string  `json:"reasons"`
+}
+
+// ClientDetail is everything we know about one client.
+type ClientDetail struct {
+	ClientSummary
+	TLSHash     string       `json:"tls_hash"`
+	HeaderShape string       `json:"header_shape"`
+	Events      []Event      `json:"events"`
+	Scores      []ScorePoint `json:"scores"`
+}
+
+// ErrNoData means there is nothing stored for what was asked.
+var ErrNoData = errors.New("no data")
+
+// ClickHouse runs the queries against a ClickHouse server.
+type ClickHouse struct {
+	conn driver.Conn
+}
+
+// New wraps an open connection.
+func New(conn driver.Conn) *ClickHouse { return &ClickHouse{conn: conn} }
+
+// Ping checks the connection.
+func (c *ClickHouse) Ping(ctx context.Context) error { return c.conn.Ping(ctx) }
+
+func params(ctx context.Context, p map[string]string) context.Context {
+	return clickhouse.Context(ctx, clickhouse.WithParameters(clickhouse.Parameters(p)))
+}
+
+func secs(d time.Duration) string { return strconv.FormatInt(int64(d.Seconds()), 10) }
+
+// stepFor picks a bucket size that gives at most 100 points on a chart.
+func stepFor(window time.Duration) time.Duration {
+	for _, s := range []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 3 * time.Hour} {
+		if window/s <= 100 {
+			return s
+		}
+	}
+	return 6 * time.Hour
+}
+
+// Overview summarises a tenant's traffic over the last window.
+func (c *ClickHouse) Overview(ctx context.Context, tenantID string, window time.Duration) (*Overview, error) {
+	step := stepFor(window)
+	ctx = params(ctx, map[string]string{"tenant": tenantID, "window": secs(window), "step": secs(step)})
+	const where = `tenant_id = {tenant:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})`
+
+	o := &Overview{Window: window.String(), Step: step.String(), ByAction: map[string]uint64{}, Series: []Point{}, TopRules: []RuleCount{}}
+
+	var qs []float64
+	err := c.conn.QueryRow(ctx, `SELECT count(), uniqExact(client_id),
+			quantilesIf(0.5, 0.95, 0.99)(toFloat64(duration_ms), action = 'allow')
+		FROM requests WHERE `+where).Scan(&o.Requests, &o.Clients, &qs)
+	if err != nil {
+		return nil, fmt.Errorf("overview totals: %w", err)
+	}
+	if len(qs) == 3 {
+		o.LatencyP50, o.LatencyP95, o.LatencyP99 = finite(qs[0]), finite(qs[1]), finite(qs[2])
+	}
+
+	rows, err := c.conn.Query(ctx, `SELECT toStartOfInterval(ts, toIntervalSecond({step:UInt32})) AS t, action, count()
+		FROM requests WHERE `+where+` GROUP BY t, action ORDER BY t, action`)
+	if err != nil {
+		return nil, fmt.Errorf("overview series: %w", err)
+	}
+	for rows.Next() {
+		var p Point
+		if err := rows.Scan(&p.Time, &p.Action, &p.Count); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("overview series: %w", err)
+		}
+		o.Series = append(o.Series, p)
+		o.ByAction[p.Action] += p.Count
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("overview series: %w", err)
+	}
+
+	rows, err = c.conn.Query(ctx, `SELECT rule, any(action), count() AS n FROM requests
+		WHERE `+where+` AND rule != '' GROUP BY rule ORDER BY n DESC LIMIT 10`)
+	if err != nil {
+		return nil, fmt.Errorf("overview rules: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r RuleCount
+		if err := rows.Scan(&r.Rule, &r.Action, &r.Count); err != nil {
+			return nil, fmt.Errorf("overview rules: %w", err)
+		}
+		o.TopRules = append(o.TopRules, r)
+	}
+	return o, rows.Err()
+}
+
+// Clients lists the riskiest and busiest clients over the last window.
+func (c *ClickHouse) Clients(ctx context.Context, tenantID string, window time.Duration, limit int) ([]ClientSummary, error) {
+	ctx = params(ctx, map[string]string{"tenant": tenantID, "window": secs(window), "limit": strconv.Itoa(limit)})
+	rows, err := c.conn.Query(ctx, `SELECT client_id, argMax(ip, ts), argMax(user_agent, ts), count(),
+			min(ts), max(ts), sumMap(map(toString(action), toUInt64(1))), argMax(risk_score, ts), max(risk_score)
+		FROM requests
+		WHERE tenant_id = {tenant:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})
+		GROUP BY client_id
+		ORDER BY max(risk_score) DESC, count() DESC
+		LIMIT {limit:UInt32}`)
+	if err != nil {
+		return nil, fmt.Errorf("clients: %w", err)
+	}
+	defer rows.Close()
+
+	out := []ClientSummary{}
+	ids := []string{}
+	for rows.Next() {
+		var s ClientSummary
+		var risk, peak float32
+		if err := rows.Scan(&s.ClientID, &s.IP, &s.UserAgent, &s.Requests, &s.FirstSeen, &s.LastSeen, &s.ByAction, &risk, &peak); err != nil {
+			return nil, fmt.Errorf("clients: %w", err)
+		}
+		s.RiskScore, s.PeakRisk, s.Reasons = float64(risk), float64(peak), []string{}
+		out = append(out, s)
+		ids = append(ids, s.ClientID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("clients: %w", err)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+
+	// Add the newest score and reasons for each client, if it has been
+	// scored. Scores are a separate table because not every client is.
+	latest, err := c.latestScores(ctx, tenantID, ids, window)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if sp, ok := latest[out[i].ClientID]; ok {
+			out[i].RiskScore, out[i].Reasons = sp.Score, sp.Reasons
+		}
+	}
+	return out, nil
+}
+
+func (c *ClickHouse) latestScores(ctx context.Context, tenantID string, ids []string, window time.Duration) (map[string]ScorePoint, error) {
+	ctx = params(ctx, map[string]string{"tenant": tenantID, "window": secs(window), "ids": arrayParam(ids)})
+	rows, err := c.conn.Query(ctx, `SELECT client_id, max(ts), argMax(score, ts), argMax(reasons, ts) FROM client_scores
+		WHERE tenant_id = {tenant:String} AND has({ids:Array(String)}, client_id) AND ts >= now64(3) - toIntervalSecond({window:UInt32})
+		GROUP BY client_id`)
+	if err != nil {
+		return nil, fmt.Errorf("latest scores: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]ScorePoint{}
+	for rows.Next() {
+		var id string
+		var sp ScorePoint
+		var score float32
+		if err := rows.Scan(&id, &sp.Time, &score, &sp.Reasons); err != nil {
+			return nil, fmt.Errorf("latest scores: %w", err)
+		}
+		sp.Score = float64(score)
+		out[id] = sp
+	}
+	return out, rows.Err()
+}
+
+// Client returns one client's summary over the last day, its latest
+// requests and its score history.
+func (c *ClickHouse) Client(ctx context.Context, tenantID, clientID string, limit int) (*ClientDetail, error) {
+	const window = 24 * time.Hour
+	ctx = params(ctx, map[string]string{"tenant": tenantID, "client": clientID, "window": secs(window), "limit": strconv.Itoa(limit)})
+	const where = `tenant_id = {tenant:String} AND client_id = {client:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})`
+
+	d := &ClientDetail{ClientSummary: ClientSummary{ClientID: clientID, Reasons: []string{}}, Events: []Event{}, Scores: []ScorePoint{}}
+	var risk, peak float32
+	err := c.conn.QueryRow(ctx, `SELECT argMax(ip, ts), argMax(user_agent, ts), argMax(tls_hash, ts), argMax(header_shape, ts),
+			count(), min(ts), max(ts), sumMap(map(toString(action), toUInt64(1))), argMax(risk_score, ts), max(risk_score)
+		FROM requests WHERE `+where).
+		Scan(&d.IP, &d.UserAgent, &d.TLSHash, &d.HeaderShape, &d.Requests, &d.FirstSeen, &d.LastSeen, &d.ByAction, &risk, &peak)
+	if err != nil {
+		return nil, fmt.Errorf("client summary: %w", err)
+	}
+	if d.Requests == 0 {
+		return nil, ErrNoData
+	}
+	d.RiskScore, d.PeakRisk = float64(risk), float64(peak)
+
+	rows, err := c.conn.Query(ctx, `SELECT ts, method, path, action, rule, status, risk_score, rate_per_minute, duration_ms, bytes_out
+		FROM requests WHERE `+where+` ORDER BY ts DESC LIMIT {limit:UInt32}`)
+	if err != nil {
+		return nil, fmt.Errorf("client events: %w", err)
+	}
+	for rows.Next() {
+		var e Event
+		var rs, rate, dur float32
+		if err := rows.Scan(&e.Time, &e.Method, &e.Path, &e.Action, &e.Rule, &e.Status, &rs, &rate, &dur, &e.BytesOut); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("client events: %w", err)
+		}
+		e.RiskScore, e.RatePerMin, e.DurationMS = float64(rs), float64(rate), float64(dur)
+		d.Events = append(d.Events, e)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("client events: %w", err)
+	}
+
+	rows, err = c.conn.Query(ctx, `SELECT ts, score, reasons FROM client_scores WHERE `+where+` ORDER BY ts DESC LIMIT 200`)
+	if err != nil {
+		return nil, fmt.Errorf("client scores: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sp ScorePoint
+		var score float32
+		if err := rows.Scan(&sp.Time, &score, &sp.Reasons); err != nil {
+			return nil, fmt.Errorf("client scores: %w", err)
+		}
+		sp.Score = float64(score)
+		d.Scores = append(d.Scores, sp)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("client scores: %w", err)
+	}
+	// Oldest first reads more naturally on a chart.
+	sort.Slice(d.Scores, func(i, j int) bool { return d.Scores[i].Time.Before(d.Scores[j].Time) })
+	if len(d.Scores) > 0 {
+		last := d.Scores[len(d.Scores)-1]
+		d.RiskScore, d.Reasons = last.Score, last.Reasons
+	}
+	return d, nil
+}
+
+// arrayParam formats strings as a ClickHouse array for a query parameter.
+func arrayParam(items []string) string {
+	b := []byte{'['}
+	for i, s := range items {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = append(b, '\'')
+		for _, r := range []byte(s) {
+			if r == '\'' || r == '\\' {
+				b = append(b, '\\')
+			}
+			b = append(b, r)
+		}
+		b = append(b, '\'')
+	}
+	return string(append(b, ']'))
+}
+
+// finite turns the NaN ClickHouse returns for an empty set into zero, so
+// it can be encoded as JSON.
+func finite(f float64) float64 {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
+	return f
+}

@@ -61,11 +61,11 @@ func TestServiceRoundWritesScores(t *testing.T) {
 	}
 
 	store := state.NewRedis(client, "t:")
-	obs, err := store.Hit(context.Background(), "b0", time.Now())
+	obs, err := store.Hit(context.Background(), "acme:b0", time.Now())
 	if err != nil || obs.RiskScore < 90 {
 		t.Fatalf("bot score = %v, %v", obs.RiskScore, err)
 	}
-	obs, _ = store.Hit(context.Background(), "h0", time.Now())
+	obs, _ = store.Hit(context.Background(), "acme:h0", time.Now())
 	if obs.RiskScore > 50 {
 		t.Fatalf("human score = %v", obs.RiskScore)
 	}
@@ -139,7 +139,7 @@ func TestWarehouseFeatures(t *testing.T) {
 		t.Fatal("migrate must be repeatable:", err)
 	}
 
-	batch, err := w.conn.PrepareBatch(ctx, "INSERT INTO requests (ts, client_id, path, user_agent, tls_hash, header_shape, has_referer, action, rule, risk_score, status)")
+	batch, err := w.conn.PrepareBatch(ctx, "INSERT INTO requests (ts, tenant_id, client_id, path, user_agent, tls_hash, header_shape, has_referer, action, rule, risk_score, status)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,13 +147,13 @@ func TestWarehouseFeatures(t *testing.T) {
 	chrome := "Mozilla/5.0 Chrome/120.0"
 	// A crawler walking ids one by one every 100ms, with a rare handshake.
 	for i := 0; i < 50; i++ {
-		_ = batch.Append(now.Add(time.Duration(i)*100*time.Millisecond), "crawler", fmt.Sprintf("/api/products/%d", i+1),
+		_ = batch.Append(now.Add(time.Duration(i)*100*time.Millisecond), "shop", "crawler", fmt.Sprintf("/api/products/%d", i+1),
 			chrome, "rare", "shapeA", false, "deceive", "scraping-tools", float32(0), uint16(200))
 	}
 	// Ten people browsing at random times with a common handshake.
 	for p := 0; p < 10; p++ {
 		for i := 0; i < 5; i++ {
-			_ = batch.Append(now.Add(time.Duration(p*1000+i*i*700)*time.Millisecond), fmt.Sprintf("person%d", p),
+			_ = batch.Append(now.Add(time.Duration(p*1000+i*i*700)*time.Millisecond), "shop", fmt.Sprintf("person%d", p),
 				fmt.Sprintf("/api/products/%d", (p*7+i*13)%40+1), chrome, "common", "shapeB", true, "allow", "", float32(0), uint16(200))
 		}
 	}
@@ -176,6 +176,9 @@ func TestWarehouseFeatures(t *testing.T) {
 		case "person0":
 			person = c
 		}
+	}
+	if crawler.TenantID != "shop" {
+		t.Fatalf("crawler tenant = %q", crawler.TenantID)
 	}
 	if crawler.Requests != 50 || crawler.SequentialRatio < 0.99 || crawler.GapCV > 0.01 || crawler.RuleHits != 50 || crawler.QuietAllows {
 		t.Fatalf("crawler features wrong: %+v", crawler)

@@ -22,7 +22,7 @@ func TestLoadSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.upstream.Host != "api:8000" || len(s.redisAddrs) != 2 || !s.failOpen || s.listenAddr != ":8080" {
+	if s.upstream != "http://api:8000" || len(s.redisAddrs) != 2 || !s.failOpen || s.listenAddr != ":8080" {
 		t.Fatalf("unexpected settings %+v", s)
 	}
 }

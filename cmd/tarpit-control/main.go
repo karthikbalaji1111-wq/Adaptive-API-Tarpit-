@@ -1,6 +1,7 @@
-// Command tarpit-control runs the control plane: the API operators use to
-// change the policy, and the source every proxy pulls its policy from.
-// Any number of replicas can run side by side against one Postgres.
+// Command tarpit-control runs the control plane: the API and dashboard
+// operators use to manage tenants, policies, people and keys, and the
+// source every proxy pulls its configuration from. Any number of replicas
+// can run side by side against one Postgres.
 package main
 
 import (
@@ -15,11 +16,17 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/analytics"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/chconn"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/controlplane"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/telemetry"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/web"
 )
 
 func main() {
@@ -29,20 +36,68 @@ func main() {
 	}
 }
 
+type settings struct {
+	listenAddr, adminAddr string
+	dbURL                 string
+	adminToken, readToken string
+	logLevel              string
+
+	bootstrapEmail, bootstrapPassword string
+
+	sessionTTL     time.Duration
+	insecureCookie bool
+	trustedProxies []string
+	dashboard      bool
+
+	redisAddrs    []string
+	redisPassword string
+	redisCluster  bool
+	redisPrefix   string
+
+	clickhouseDSN string
+
+	oidc controlplane.OIDCConfig
+}
+
+func load(env *config.Env) (settings, error) {
+	s := settings{
+		listenAddr:        env.String("TARPIT_LISTEN_ADDR", ":8081"),
+		adminAddr:         env.String("TARPIT_ADMIN_ADDR", ":9091"),
+		dbURL:             env.Required("TARPIT_DATABASE_URL"),
+		adminToken:        env.Required("TARPIT_ADMIN_TOKEN"),
+		readToken:         env.Required("TARPIT_READ_TOKEN"),
+		logLevel:          env.String("TARPIT_LOG_LEVEL", "info"),
+		bootstrapEmail:    env.String("TARPIT_BOOTSTRAP_ADMIN_EMAIL", ""),
+		bootstrapPassword: env.String("TARPIT_BOOTSTRAP_ADMIN_PASSWORD", ""),
+		sessionTTL:        env.Duration("TARPIT_SESSION_TTL", 12*time.Hour),
+		insecureCookie:    env.Bool("TARPIT_INSECURE_COOKIES", false),
+		trustedProxies:    env.List("TARPIT_TRUSTED_PROXIES"),
+		dashboard:         env.Bool("TARPIT_DASHBOARD", true),
+		redisAddrs:        env.List("TARPIT_REDIS_ADDRS"),
+		redisPassword:     env.String("TARPIT_REDIS_PASSWORD", ""),
+		redisCluster:      env.Bool("TARPIT_REDIS_CLUSTER", false),
+		redisPrefix:       env.String("TARPIT_REDIS_PREFIX", "tarpit:"),
+		clickhouseDSN:     env.String("TARPIT_CLICKHOUSE_DSN", ""),
+		oidc: controlplane.OIDCConfig{
+			Issuer:       env.String("TARPIT_OIDC_ISSUER", ""),
+			ClientID:     env.String("TARPIT_OIDC_CLIENT_ID", ""),
+			ClientSecret: env.String("TARPIT_OIDC_CLIENT_SECRET", ""),
+			RedirectURL:  env.String("TARPIT_OIDC_REDIRECT_URL", ""),
+			Label:        env.String("TARPIT_OIDC_LABEL", ""),
+		},
+	}
+	if (s.bootstrapEmail == "") != (s.bootstrapPassword == "") {
+		env.Fail("TARPIT_BOOTSTRAP_ADMIN_EMAIL and TARPIT_BOOTSTRAP_ADMIN_PASSWORD must be set together")
+	}
+	return s, env.Err()
+}
+
 func run() error {
-	env := config.FromOS()
-	var (
-		listenAddr = env.String("TARPIT_LISTEN_ADDR", ":8081")
-		adminAddr  = env.String("TARPIT_ADMIN_ADDR", ":9091")
-		dbURL      = env.Required("TARPIT_DATABASE_URL")
-		adminToken = env.Required("TARPIT_ADMIN_TOKEN")
-		readToken  = env.Required("TARPIT_READ_TOKEN")
-		logLevel   = env.String("TARPIT_LOG_LEVEL", "info")
-	)
-	if err := env.Err(); err != nil {
+	cfg, err := load(config.FromOS())
+	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	log, err := telemetry.NewLogger(os.Stdout, logLevel, "tarpit-control")
+	log, err := telemetry.NewLogger(os.Stdout, cfg.logLevel, "tarpit-control")
 	if err != nil {
 		return err
 	}
@@ -50,35 +105,92 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := connect(ctx, dbURL)
+	pool, err := connect(ctx, cfg.dbURL)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 
-	store := controlplane.NewPostgres(pool)
-	if err := store.Migrate(ctx); err != nil {
+	db := controlplane.NewDB(pool)
+	if err := db.Migrate(ctx); err != nil {
 		return err
 	}
-	initial, err := store.Latest(ctx)
+	if cfg.bootstrapEmail != "" {
+		created, err := db.EnsureSuperadmin(ctx, cfg.bootstrapEmail, cfg.bootstrapPassword)
+		if err != nil {
+			return fmt.Errorf("bootstrap admin: %w", err)
+		}
+		if created {
+			log.Info("created the first superadmin", "email", cfg.bootstrapEmail)
+		}
+	}
+	initial, err := db.Bundle(ctx)
 	if err != nil {
 		return err
 	}
 
-	api, err := controlplane.NewAPI(controlplane.APIConfig{
-		Store:       store,
-		Broadcaster: controlplane.NewBroadcaster(initial),
-		Logger:      log,
-		AdminToken:  adminToken,
-		ReadToken:   readToken,
-	})
+	resolver, err := fingerprint.NewIPResolver(cfg.trustedProxies)
+	if err != nil {
+		return fmt.Errorf("TARPIT_TRUSTED_PROXIES: %w", err)
+	}
+	checks := []telemetry.Check{{Name: "postgres", Fn: pool.Ping}}
+	apiCfg := controlplane.APIConfig{
+		DB:            db,
+		Broadcaster:   controlplane.NewBroadcaster(initial),
+		Logger:        log,
+		AdminToken:    cfg.adminToken,
+		ReadToken:     cfg.readToken,
+		SessionTTL:    cfg.sessionTTL,
+		SecureCookies: !cfg.insecureCookie,
+		ClientIP:      func(r *http.Request) string { return resolver.ClientIP(r).String() },
+	}
+	if cfg.insecureCookie {
+		log.Warn("session cookies are not marked secure; use this only for local development")
+	}
+
+	if len(cfg.redisAddrs) > 0 {
+		rc := redis.NewUniversalClient(&redis.UniversalOptions{
+			Addrs:         cfg.redisAddrs,
+			Password:      cfg.redisPassword,
+			IsClusterMode: cfg.redisCluster,
+		})
+		defer func() { _ = rc.Close() }()
+		apiCfg.Canaries = deception.NewRedisRegistry(rc, cfg.redisPrefix)
+		checks = append(checks, telemetry.Check{Name: "redis", Fn: func(ctx context.Context) error { return rc.Ping(ctx).Err() }})
+	}
+
+	if cfg.clickhouseDSN != "" {
+		conn, err := chconn.Open(ctx, cfg.clickhouseDSN, 8)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = conn.Close() }()
+		a := analytics.New(conn)
+		apiCfg.Analytics = a
+		checks = append(checks, telemetry.Check{Name: "clickhouse", Fn: a.Ping})
+	}
+
+	if cfg.oidc.Issuer != "" {
+		o, err := controlplane.NewOIDC(ctx, cfg.oidc)
+		if err != nil {
+			return err
+		}
+		apiCfg.OIDC = o
+		log.Info("single sign-on enabled", "issuer", cfg.oidc.Issuer)
+	}
+
+	if cfg.dashboard {
+		apiCfg.Dashboard = web.Handler()
+	}
+
+	api, err := controlplane.NewAPI(apiCfg)
 	if err != nil {
 		return err
 	}
-	log.Info("policy loaded", "version", initial.Version)
+	log.Info("configuration loaded", "version", initial.Version, "tenants", len(initial.Tenants))
 
 	srv := &http.Server{
-		Addr:              listenAddr,
+		Addr:              cfg.listenAddr,
 		Handler:           api.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Long polls hold a request open for up to a minute.
@@ -89,14 +201,14 @@ func run() error {
 	}
 	reg := telemetry.NewRegistry()
 	admin := &http.Server{
-		Addr:              adminAddr,
+		Addr:              cfg.adminAddr,
 		ReadHeaderTimeout: 5 * time.Second,
-		Handler:           telemetry.AdminHandler(reg, telemetry.Check{Name: "postgres", Fn: pool.Ping}),
+		Handler:           telemetry.AdminHandler(reg, checks...),
 	}
 
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
-		log.Info("control plane listening", "addr", listenAddr)
+		log.Info("control plane listening", "addr", cfg.listenAddr)
 		// Long polls may be waiting, so allow the full poll time to drain.
 		return telemetry.Serve(ctx, srv, 65*time.Second, srv.ListenAndServe)
 	})
@@ -104,33 +216,51 @@ func run() error {
 		return telemetry.Serve(ctx, admin, 5*time.Second, admin.ListenAndServe)
 	})
 	g.Go(func() error {
-		// Hear about publishes made through any replica.
-		store.Listen(ctx, log, func() {
+		// Hear about changes made through any replica.
+		db.Listen(ctx, log, func() {
 			if err := api.Refresh(ctx); err != nil && ctx.Err() == nil {
-				log.Error("refresh policy", "err", err)
+				log.Error("refresh configuration", "err", err)
 			}
 		})
 		return nil
 	})
 	g.Go(func() error {
-		// A slow safety net in case a notification is ever missed.
-		t := time.NewTicker(30 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-t.C:
-				if err := api.Refresh(ctx); err != nil && ctx.Err() == nil {
-					log.Warn("periodic refresh", "err", err)
-				}
-			}
-		}
+		maintain(ctx, log, api, db)
+		return nil
 	})
 
 	err = g.Wait()
 	log.Info("control plane stopped")
 	return err
+}
+
+// maintain refreshes the configuration every 30 seconds, a safety net in
+// case a notification is ever missed, and clears expired sessions hourly.
+func maintain(ctx context.Context, log *slog.Logger, api *controlplane.API, db *controlplane.DB) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	lastSweep := time.Time{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if err := api.Refresh(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("periodic refresh", "err", err)
+		}
+		if time.Since(lastSweep) < time.Hour {
+			continue
+		}
+		lastSweep = time.Now()
+		n, err := db.DeleteExpiredSessions(ctx)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			log.Warn("session cleanup", "err", err)
+		case n > 0:
+			log.Info("removed expired sessions", "count", n)
+		}
+	}
 }
 
 // connect opens the pool and waits for Postgres, which may still be

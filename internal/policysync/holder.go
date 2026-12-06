@@ -1,47 +1,47 @@
-// Package policysync keeps a proxy's copy of the policy up to date.
+// Package policysync keeps a proxy's copy of the configuration up to date.
 //
-// The proxy reads the current policy on every request, while updates arrive
-// rarely. So the policy lives behind an atomic pointer: readers never wait,
-// and an update is a single pointer swap.
+// The proxy reads the current configuration on every request, while
+// updates arrive rarely. So it lives behind an atomic pointer: readers
+// never wait, and an update is a single pointer swap.
 package policysync
 
 import (
 	"sync/atomic"
 
-	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
 )
 
-// Holder stores the active policy engine.
+// Holder stores the active compiled bundle.
 type Holder struct {
-	engine   atomic.Pointer[policy.Engine]
-	onChange func(*policy.Engine)
+	rt       atomic.Pointer[bundle.Runtime]
+	onChange func(*bundle.Runtime)
 }
 
-// NewHolder starts with the given engine. Pass an engine compiled from an
-// empty policy if there is nothing better yet.
-func NewHolder(initial *policy.Engine) *Holder {
+// NewHolder starts with the given runtime. Pass bundle.Empty() if there is
+// nothing better yet.
+func NewHolder(initial *bundle.Runtime) *Holder {
 	h := &Holder{}
-	h.engine.Store(initial)
+	h.rt.Store(initial)
 	return h
 }
 
 // OnChange registers a function called after each successful swap. It is
 // meant for metrics and logs, and must be set before the holder is shared.
-func (h *Holder) OnChange(fn func(*policy.Engine)) { h.onChange = fn }
+func (h *Holder) OnChange(fn func(*bundle.Runtime)) { h.onChange = fn }
 
-// Current returns the engine to use for a request.
-func (h *Holder) Current() *policy.Engine { return h.engine.Load() }
+// Current returns the runtime to use for a request.
+func (h *Holder) Current() *bundle.Runtime { return h.rt.Load() }
 
-// Swap installs a new engine if it is newer than the current one, and
+// Swap installs a new runtime if it is newer than the current one, and
 // reports whether it did. Older versions are ignored so that a slow reply
 // can never roll a proxy back.
-func (h *Holder) Swap(next *policy.Engine) bool {
+func (h *Holder) Swap(next *bundle.Runtime) bool {
 	for {
-		cur := h.engine.Load()
+		cur := h.rt.Load()
 		if cur != nil && next.Version() <= cur.Version() {
 			return false
 		}
-		if h.engine.CompareAndSwap(cur, next) {
+		if h.rt.CompareAndSwap(cur, next) {
 			if h.onChange != nil {
 				h.onChange(next)
 			}
