@@ -31,6 +31,9 @@ type Decision struct {
 
 	// RateLimit is the per minute limit that applies. Zero means unlimited.
 	RateLimit int
+
+	// Tarpit is set when the response should be slowed down.
+	Tarpit *Tarpit
 }
 
 // Engine is a compiled policy. It is read only after Compile returns, so
@@ -45,6 +48,7 @@ type compiledRule struct {
 	id        string
 	action    Action
 	rateLimit int
+	tarpit    *Tarpit
 
 	pathPrefix     string
 	methods        map[string]struct{}
@@ -70,6 +74,7 @@ func Compile(p *Policy) (*Engine, error) {
 			id:         r.ID,
 			action:     r.Action,
 			rateLimit:  r.RateLimit,
+			tarpit:     copyTarpit(r.Tarpit),
 			pathPrefix: r.Match.PathPrefix,
 			minRPM:     float64(r.Match.MinRequestsPerMinute),
 		}
@@ -117,7 +122,7 @@ func (e *Engine) Evaluate(req *Request) Decision {
 	for i := range e.rules {
 		r := &e.rules[i]
 		if r.matches(req) {
-			return Decision{Action: r.action, RuleID: r.id, RateLimit: r.rateLimit}
+			return Decision{Action: r.action, RuleID: r.id, RateLimit: r.rateLimit, Tarpit: r.tarpit}
 		}
 	}
 	if e.defaultRateLimit > 0 {
@@ -151,6 +156,16 @@ func (r *compiledRule) matches(req *Request) bool {
 		return false
 	}
 	return true
+}
+
+// copyTarpit makes sure the engine does not share memory with the policy
+// it was built from, so later edits to the policy cannot change it.
+func copyTarpit(t *Tarpit) *Tarpit {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	return &c
 }
 
 func containsAddr(prefixes []netip.Prefix, addr netip.Addr) bool {

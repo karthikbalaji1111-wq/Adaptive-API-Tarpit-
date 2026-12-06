@@ -85,6 +85,20 @@ func (e *Env) Duration(key string, def time.Duration) time.Duration {
 	return d
 }
 
+// Int parses a whole number.
+func (e *Env) Int(key string, def int) int {
+	v, ok := e.get(key)
+	if !ok {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		e.errs = append(e.errs, fmt.Errorf("%s: %q is not a whole number", key, v))
+		return def
+	}
+	return n
+}
+
 // List splits a comma separated value and drops empty items.
 func (e *Env) List(key string) []string {
 	v, ok := e.get(key)

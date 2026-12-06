@@ -169,3 +169,10 @@ func TestNewClientRejectsBadURL(t *testing.T) {
 		}
 	}
 }
+
+// The sample policy shipped in the repo must always be valid.
+func TestShippedPolicyIsValid(t *testing.T) {
+	if _, err := LoadFile("../../deploy/policies/default.json"); err != nil {
+		t.Fatal(err)
+	}
+}

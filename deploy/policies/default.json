@@ -10,9 +10,9 @@
     },
     {
       "id": "scraping-tools",
-      "description": "Common scraping libraries that do not hide who they are.",
+      "description": "Common scraping libraries that do not hide who they are. They get fake data with a canary in it.",
       "match": {"user_agent_regex": "(?i)(scrapy|python-requests|go-http-client|curl|wget|httpclient|okhttp)"},
-      "action": "block"
+      "action": "deceive"
     },
     {
       "id": "no-accept-header",
@@ -29,9 +29,10 @@
     },
     {
       "id": "burst",
-      "description": "Nobody browses a catalog at five pages a second.",
+      "description": "Nobody browses a catalog at five pages a second. Hold them and drip the answer out slowly.",
       "match": {"min_requests_per_minute": 300},
-      "action": "block"
+      "action": "tarpit",
+      "tarpit": {"delay_ms": 3000, "bytes_per_second": 64, "max_seconds": 60}
     }
   ]
 }

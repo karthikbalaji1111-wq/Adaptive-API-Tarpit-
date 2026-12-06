@@ -16,9 +16,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/tarpit"
 )
 
 // Headers the proxy adds to requests it forwards, so the upstream API can
@@ -52,6 +54,20 @@ type Config struct {
 	// When false, they are refused with 503. Most APIs prefer staying up,
 	// so true is the usual choice.
 	FailOpen bool
+
+	// Tarpits limits how many slowed down responses can be open at once.
+	// When it is full, tarpitted clients get a quick 429 instead.
+	Tarpits *tarpit.Pool
+
+	// Deceiver makes the fake responses for the deceive action, and
+	// Canaries remembers which client got which canary. When Deceiver is
+	// nil, deceive falls back to block.
+	Deceiver *deception.Mutator
+	Canaries deception.Registry
+
+	// MaxDeceiveBytes is the largest upstream body that will be rewritten.
+	// Bigger bodies are dropped rather than passed through for real.
+	MaxDeceiveBytes int64
 
 	Transport http.RoundTripper
 	Logger    *slog.Logger
@@ -93,6 +109,16 @@ func New(cfg Config) (*Proxy, error) {
 	if cfg.Transport == nil {
 		cfg.Transport = NewTransport(30 * time.Second)
 	}
+	if cfg.Tarpits == nil {
+		cfg.Tarpits = tarpit.NewPool(10_000)
+	}
+	if cfg.Deceiver != nil && cfg.Canaries == nil {
+		return nil, errors.New("proxy: a canary registry is required with a deceiver")
+	}
+	if cfg.MaxDeceiveBytes <= 0 {
+		cfg.MaxDeceiveBytes = 4 << 20
+	}
+	cfg.Metrics.watchTarpits(cfg.Tarpits)
 
 	p := &Proxy{cfg: cfg}
 	p.forward = &httputil.ReverseProxy{
@@ -103,8 +129,9 @@ func New(cfg Config) (*Proxy, error) {
 				pr.Out.Host = pr.In.Host
 			}
 		},
-		Transport:    cfg.Transport,
-		ErrorHandler: p.upstreamError,
+		Transport:      cfg.Transport,
+		ErrorHandler:   p.upstreamError,
+		ModifyResponse: p.modifyResponse,
 		// Flush streamed responses straight away instead of buffering.
 		FlushInterval: -1,
 	}
@@ -170,6 +197,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"policy_version", engine.Version(),
 	)
 
+	if d.Action == policy.ActionDeceive && p.cfg.Deceiver == nil {
+		logger.Warn("deceive rule matched but deception is not configured, blocking instead")
+		d.Action = policy.ActionBlock
+	}
+
 	switch {
 	case d.Action == policy.ActionBlock:
 		p.finish(start, "block", d.RuleID)
@@ -180,13 +212,44 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case d.Action == policy.ActionThrottle && rateKnown && req.RequestsPerMinute > float64(d.RateLimit):
 		p.finish(start, "throttle", d.RuleID)
 		logger.Info("request throttled", "rate", req.RequestsPerMinute, "limit", d.RateLimit)
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfter(start)))
-		writeJSONError(w, http.StatusTooManyRequests, "too many requests")
+		p.tooManyRequests(w, start)
 		return
 	}
 
-	p.finish(start, "allow", d.RuleID)
-	logger.Debug("request allowed", "rate", req.RequestsPerMinute)
+	// Tarpit and deceive both forward the request, so the work below is
+	// shared. What differs is how the response comes back.
+	if d.Tarpit != nil {
+		release, ok := p.cfg.Tarpits.TryAcquire()
+		if !ok {
+			p.cfg.Metrics.tarpitOverflow.Inc()
+			p.finish(start, "throttle", d.RuleID)
+			logger.Warn("tarpit pool full, answering 429 instead")
+			p.tooManyRequests(w, start)
+			return
+		}
+		defer release()
+	}
+
+	p.finish(start, string(d.Action), d.RuleID)
+	logger.Debug("request forwarded", "action", d.Action, "rate", req.RequestsPerMinute)
+
+	if d.Action == policy.ActionDeceive {
+		r = r.WithContext(withDeceive(r.Context(), deceiveInfo{
+			clientID: fp.ClientID,
+			ip:       fp.IP.String(),
+			route:    r.URL.Path,
+		}))
+		// Ask for a plain body so it can be rewritten.
+		r.Header.Set("Accept-Encoding", "identity")
+	}
+
+	if d.Tarpit != nil {
+		deadline := p.cfg.Now().Add(time.Duration(d.Tarpit.MaxSeconds) * time.Second)
+		if err := tarpit.Sleep(r.Context(), time.Duration(d.Tarpit.DelayMS)*time.Millisecond); err != nil {
+			return
+		}
+		w = tarpit.NewWriter(r.Context(), w, d.Tarpit.BytesPerSecond, deadline)
+	}
 
 	stripInternalHeaders(r.Header)
 	r.Header.Set(HeaderClientID, fp.ClientID)
@@ -195,6 +258,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(HeaderRule, d.RuleID)
 	}
 	p.forward.ServeHTTP(w, r)
+}
+
+func (p *Proxy) tooManyRequests(w http.ResponseWriter, now time.Time) {
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfter(now)))
+	writeJSONError(w, http.StatusTooManyRequests, "too many requests")
 }
 
 func (p *Proxy) hit(ctx context.Context, clientID string, now time.Time) (float64, error) {
@@ -211,6 +279,11 @@ func (p *Proxy) finish(start time.Time, action, rule string) {
 func (p *Proxy) upstreamError(w http.ResponseWriter, r *http.Request, err error) {
 	// A client hanging up is normal and not worth an error log.
 	if errors.Is(err, context.Canceled) {
+		return
+	}
+	// A withheld response should look like an ordinary server hiccup.
+	if errors.Is(err, errDropped) {
+		writeJSONError(w, http.StatusBadGateway, http.StatusText(http.StatusBadGateway))
 		return
 	}
 	p.cfg.Metrics.upstreamErrors.Inc()

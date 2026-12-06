@@ -21,11 +21,13 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policysync"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/proxy"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/tarpit"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/telemetry"
 )
 
@@ -45,6 +47,10 @@ type settings struct {
 	redisPrefix   string
 	stateTimeout  time.Duration
 	failOpen      bool
+
+	deceptionSecret string
+	maxTarpitted    int
+	adminAPIToken   string
 
 	policyFile   string
 	controlURL   string
@@ -68,6 +74,9 @@ func loadSettings(env *config.Env) (*settings, error) {
 		redisPrefix:     env.String("TARPIT_REDIS_PREFIX", "tarpit:"),
 		stateTimeout:    env.Duration("TARPIT_STATE_TIMEOUT", 50*time.Millisecond),
 		failOpen:        env.Bool("TARPIT_FAIL_OPEN", true),
+		deceptionSecret: env.String("TARPIT_DECEPTION_SECRET", ""),
+		maxTarpitted:    env.Int("TARPIT_MAX_TARPITTED", 10_000),
+		adminAPIToken:   env.String("TARPIT_ADMIN_API_TOKEN", ""),
 		policyFile:      env.String("TARPIT_POLICY_FILE", ""),
 		controlURL:      env.String("TARPIT_CONTROL_URL", ""),
 		controlToken:    env.String("TARPIT_CONTROL_TOKEN", ""),
@@ -84,6 +93,15 @@ func loadSettings(env *config.Env) (*settings, error) {
 	}
 	if (s.tlsCert == "") != (s.tlsKey == "") {
 		env.Fail("TARPIT_TLS_CERT_FILE and TARPIT_TLS_KEY_FILE must be set together")
+	}
+	if s.deceptionSecret != "" && len(s.deceptionSecret) < 32 {
+		env.Fail("TARPIT_DECEPTION_SECRET must be at least 32 characters")
+	}
+	if s.adminAPIToken != "" && len(s.adminAPIToken) < 16 {
+		env.Fail("TARPIT_ADMIN_API_TOKEN must be at least 16 characters")
+	}
+	if s.maxTarpitted < 1 {
+		env.Fail("TARPIT_MAX_TARPITTED must be at least 1")
 	}
 	if s.controlURL != "" && s.controlToken == "" {
 		env.Fail("TARPIT_CONTROL_TOKEN is required when TARPIT_CONTROL_URL is set")
@@ -132,11 +150,20 @@ func run() error {
 	policyVersion.Set(float64(initial.Version()))
 	holder.OnChange(func(e *policy.Engine) { policyVersion.Set(float64(e.Version())) })
 
-	store, closeStore, err := newStore(ctx, cfg, log)
+	store, canaries, closeStore, err := newStores(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
 	defer closeStore()
+
+	var deceiver *deception.Mutator
+	if cfg.deceptionSecret != "" {
+		if deceiver, err = deception.NewMutator([]byte(cfg.deceptionSecret)); err != nil {
+			return err
+		}
+	} else {
+		log.Warn("no TARPIT_DECEPTION_SECRET set, deceive rules will block instead")
+	}
 
 	ips, err := fingerprint.NewIPResolver(cfg.trustedProxies)
 	if err != nil {
@@ -155,6 +182,9 @@ func run() error {
 		Fingerprints: fingerprint.NewBuilder(ips, tlsRec),
 		StoreTimeout: cfg.stateTimeout,
 		FailOpen:     cfg.failOpen,
+		Tarpits:      tarpit.NewPool(cfg.maxTarpitted),
+		Deceiver:     deceiver,
+		Canaries:     canaries,
 		Transport:    proxy.NewTransport(cfg.upstreamTimeout),
 		Logger:       log,
 		Metrics:      proxy.NewMetrics(reg),
@@ -184,10 +214,7 @@ func run() error {
 	admin := &http.Server{
 		Addr:              cfg.adminAddr,
 		ReadHeaderTimeout: 5 * time.Second,
-		Handler: telemetry.AdminHandler(reg, telemetry.Check{
-			Name: "state-store",
-			Fn:   store.Ping,
-		}),
+		Handler:           adminRoutes(reg, store, canaries, cfg.adminAPIToken),
 	}
 
 	g, ctx := errgroup.WithContext(ctx)
@@ -219,8 +246,9 @@ func run() error {
 	return err
 }
 
-// newStore picks Redis when addresses are given, and memory otherwise.
-func newStore(ctx context.Context, cfg *settings, log *slog.Logger) (state.Store, func(), error) {
+// newStores picks Redis when addresses are given, and memory otherwise.
+// It returns the rate store and the canary registry, which share a client.
+func newStores(ctx context.Context, cfg *settings, log *slog.Logger) (state.Store, deception.Registry, func(), error) {
 	if len(cfg.redisAddrs) == 0 {
 		log.Warn("no TARPIT_REDIS_ADDRS set, using in-memory state; rates will not be shared between proxies")
 		mem := state.NewMemory()
@@ -237,10 +265,10 @@ func newStore(ctx context.Context, cfg *settings, log *slog.Logger) (state.Store
 				}
 			}
 		}()
-		return mem, cancel, nil
+		return mem, deception.NewMemoryRegistry(), cancel, nil
 	}
 
-	opts := &redis.UniversalOptions{
+	client := redis.NewUniversalClient(&redis.UniversalOptions{
 		Addrs:         cfg.redisAddrs,
 		Password:      cfg.redisPassword,
 		IsClusterMode: cfg.redisCluster,
@@ -249,8 +277,7 @@ func newStore(ctx context.Context, cfg *settings, log *slog.Logger) (state.Store
 		WriteTimeout:  cfg.stateTimeout,
 		PoolSize:      256,
 		MinIdleConns:  16,
-	}
-	client := redis.NewUniversalClient(opts)
+	})
 
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -259,13 +286,14 @@ func newStore(ctx context.Context, cfg *settings, log *slog.Logger) (state.Store
 		// the readiness check reports the problem.
 		if !cfg.failOpen {
 			_ = client.Close()
-			return nil, nil, fmt.Errorf("redis: %w", err)
+			return nil, nil, nil, fmt.Errorf("redis: %w", err)
 		}
 		log.Warn("redis not reachable at start up", "err", err)
 	}
-	return state.NewRedis(client, cfg.redisPrefix), func() {
+	closer := func() {
 		if err := client.Close(); err != nil && !errors.Is(err, redis.ErrClosed) {
 			log.Warn("closing redis", "err", err)
 		}
-	}, nil
+	}
+	return state.NewRedis(client, cfg.redisPrefix), deception.NewRedisRegistry(client, cfg.redisPrefix), closer, nil
 }

@@ -84,6 +84,23 @@ func TestEvaluate(t *testing.T) {
 	}
 }
 
+func TestTarpitAndDeceiveDecisions(t *testing.T) {
+	e := mustEngine(t, `{"rules":[
+		{"id":"slow","match":{"path_prefix":"/slow"},"action":"tarpit","tarpit":{"delay_ms":500,"bytes_per_second":64,"max_seconds":30}},
+		{"id":"fake","match":{"path_prefix":"/fake"},"action":"deceive"}
+	]}`)
+	req := browserRequest()
+	req.Path = "/slow/x"
+	d := e.Evaluate(req)
+	if d.Action != ActionTarpit || d.Tarpit == nil || d.Tarpit.BytesPerSecond != 64 {
+		t.Fatalf("got %+v", d)
+	}
+	req.Path = "/fake"
+	if d := e.Evaluate(req); d.Action != ActionDeceive || d.Tarpit != nil {
+		t.Fatalf("got %+v", d)
+	}
+}
+
 func TestEmptyPolicyAllowsEverything(t *testing.T) {
 	e := mustEngine(t, `{"version": 1, "rules": []}`)
 	if got := e.Evaluate(browserRequest()); got.Action != ActionAllow {
@@ -122,6 +139,11 @@ func TestParseRejectsBadPolicies(t *testing.T) {
 		{"bad cidr", `{"rules":[{"id":"a","action":"block","match":{"cidrs":["10.0.0.0/99"]}}]}`, "cidr"},
 		{"relative path", `{"rules":[{"id":"a","action":"block","match":{"path_prefix":"api"}}]}`, "path_prefix"},
 		{"lowercase method", `{"rules":[{"id":"a","action":"block","match":{"methods":["get"]}}]}`, "uppercase"},
+		{"tarpit without settings", `{"rules":[{"id":"a","action":"tarpit"}]}`, "needs tarpit settings"},
+		{"tarpit settings on block", `{"rules":[{"id":"a","action":"block","tarpit":{"delay_ms":1,"max_seconds":5}}]}`, "only apply to tarpit"},
+		{"tarpit too long", `{"rules":[{"id":"a","action":"tarpit","tarpit":{"delay_ms":1,"max_seconds":9999}}]}`, "max_seconds"},
+		{"tarpit rate too low", `{"rules":[{"id":"a","action":"tarpit","tarpit":{"bytes_per_second":1,"max_seconds":5}}]}`, "bytes_per_second"},
+		{"tarpit delay past cap", `{"rules":[{"id":"a","action":"tarpit","tarpit":{"delay_ms":6000,"max_seconds":5}}]}`, "longer than"},
 		{"negative default", `{"default_rate_limit_per_minute": -1}`, "must not be negative"},
 	}
 	for _, tt := range tests {

@@ -1,10 +1,16 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/telemetry"
 )
 
 func TestLoadSettings(t *testing.T) {
@@ -35,5 +41,43 @@ func TestLoadSettingsReportsEveryProblem(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error is missing %q:\n%v", want, err)
 		}
+	}
+}
+
+func TestCanaryLookupRoute(t *testing.T) {
+	reg := deception.NewMemoryRegistry()
+	_ = reg.Record(context.Background(), deception.Sighting{Token: "123456789", ClientID: "abc", IP: "203.0.113.1"})
+	h := adminRoutes(telemetry.NewRegistry(), state.NewMemory(), reg, "admin-api-token-123")
+
+	get := func(path, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := get("/canaries/123456789", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no token: %d", rec.Code)
+	}
+	rec := get("/canaries/123456789", "admin-api-token-123")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"client_id":"abc"`) {
+		t.Fatalf("lookup: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := get("/canaries/999", "admin-api-token-123"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown: %d", rec.Code)
+	}
+	if rec := get("/healthz", ""); rec.Code != http.StatusOK {
+		t.Fatalf("health still works: %d", rec.Code)
+	}
+
+	// Without a token the route does not exist at all.
+	bare := adminRoutes(telemetry.NewRegistry(), state.NewMemory(), reg, "")
+	rec = httptest.NewRecorder()
+	bare.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/canaries/123456789", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("route should be absent: %d", rec.Code)
 	}
 }

@@ -8,16 +8,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policysync"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/tarpit"
 )
 
 const testPolicy = `{
@@ -201,5 +205,162 @@ func TestRetryAfter(t *testing.T) {
 	}
 	if got := retryAfter(base.Add(59*time.Second + 900*time.Millisecond)); got != 1 {
 		t.Fatalf("got %d", got)
+	}
+}
+
+// newDeceptionHarness builds a proxy whose policy tarpits /slow and
+// deceives /fake, in front of an upstream that serves a small catalog.
+func newDeceptionHarness(t *testing.T, upstream http.HandlerFunc, pool *tarpit.Pool) (*Proxy, *deception.MemoryRegistry, *deception.Mutator, *Metrics) {
+	t.Helper()
+	up := httptest.NewServer(upstream)
+	t.Cleanup(up.Close)
+
+	p, err := policy.Parse([]byte(`{"version":1,"rules":[
+		{"id":"slow","match":{"path_prefix":"/slow"},"action":"tarpit","tarpit":{"delay_ms":50,"bytes_per_second":2000,"max_seconds":5}},
+		{"id":"fake","match":{"path_prefix":"/fake"},"action":"deceive"}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, _ := policy.Compile(p)
+	ips, _ := fingerprint.NewIPResolver(nil)
+	u, _ := url.Parse(up.URL)
+	mut, _ := deception.NewMutator([]byte("0123456789abcdef0123456789abcdef"))
+	reg := deception.NewMemoryRegistry()
+	metrics := NewMetrics(prometheus.NewRegistry())
+
+	px, err := New(Config{
+		Upstream:     u,
+		Policies:     policysync.NewHolder(eng),
+		Store:        state.NewMemory(),
+		Fingerprints: fingerprint.NewBuilder(ips, nil),
+		Tarpits:      pool,
+		Deceiver:     mut,
+		Canaries:     reg,
+		Metrics:      metrics,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return px, reg, mut, metrics
+}
+
+const catalogJSON = `{"items":[{"id":1,"price":10.50},{"id":2,"price":20.25},{"id":3,"price":99.99}]}`
+
+func catalogUpstream(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Accept-Encoding") != "identity" {
+		http.Error(w, "proxy should strip Accept-Encoding for deceived clients", http.StatusTeapot)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("ETag", `"abc"`)
+	if r.URL.Path == "/fake/html" {
+		w.Header().Set("Content-Type", "text/html")
+	}
+	_, _ = io.WriteString(w, catalogJSON)
+}
+
+func serve(px http.Handler, path string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.RemoteAddr = "198.51.100.4:999"
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	px.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestTarpitSlowsResponse(t *testing.T) {
+	px, _, _, _ := newDeceptionHarness(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, strings.Repeat("x", 600))
+	}, tarpit.NewPool(4))
+
+	start := time.Now()
+	rec := serve(px, "/slow/page")
+	took := time.Since(start)
+	if rec.Code != http.StatusOK || rec.Body.Len() != 600 {
+		t.Fatalf("got %d with %d bytes", rec.Code, rec.Body.Len())
+	}
+	// 50ms delay, then 600 bytes at 200 bytes per tick: about 250ms.
+	if took < 200*time.Millisecond {
+		t.Fatalf("response was not slowed down, took %v", took)
+	}
+}
+
+func TestTarpitPoolFullAnswers429(t *testing.T) {
+	pool := tarpit.NewPool(1)
+	release, _ := pool.TryAcquire()
+	defer release()
+
+	px, _, _, metrics := newDeceptionHarness(t, catalogUpstream, pool)
+	if rec := serve(px, "/slow"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("got %d", rec.Code)
+	}
+	if n := testutil.ToFloat64(metrics.tarpitOverflow); n != 1 {
+		t.Fatalf("overflow = %v", n)
+	}
+}
+
+func TestDeceiveRewritesAndRecordsCanary(t *testing.T) {
+	px, reg, mut, metrics := newDeceptionHarness(t, catalogUpstream, nil)
+	rec := serve(px, "/fake/products")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if body == catalogJSON {
+		t.Fatal("body was not changed")
+	}
+	if rec.Header().Get("ETag") != "" || rec.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("bad headers %v", rec.Header())
+	}
+	if cl := rec.Header().Get("Content-Length"); cl != strconv.Itoa(len(body)) {
+		t.Fatalf("content-length %s for %d bytes", cl, len(body))
+	}
+
+	var page struct {
+		Items []struct {
+			ID int64 `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || len(page.Items) != 4 {
+		t.Fatalf("expected 4 items, got %s", body)
+	}
+	found := false
+	for _, it := range page.Items {
+		if it.ID > 1000 {
+			found = true
+			s, err := reg.Lookup(context.Background(), strconv.FormatInt(it.ID, 10))
+			if err != nil || s.IP != "198.51.100.4" || s.Route != "/fake/products" {
+				t.Fatalf("canary not recorded: %+v %v", s, err)
+			}
+			if it.ID != mut.Canary(s.ClientID) {
+				t.Fatal("canary does not match the client")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no canary record in the response")
+	}
+	if n := testutil.ToFloat64(metrics.deceived.WithLabelValues("rewritten")); n != 1 {
+		t.Fatalf("rewritten = %v", n)
+	}
+}
+
+func TestDeceiveNeverLeaksUnsupportedBodies(t *testing.T) {
+	px, _, _, _ := newDeceptionHarness(t, catalogUpstream, nil)
+	rec := serve(px, "/fake/html")
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "price") {
+		t.Fatalf("real data leaked: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDeceiveWithoutDeceiverBlocks(t *testing.T) {
+	h := newHarness(t, state.NewMemory(), true)
+	p, _ := policy.Parse([]byte(`{"version":2,"rules":[{"id":"fake","action":"deceive"}]}`))
+	eng, _ := policy.Compile(p)
+	h.proxy.cfg.Policies = policysync.NewHolder(eng)
+	if rec := h.do("/x", "Mozilla/5.0", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("got %d", rec.Code)
 	}
 }

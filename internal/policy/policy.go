@@ -26,11 +26,20 @@ const (
 	ActionThrottle Action = "throttle"
 	// ActionBlock refuses the request outright.
 	ActionBlock Action = "block"
+	// ActionTarpit forwards the request but holds it first and then sends
+	// the response back very slowly. The client gets real data, just at a
+	// pace that makes scraping painfully slow, and nothing tells it that
+	// it has been caught.
+	ActionTarpit Action = "tarpit"
+	// ActionDeceive answers with data that looks real but has been quietly
+	// changed, and that carries a canary value unique to this client. If
+	// the data shows up somewhere else later, the canary says who took it.
+	ActionDeceive Action = "deceive"
 )
 
 func (a Action) valid() bool {
 	switch a {
-	case ActionAllow, ActionThrottle, ActionBlock:
+	case ActionAllow, ActionThrottle, ActionBlock, ActionTarpit, ActionDeceive:
 		return true
 	}
 	return false
@@ -60,6 +69,47 @@ type Rule struct {
 	// RateLimit is the number of requests per minute a client may make
 	// before a throttle rule starts answering 429. Only used by throttle.
 	RateLimit int `json:"rate_limit_per_minute,omitempty"`
+
+	// Tarpit sets how slow the response is. Required for tarpit, and
+	// optional for deceive, where it slows the fake answer down too.
+	Tarpit *Tarpit `json:"tarpit,omitempty"`
+}
+
+// Tarpit controls how a slowed down response behaves.
+type Tarpit struct {
+	// DelayMS is how long to wait before sending anything back.
+	DelayMS int `json:"delay_ms"`
+
+	// BytesPerSecond is how fast the body is sent once it starts.
+	// Zero means the body is sent at full speed after the delay.
+	BytesPerSecond int `json:"bytes_per_second,omitempty"`
+
+	// MaxSeconds caps the whole response, so a large body cannot tie up
+	// the proxy forever. When it runs out the connection is closed.
+	MaxSeconds int `json:"max_seconds"`
+}
+
+// Limits for tarpit settings.
+const (
+	maxTarpitSeconds = 300
+	minTarpitRate    = 16
+)
+
+func (t *Tarpit) validate() []error {
+	var errs []error
+	if t.DelayMS < 0 {
+		errs = append(errs, errors.New("tarpit.delay_ms must not be negative"))
+	}
+	if t.BytesPerSecond != 0 && t.BytesPerSecond < minTarpitRate {
+		errs = append(errs, fmt.Errorf("tarpit.bytes_per_second must be 0 or at least %d", minTarpitRate))
+	}
+	if t.MaxSeconds < 1 || t.MaxSeconds > maxTarpitSeconds {
+		errs = append(errs, fmt.Errorf("tarpit.max_seconds must be between 1 and %d", maxTarpitSeconds))
+	}
+	if t.DelayMS > t.MaxSeconds*1000 {
+		errs = append(errs, errors.New("tarpit.delay_ms is longer than tarpit.max_seconds"))
+	}
+	return errs
 }
 
 // Match lists the conditions of a rule. Empty fields are ignored, and a
@@ -149,6 +199,14 @@ func (r *Rule) validate() []error {
 	}
 	if r.Action != ActionThrottle && r.RateLimit != 0 {
 		errs = append(errs, errors.New("rate_limit_per_minute only applies to throttle"))
+	}
+	switch {
+	case r.Action == ActionTarpit && r.Tarpit == nil:
+		errs = append(errs, errors.New("tarpit needs tarpit settings"))
+	case r.Tarpit != nil && r.Action != ActionTarpit && r.Action != ActionDeceive:
+		errs = append(errs, errors.New("tarpit settings only apply to tarpit and deceive"))
+	case r.Tarpit != nil:
+		errs = append(errs, r.Tarpit.validate()...)
 	}
 
 	m := r.Match
