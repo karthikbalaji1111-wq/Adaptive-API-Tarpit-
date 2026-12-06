@@ -1,0 +1,188 @@
+{{- $c := dict "ctx" $ "component" "control" -}}
+{{- $v := .Values.control -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tarpit.fullname" . }}-control
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control
+spec:
+  replicas: {{ $v.replicas }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "tarpit.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tarpit.labels" . | nindent 8 }}
+        app.kubernetes.io/component: control
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      # Proxies hold a long poll open for up to a minute; let it finish.
+      terminationGracePeriodSeconds: 75
+      {{- include "tarpit.topologySpread" $c | nindent 6 }}
+      containers:
+        - name: control
+          image: {{ include "tarpit.image" (dict "ctx" $ "service" "tarpit-control") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 8081, protocol: TCP }
+            - { name: admin, containerPort: 9091, protocol: TCP }
+          env:
+            - name: TARPIT_LISTEN_ADDR
+              value: ":8081"
+            - name: TARPIT_ADMIN_ADDR
+              value: ":9091"
+            {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_DATABASE_URL" "key" "database-url") | nindent 12 }}
+            {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_ADMIN_TOKEN" "key" "admin-token") | nindent 12 }}
+            {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_READ_TOKEN" "key" "read-token") | nindent 12 }}
+            {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_CLICKHOUSE_DSN" "key" "clickhouse-dsn") | nindent 12 }}
+            {{- if $v.bootstrapAdminEmail }}
+            - name: TARPIT_BOOTSTRAP_ADMIN_EMAIL
+              value: {{ $v.bootstrapAdminEmail | quote }}
+            {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_BOOTSTRAP_ADMIN_PASSWORD" "key" "bootstrap-admin-password" "optional" true) | nindent 12 }}
+            {{- end }}
+            - name: TARPIT_SESSION_TTL
+              value: {{ $v.sessionTTL | quote }}
+            - name: TARPIT_INSECURE_COOKIES
+              value: {{ not $v.secureCookies | quote }}
+            - name: TARPIT_TRUSTED_PROXIES
+              value: {{ join "," $v.trustedProxies | quote }}
+            {{- if $v.oidc.issuer }}
+            - name: TARPIT_OIDC_ISSUER
+              value: {{ $v.oidc.issuer | quote }}
+            - name: TARPIT_OIDC_CLIENT_ID
+              value: {{ $v.oidc.clientId | quote }}
+            - name: TARPIT_OIDC_REDIRECT_URL
+              value: {{ $v.oidc.redirectUrl | quote }}
+            - name: TARPIT_OIDC_LABEL
+              value: {{ $v.oidc.label | quote }}
+            {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_OIDC_CLIENT_SECRET" "key" "oidc-client-secret") | nindent 12 }}
+            {{- end }}
+            - name: GOMEMLIMIT
+              valueFrom:
+                resourceFieldRef: { resource: limits.memory, divisor: "1" }
+            {{- include "tarpit.commonEnv" . | nindent 12 }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet: { path: /healthz, port: admin }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /healthz, port: admin }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: admin }
+            periodSeconds: 5
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+      {{- with $v.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tarpit.fullname" . }}-control
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control
+spec:
+  type: {{ $v.service.type }}
+  selector:
+    {{- include "tarpit.selector" $c | nindent 4 }}
+  ports:
+    - { name: http, port: {{ $v.service.port }}, targetPort: http, protocol: TCP }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tarpit.fullname" . }}-control-admin
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control
+    tarpit.io/metrics: "true"
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "tarpit.selector" $c | nindent 4 }}
+  ports:
+    - { name: admin, port: 9091, targetPort: admin, protocol: TCP }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "tarpit.fullname" . }}-control
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control
+spec:
+  maxUnavailable: {{ $v.pdb.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "tarpit.selector" $c | nindent 6 }}
+{{- if $v.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "tarpit.fullname" . }}-control
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control
+  {{- with $v.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $v.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $v.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ $v.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "tarpit.fullname" . }}-control
+                port: { name: http }
+{{- end }}

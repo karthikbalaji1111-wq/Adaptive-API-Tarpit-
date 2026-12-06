@@ -1,0 +1,198 @@
+{{- $c := dict "ctx" $ "component" "proxy" -}}
+{{- $v := .Values.proxy -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tarpit.fullname" . }}-proxy
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: proxy
+spec:
+  {{- if not $v.autoscaling.enabled }}
+  replicas: {{ $v.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "tarpit.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tarpit.labels" . | nindent 8 }}
+        app.kubernetes.io/component: proxy
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ $v.terminationGracePeriodSeconds }}
+      {{- include "tarpit.topologySpread" $c | nindent 6 }}
+      containers:
+        - name: proxy
+          image: {{ include "tarpit.image" (dict "ctx" $ "service" "tarpit-proxy") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 8080, protocol: TCP }
+            - { name: admin, containerPort: 9090, protocol: TCP }
+          env:
+            - name: TARPIT_LISTEN_ADDR
+              value: ":8080"
+            - name: TARPIT_ADMIN_ADDR
+              value: ":9090"
+            - name: TARPIT_PROXY_ID
+              valueFrom:
+                fieldRef: { fieldPath: metadata.name }
+            - name: TARPIT_CONTROL_URL
+              value: {{ printf "http://%s-control:%v" (include "tarpit.fullname" .) .Values.control.service.port | quote }}
+            {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_CONTROL_TOKEN" "key" "read-token") | nindent 12 }}
+            {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_DECEPTION_SECRET" "key" "deception-secret") | nindent 12 }}
+            {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_ADMIN_API_TOKEN" "key" "proxy-admin-token" "optional" true) | nindent 12 }}
+            {{- if .Values.kafka.brokers }}
+            - name: TARPIT_KAFKA_BROKERS
+              value: {{ join "," .Values.kafka.brokers | quote }}
+            - name: TARPIT_KAFKA_TOPIC
+              value: {{ .Values.kafka.topic | quote }}
+            {{- end }}
+            - name: TARPIT_TRUSTED_PROXIES
+              value: {{ join "," $v.trustedProxies | quote }}
+            - name: TARPIT_FAIL_OPEN
+              value: {{ $v.failOpen | quote }}
+            - name: TARPIT_STATE_TIMEOUT
+              value: {{ $v.stateTimeout | quote }}
+            - name: TARPIT_UPSTREAM_TIMEOUT
+              value: {{ $v.upstreamTimeout | quote }}
+            - name: TARPIT_MAX_TARPITTED
+              value: {{ $v.maxTarpitted | quote }}
+            - name: GOMEMLIMIT
+              valueFrom:
+                resourceFieldRef: { resource: limits.memory, divisor: "1" }
+            {{- include "tarpit.commonEnv" . | nindent 12 }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet: { path: /healthz, port: admin }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /healthz, port: admin }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: admin }
+            periodSeconds: 5
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              sleep: { seconds: {{ $v.drainSeconds }} }
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+      {{- with $v.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tarpit.fullname" . }}-proxy
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: proxy
+  {{- with $v.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $v.service.type }}
+  {{- if $v.service.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ $v.service.externalTrafficPolicy }}
+  {{- end }}
+  selector:
+    {{- include "tarpit.selector" $c | nindent 4 }}
+  ports:
+    - { name: http, port: {{ $v.service.port }}, targetPort: http, protocol: TCP }
+---
+# A separate Service for metrics keeps the admin port off the public one.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tarpit.fullname" . }}-proxy-admin
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: proxy
+    tarpit.io/metrics: "true"
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "tarpit.selector" $c | nindent 4 }}
+  ports:
+    - { name: admin, port: 9090, targetPort: admin, protocol: TCP }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "tarpit.fullname" . }}-proxy
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: proxy
+spec:
+  maxUnavailable: {{ $v.pdb.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "tarpit.selector" $c | nindent 6 }}
+{{- if $v.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "tarpit.fullname" . }}-proxy
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: proxy
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "tarpit.fullname" . }}-proxy
+  minReplicas: {{ $v.autoscaling.minReplicas }}
+  maxReplicas: {{ $v.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $v.autoscaling.targetCPUUtilizationPercentage }}
+  behavior:
+    # Scale up fast for a traffic spike, down slowly so held tarpit
+    # connections are not cut short by every dip.
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - { type: Percent, value: 100, periodSeconds: 30 }
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - { type: Percent, value: 20, periodSeconds: 60 }
+{{- end }}

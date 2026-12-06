@@ -1,0 +1,38 @@
+# Values CI renders the chart with, turning every optional part on.
+redis:
+  addrs: [redis-0.redis:6379, redis-1.redis:6379]
+  cluster: true
+kafka:
+  brokers: [kafka-0.kafka:9092]
+secrets:
+  values:
+    database-url: postgres://tarpit:secret@postgres:5432/tarpit
+    clickhouse-dsn: clickhouse://tarpit:secret@clickhouse:9000/tarpit
+    admin-token: ci-admin-token-0123456789-0123456789
+    read-token: ci-read-token-0123456789-0123456789
+    deception-secret: ci-deception-secret-0123456789-0123456789
+    bootstrap-admin-password: ci-bootstrap-password
+proxy:
+  trustedProxies: [10.0.0.0/16]
+  service:
+    type: LoadBalancer
+    externalTrafficPolicy: Local
+control:
+  bootstrapAdminEmail: admin@example.com
+  oidc:
+    issuer: https://accounts.example.com
+    clientId: tarpit
+    redirectUrl: https://tarpit.example.com/v1/auth/oidc/callback
+  ingress:
+    enabled: true
+    className: nginx
+    tls:
+      - hosts: [tarpit.example.com]
+        secretName: tarpit-tls
+tracing:
+  endpoint: http://otel-collector.observability:4318
+monitoring:
+  serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true

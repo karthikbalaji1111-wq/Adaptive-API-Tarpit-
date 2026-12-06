@@ -1,0 +1,17 @@
+The tarpit is installed as {{ include "tarpit.fullname" . }}.
+
+Traffic enters through the proxy Service:
+  {{ include "tarpit.fullname" . }}-proxy (port {{ .Values.proxy.service.port }})
+
+The control plane API and dashboard:
+{{- if .Values.control.ingress.enabled }}
+  https://{{ .Values.control.ingress.host }}/
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "tarpit.fullname" . }}-control 8081:{{ .Values.control.service.port }}
+  then open http://localhost:8081/
+{{- end }}
+
+Until a tenant claims a host, the proxies answer it with 421. Create
+one with the admin token:
+  curl -X POST http://localhost:8081/v1/tenants -H "Authorization: Bearer $ADMIN_TOKEN" \
+    -d '{"id":"shop","name":"Shop","hosts":["api.shop.example"],"upstream":"http://shop-api.shop:8080","owner_email":"you@shop.example"}'

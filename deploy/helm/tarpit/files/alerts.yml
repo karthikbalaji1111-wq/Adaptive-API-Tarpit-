@@ -1,0 +1,60 @@
+# Alerts for running the tarpit in production. Each one says what is
+# wrong in plain words and what to look at first.
+groups:
+  - name: tarpit
+    rules:
+      - alert: TarpitStateStoreErrors
+        expr: sum(rate(tarpit_state_store_errors_total[5m])) > 0.5
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: Proxies cannot reach Redis
+          description: Rate limits and risk scores are not being applied. Check Redis health and the proxies' network path to it.
+
+      - alert: TarpitUpstreamErrors
+        expr: sum(rate(tarpit_upstream_errors_total[5m])) / clamp_min(sum(rate(tarpit_requests_total[5m])), 1) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than 5% of forwarded requests fail
+          description: The protected API is failing or unreachable from the proxies.
+
+      - alert: TarpitPoolNearlyFull
+        expr: sum(tarpit_tarpit_active) / sum(tarpit_tarpit_capacity) > 0.9
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: The tarpit pool is over 90% full
+          description: New tarpit decisions are being answered with 429 instead of being slowed. Raise TARPIT_MAX_TARPITTED or add proxies.
+
+      - alert: TarpitEventsDropped
+        expr: sum(rate(tarpit_events_dropped_total[5m])) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Request events are being dropped
+          description: Kafka is slow or down, so the scorer sees less traffic than there is. Check the brokers.
+
+      - alert: TarpitProxiesOnDifferentConfig
+        expr: max(tarpit_config_version) - min(tarpit_config_version) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Proxies are running different configuration versions
+          description: Some proxies have not picked up the latest bundle. Check their connection to the control plane.
+
+      - alert: TarpitScorerStalled
+        expr: sum(rate(tarpit_scorer_rounds_total{outcome="ok"}[5m])) == 0
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: No scoring round has finished for 10 minutes
+          description: Risk scores are going stale and will expire. Check the scorer logs, ClickHouse and Redis.
+
+      - alert: TarpitSlowDecisions
+        expr: histogram_quantile(0.99, sum by (le) (rate(tarpit_decision_duration_seconds_bucket[5m]))) > 0.01
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: The 99th percentile decision time is over 10 ms
+          description: The proxy is adding noticeable latency. Usually this is Redis latency; check its CPU and network.

@@ -1,0 +1,122 @@
+{{- $c := dict "ctx" $ "component" "scorer" -}}
+{{- $v := .Values.scorer -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tarpit.fullname" . }}-scorer
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scorer
+spec:
+  replicas: {{ $v.replicas }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "tarpit.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tarpit.labels" . | nindent 8 }}
+        app.kubernetes.io/component: scorer
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- include "tarpit.topologySpread" $c | nindent 6 }}
+      containers:
+        - name: scorer
+          image: {{ include "tarpit.image" (dict "ctx" $ "service" "tarpit-scorer") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - { name: admin, containerPort: 9093, protocol: TCP }
+          env:
+            - name: TARPIT_ADMIN_ADDR
+              value: ":9093"
+            {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_CLICKHOUSE_DSN" "key" "clickhouse-dsn") | nindent 12 }}
+            {{- if .Values.kafka.brokers }}
+            - name: TARPIT_KAFKA_BROKERS
+              value: {{ join "," .Values.kafka.brokers | quote }}
+            - name: TARPIT_CLICKHOUSE_KAFKA_BROKERS
+              value: {{ join "," (default .Values.kafka.brokers .Values.kafka.clickhouseBrokers) | quote }}
+            - name: TARPIT_KAFKA_TOPIC
+              value: {{ .Values.kafka.topic | quote }}
+            - name: TARPIT_KAFKA_PARTITIONS
+              value: {{ .Values.kafka.partitions | quote }}
+            - name: TARPIT_KAFKA_REPLICAS
+              value: {{ .Values.kafka.replicas | quote }}
+            {{- end }}
+            - name: TARPIT_SCORE_INTERVAL
+              value: {{ $v.interval | quote }}
+            - name: TARPIT_SCORE_WINDOW
+              value: {{ $v.window | quote }}
+            - name: TARPIT_SCORE_TTL
+              value: {{ $v.scoreTTL | quote }}
+            - name: TARPIT_SCORE_MIN_REQUESTS
+              value: {{ $v.minRequests | quote }}
+            - name: TARPIT_RETENTION_DAYS
+              value: {{ $v.retentionDays | quote }}
+            - name: GOMEMLIMIT
+              valueFrom:
+                resourceFieldRef: { resource: limits.memory, divisor: "1" }
+            {{- include "tarpit.commonEnv" . | nindent 12 }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            httpGet: { path: /healthz, port: admin }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: admin }
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+      {{- with $v.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tarpit.fullname" . }}-scorer-admin
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scorer
+    tarpit.io/metrics: "true"
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "tarpit.selector" $c | nindent 4 }}
+  ports:
+    - { name: admin, port: 9093, targetPort: admin, protocol: TCP }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "tarpit.fullname" . }}-scorer
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scorer
+spec:
+  maxUnavailable: {{ $v.pdb.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "tarpit.selector" $c | nindent 6 }}

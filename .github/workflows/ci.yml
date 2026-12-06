@@ -89,6 +89,27 @@ jobs:
         run: python3 deploy/grafana/build_dashboard.py && git diff --exit-code deploy/grafana/dashboards
       - name: Check the compose file
         run: docker compose -f deploy/docker-compose.yml --profile observability config -q
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.22.1
+      - name: Check the Helm chart
+        run: |
+          diff -u deploy/prometheus/alerts.yml deploy/helm/tarpit/files/alerts.yml
+          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+          helm lint --strict deploy/helm/tarpit -f deploy/helm/ci/values-full.yaml
+          helm template tarpit deploy/helm/tarpit -f deploy/helm/ci/values-full.yaml --kube-version 1.33.0 >/tmp/full.yaml
+          kubeconform -strict -summary -kubernetes-version 1.33.0 \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            /tmp/full.yaml
+          # The chart must refuse to render without its required settings.
+          if helm template tarpit deploy/helm/tarpit >/dev/null 2>&1; then
+            echo "chart rendered without redis.addrs or secrets" >&2
+            exit 1
+          fi
 
   docker:
     runs-on: ubuntu-latest

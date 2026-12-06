@@ -1,0 +1,197 @@
+# Default values for the tarpit chart.
+#
+# The chart runs the three tarpit services. Redis, Kafka, ClickHouse and
+# Postgres are not part of it: point it at managed services (the Terraform
+# in deploy/terraform creates them on AWS) or at your own.
+
+image:
+  # Each service has its own image: <registry>/<prefix><service>:<tag>.
+  registry: ghcr.io/karthikbalaji1111-wq
+  prefix: tarpit-
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Secrets the services read. Either let the chart create them from the
+# values below (fine for trying it out), or create a Secret yourself with
+# the same keys and name it in existingSecret.
+secrets:
+  create: true
+  existingSecret: ""
+  # Keys used in the Secret, and what goes in each.
+  values:
+    # Postgres URL for the control plane.
+    database-url: ""
+    # ClickHouse DSN for the control plane and the scorer.
+    clickhouse-dsn: ""
+    # Machine token with full access to the control plane API. 32+ chars.
+    admin-token: ""
+    # Token the proxies use to read configuration. 32+ chars.
+    read-token: ""
+    # Seed for fake data and canaries. Keep it stable across releases.
+    deception-secret: ""
+    # Optional.
+    redis-password: ""
+    bootstrap-admin-password: ""
+    oidc-client-secret: ""
+    proxy-admin-token: ""
+
+# Shared connection settings.
+redis:
+  # host:port, one or more. With cluster: true they are cluster seeds.
+  addrs: []
+  cluster: false
+  prefix: "tarpit:"
+kafka:
+  # Brokers as the services reach them.
+  brokers: []
+  # Brokers as ClickHouse reaches them, if different.
+  clickhouseBrokers: []
+  topic: tarpit.requests
+  partitions: 12
+  replicas: 3
+
+logLevel: info
+
+tracing:
+  # OTLP over HTTP, for example http://otel-collector.observability:4318.
+  # Empty turns tracing off.
+  endpoint: ""
+  sampler: parentbased_traceidratio
+  samplerArg: "0.01"
+
+# Pod security that applies to every service. The images run as a
+# non-root user on a read-only file system and need no capabilities.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+proxy:
+  replicas: 3
+  # Answer on every host the tenants list. The proxy is the edge, so it
+  # usually sits behind a cloud load balancer.
+  service:
+    type: ClusterIP
+    port: 80
+    annotations: {}
+    # Local keeps the client address on LoadBalancer and NodePort services.
+    externalTrafficPolicy: ""
+  # Networks whose X-Forwarded-For is trusted, such as the load balancer's
+  # subnets. Leave empty if clients connect straight to the proxy.
+  trustedProxies: []
+  failOpen: true
+  stateTimeout: 50ms
+  upstreamTimeout: 30s
+  maxTarpitted: 10000
+  extraEnv: []
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits: { memory: 2Gi }
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 30
+    targetCPUUtilizationPercentage: 65
+  pdb:
+    maxUnavailable: 25%
+  # Seconds to keep serving after shutdown starts, so load balancers stop
+  # sending new requests before the proxy stops taking them.
+  drainSeconds: 10
+  terminationGracePeriodSeconds: 45
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+control:
+  replicas: 2
+  service:
+    type: ClusterIP
+    port: 8081
+  bootstrapAdminEmail: ""
+  sessionTTL: 12h
+  # Turn off only when the dashboard is served over plain HTTP.
+  secureCookies: true
+  # Networks whose X-Forwarded-For is trusted, such as the ingress pods.
+  trustedProxies: []
+  oidc:
+    issuer: ""
+    clientId: ""
+    redirectUrl: ""
+    label: ""
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    host: tarpit.example.com
+    tls: []
+  extraEnv: []
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  pdb:
+    maxUnavailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+scorer:
+  # Replicas share a leader lock in Redis; one scores, the others stand by.
+  replicas: 2
+  interval: 10s
+  window: 10m
+  scoreTTL: 15m
+  minRequests: 3
+  retentionDays: 30
+  extraEnv: []
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  pdb:
+    maxUnavailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Spread replicas of each service across zones and nodes.
+topologySpread:
+  enabled: true
+  maxSkew: 1
+
+networkPolicy:
+  enabled: true
+  # Who may scrape metrics: pods matching these selectors.
+  metrics:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: monitoring
+    podSelector: {}
+  # Who may reach the control plane API besides the proxies, usually the
+  # ingress controller.
+  controlIngress:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ingress-nginx
+    podSelector: {}
+
+# Prometheus Operator resources.
+monitoring:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+  prometheusRule:
+    enabled: false
+    labels: {}

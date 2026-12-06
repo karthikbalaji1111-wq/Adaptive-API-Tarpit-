@@ -1,0 +1,68 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy -}}
+{{- $metrics := dict "namespaceSelector" $np.metrics.namespaceSelector "podSelector" $np.metrics.podSelector -}}
+# The proxy is the public edge: anyone may reach its traffic port, but
+# only the monitoring stack may reach its admin port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tarpit.fullname" . }}-proxy
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tarpit.selector" (dict "ctx" $ "component" "proxy") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { port: http, protocol: TCP }
+    - from:
+        - {{- toYaml $metrics | nindent 10 }}
+      ports:
+        - { port: admin, protocol: TCP }
+---
+# The control plane API is reached by the proxies and by whatever serves
+# the dashboard to people, usually the ingress controller.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tarpit.fullname" . }}-control
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tarpit.selector" (dict "ctx" $ "component" "control") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "tarpit.selector" (dict "ctx" $ "component" "proxy") | nindent 14 }}
+        - {{- toYaml (dict "namespaceSelector" $np.controlIngress.namespaceSelector "podSelector" $np.controlIngress.podSelector) | nindent 10 }}
+      ports:
+        - { port: http, protocol: TCP }
+    - from:
+        - {{- toYaml $metrics | nindent 10 }}
+      ports:
+        - { port: admin, protocol: TCP }
+---
+# The scorer takes no traffic at all, only metric scrapes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tarpit.fullname" . }}-scorer
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tarpit.selector" (dict "ctx" $ "component" "scorer") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - {{- toYaml $metrics | nindent 10 }}
+      ports:
+        - { port: admin, protocol: TCP }
+{{- end }}
