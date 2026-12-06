@@ -44,6 +44,8 @@ type SchemaConfig struct {
 	KafkaBrokers []string
 	KafkaTopic   string
 	KafkaGroup   string
+	// KafkaTLS makes ClickHouse connect to the brokers over TLS.
+	KafkaTLS bool
 }
 
 // Migrate creates the tables if they do not exist. It is safe to run on
@@ -101,6 +103,10 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 		if cfg.KafkaGroup == "" {
 			cfg.KafkaGroup = "tarpit-clickhouse"
 		}
+		protocol := "plaintext"
+		if cfg.KafkaTLS {
+			protocol = "ssl"
+		}
 		stmts = append(stmts,
 			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests_queue AS requests
 			ENGINE = Kafka
@@ -108,9 +114,10 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 			         kafka_topic_list = %s,
 			         kafka_group_name = %s,
 			         kafka_format = 'JSONEachRow',
+			         kafka_security_protocol = %s,
 			         kafka_skip_broken_messages = 1000,
 			         kafka_num_consumers = 1`,
-				quote(strings.Join(cfg.KafkaBrokers, ",")), quote(cfg.KafkaTopic), quote(cfg.KafkaGroup)),
+				quote(strings.Join(cfg.KafkaBrokers, ",")), quote(cfg.KafkaTopic), quote(cfg.KafkaGroup), quote(protocol)),
 			`CREATE MATERIALIZED VIEW IF NOT EXISTS requests_ingest TO requests AS SELECT * FROM requests_queue`,
 		)
 	}

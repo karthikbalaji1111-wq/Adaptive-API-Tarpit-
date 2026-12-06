@@ -64,6 +64,8 @@ spec:
               value: {{ join "," .Values.kafka.brokers | quote }}
             - name: TARPIT_KAFKA_TOPIC
               value: {{ .Values.kafka.topic | quote }}
+            - name: TARPIT_KAFKA_TLS
+              value: {{ .Values.kafka.tls | quote }}
             {{- end }}
             - name: TARPIT_TRUSTED_PROXIES
               value: {{ join "," $v.trustedProxies | quote }}

@@ -48,6 +48,8 @@ spec:
               value: {{ join "," (default .Values.kafka.brokers .Values.kafka.clickhouseBrokers) | quote }}
             - name: TARPIT_KAFKA_TOPIC
               value: {{ .Values.kafka.topic | quote }}
+            - name: TARPIT_KAFKA_TLS
+              value: {{ .Values.kafka.tls | quote }}
             - name: TARPIT_KAFKA_PARTITIONS
               value: {{ .Values.kafka.partitions | quote }}
             - name: TARPIT_KAFKA_REPLICAS

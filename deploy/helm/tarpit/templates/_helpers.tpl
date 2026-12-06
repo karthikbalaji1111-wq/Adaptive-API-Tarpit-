@@ -69,6 +69,8 @@ app.kubernetes.io/component: {{ .component }}
   value: {{ join "," .Values.redis.addrs | quote }}
 - name: TARPIT_REDIS_CLUSTER
   value: {{ .Values.redis.cluster | quote }}
+- name: TARPIT_REDIS_TLS
+  value: {{ .Values.redis.tls | quote }}
 - name: TARPIT_REDIS_PREFIX
   value: {{ .Values.redis.prefix | quote }}
 {{ include "tarpit.secretEnv" (dict "ctx" . "name" "TARPIT_REDIS_PASSWORD" "key" "redis-password" "optional" true) }}

@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 type KafkaConfig struct {
 	Brokers []string
 	Topic   string
+	// TLS, when set, encrypts connections to the brokers.
+	TLS *tls.Config
 
 	// Buffer is how many events may wait to be sent. When it is full new
 	// events are dropped.
@@ -56,7 +59,7 @@ func NewKafka(cfg KafkaConfig) (*Kafka, error) {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
 
-	client, err := kgo.NewClient(
+	opts := []kgo.Opt{
 		kgo.SeedBrokers(cfg.Brokers...),
 		kgo.DefaultProduceTopic(cfg.Topic),
 		kgo.ProducerLinger(cfg.Linger),
@@ -66,8 +69,12 @@ func NewKafka(cfg KafkaConfig) (*Kafka, error) {
 		// replica would only slow the pipeline down.
 		kgo.RequiredAcks(kgo.LeaderAck()),
 		kgo.DisableIdempotentWrite(),
-		kgo.RecordDeliveryTimeout(30*time.Second),
-	)
+		kgo.RecordDeliveryTimeout(30 * time.Second),
+	}
+	if cfg.TLS != nil {
+		opts = append(opts, kgo.DialTLSConfig(cfg.TLS))
+	}
+	client, err := kgo.NewClient(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("events: %w", err)
 	}
@@ -131,8 +138,12 @@ func (k *Kafka) Run(ctx context.Context) error {
 // EnsureTopic creates the event topic if it does not exist yet. Consumers
 // such as ClickHouse may only look for new topics every few minutes, so
 // creating it up front means events flow from the very first request.
-func EnsureTopic(ctx context.Context, brokers []string, topic string, partitions int32, replicas int16) error {
-	client, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
+func EnsureTopic(ctx context.Context, brokers []string, tlsCfg *tls.Config, topic string, partitions int32, replicas int16) error {
+	opts := []kgo.Opt{kgo.SeedBrokers(brokers...)}
+	if tlsCfg != nil {
+		opts = append(opts, kgo.DialTLSConfig(tlsCfg))
+	}
+	client, err := kgo.NewClient(opts...)
 	if err != nil {
 		return fmt.Errorf("events: %w", err)
 	}

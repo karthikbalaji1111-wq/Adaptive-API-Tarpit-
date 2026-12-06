@@ -47,6 +47,8 @@ type settings struct {
 	redisAddrs    []string
 	redisPassword string
 	redisCluster  bool
+	redisTLS      bool
+	kafkaTLS      bool
 	redisPrefix   string
 	stateTimeout  time.Duration
 	failOpen      bool
@@ -78,6 +80,8 @@ func loadSettings(env *config.Env) (*settings, error) {
 		redisAddrs:      env.List("TARPIT_REDIS_ADDRS"),
 		redisPassword:   env.String("TARPIT_REDIS_PASSWORD", ""),
 		redisCluster:    env.Bool("TARPIT_REDIS_CLUSTER", false),
+		redisTLS:        env.Bool("TARPIT_REDIS_TLS", false),
+		kafkaTLS:        env.Bool("TARPIT_KAFKA_TLS", false),
 		redisPrefix:     env.String("TARPIT_REDIS_PREFIX", "tarpit:"),
 		stateTimeout:    env.Duration("TARPIT_STATE_TIMEOUT", 50*time.Millisecond),
 		failOpen:        env.Bool("TARPIT_FAIL_OPEN", true),
@@ -219,6 +223,7 @@ func run() error {
 	if len(cfg.kafkaBrokers) > 0 {
 		k, err := events.NewKafka(events.KafkaConfig{
 			Brokers:  cfg.kafkaBrokers,
+			TLS:      config.ClientTLS(cfg.kafkaTLS),
 			Topic:    cfg.kafkaTopic,
 			Logger:   log,
 			Registry: reg,
@@ -356,6 +361,7 @@ func newStores(ctx context.Context, cfg *settings, log *slog.Logger) (state.Stor
 		Addrs:         cfg.redisAddrs,
 		Password:      cfg.redisPassword,
 		IsClusterMode: cfg.redisCluster,
+		TLSConfig:     config.ClientTLS(cfg.redisTLS),
 		DialTimeout:   2 * time.Second,
 		ReadTimeout:   cfg.stateTimeout,
 		WriteTimeout:  cfg.stateTimeout,

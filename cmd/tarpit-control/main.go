@@ -52,6 +52,7 @@ type settings struct {
 	redisAddrs    []string
 	redisPassword string
 	redisCluster  bool
+	redisTLS      bool
 	redisPrefix   string
 
 	clickhouseDSN string
@@ -76,6 +77,7 @@ func load(env *config.Env) (settings, error) {
 		redisAddrs:        env.List("TARPIT_REDIS_ADDRS"),
 		redisPassword:     env.String("TARPIT_REDIS_PASSWORD", ""),
 		redisCluster:      env.Bool("TARPIT_REDIS_CLUSTER", false),
+		redisTLS:          env.Bool("TARPIT_REDIS_TLS", false),
 		redisPrefix:       env.String("TARPIT_REDIS_PREFIX", "tarpit:"),
 		clickhouseDSN:     env.String("TARPIT_CLICKHOUSE_DSN", ""),
 		oidc: controlplane.OIDCConfig{
@@ -163,6 +165,7 @@ func run() error {
 			Addrs:         cfg.redisAddrs,
 			Password:      cfg.redisPassword,
 			IsClusterMode: cfg.redisCluster,
+			TLSConfig:     config.ClientTLS(cfg.redisTLS),
 		})
 		defer func() { _ = rc.Close() }()
 		apiCfg.Canaries = deception.NewRedisRegistry(rc, cfg.redisPrefix)

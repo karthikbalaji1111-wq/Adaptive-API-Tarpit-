@@ -117,7 +117,7 @@ func TestEnsureTopic(t *testing.T) {
 	defer cluster.Close()
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
-		if err := EnsureTopic(ctx, cluster.ListenAddrs(), "events", 3, 1); err != nil {
+		if err := EnsureTopic(ctx, cluster.ListenAddrs(), nil, "events", 3, 1); err != nil {
 			t.Fatalf("call %d: %v", i+1, err)
 		}
 	}

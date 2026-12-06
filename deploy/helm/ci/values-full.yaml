@@ -2,8 +2,10 @@
 redis:
   addrs: [redis-0.redis:6379, redis-1.redis:6379]
   cluster: true
+  tls: true
 kafka:
-  brokers: [kafka-0.kafka:9092]
+  brokers: [kafka-0.kafka:9094]
+  tls: true
 secrets:
   values:
     database-url: postgres://tarpit:secret@postgres:5432/tarpit

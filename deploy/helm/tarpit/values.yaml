@@ -45,12 +45,16 @@ redis:
   # host:port, one or more. With cluster: true they are cluster seeds.
   addrs: []
   cluster: false
+  # Required by ElastiCache with encryption in transit.
+  tls: false
   prefix: "tarpit:"
 kafka:
   # Brokers as the services reach them.
   brokers: []
   # Brokers as ClickHouse reaches them, if different.
   clickhouseBrokers: []
+  # Required by MSK when it only accepts TLS.
+  tls: false
   topic: tarpit.requests
   partitions: 12
   replicas: 3

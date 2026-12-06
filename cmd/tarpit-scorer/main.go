@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net/http"
 	"os"
@@ -42,6 +43,8 @@ func run() error {
 		redisAddrs    = env.List("TARPIT_REDIS_ADDRS")
 		redisPassword = env.String("TARPIT_REDIS_PASSWORD", "")
 		redisCluster  = env.Bool("TARPIT_REDIS_CLUSTER", false)
+		redisTLS      = env.Bool("TARPIT_REDIS_TLS", false)
+		kafkaTLS      = env.Bool("TARPIT_KAFKA_TLS", false)
 		prefix        = env.String("TARPIT_REDIS_PREFIX", "tarpit:")
 		interval      = env.Duration("TARPIT_SCORE_INTERVAL", 10*time.Second)
 		window        = env.Duration("TARPIT_SCORE_WINDOW", 10*time.Minute)
@@ -65,7 +68,7 @@ func run() error {
 
 	// Make sure the topic exists before ClickHouse subscribes to it.
 	if len(kafkaBrokers) > 0 {
-		if err := ensureTopic(ctx, kafkaBrokers, topic, partitions, replicas); err != nil {
+		if err := ensureTopic(ctx, kafkaBrokers, config.ClientTLS(kafkaTLS), topic, partitions, replicas); err != nil {
 			return err
 		}
 	}
@@ -79,6 +82,7 @@ func run() error {
 		RetentionDays: retention,
 		KafkaBrokers:  chKafka,
 		KafkaTopic:    topic,
+		KafkaTLS:      kafkaTLS,
 	}); err != nil {
 		return err
 	}
@@ -87,6 +91,7 @@ func run() error {
 		Addrs:         redisAddrs,
 		Password:      redisPassword,
 		IsClusterMode: redisCluster,
+		TLSConfig:     config.ClientTLS(redisTLS),
 	})
 	defer rdb.Close()
 
@@ -129,13 +134,13 @@ func run() error {
 	return err
 }
 
-func ensureTopic(ctx context.Context, brokers []string, topic string, partitions, replicas int) error {
+func ensureTopic(ctx context.Context, brokers []string, tlsCfg *tls.Config, topic string, partitions, replicas int) error {
 	if partitions < 1 || partitions > 10_000 || replicas < 1 || replicas > 32 {
 		return fmt.Errorf("kafka partitions must be 1 to 10000 and replicas 1 to 32")
 	}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		err := events.EnsureTopic(ctx, brokers, topic, int32(partitions), int16(replicas))
+		err := events.EnsureTopic(ctx, brokers, tlsCfg, topic, int32(partitions), int16(replicas))
 		if err == nil || time.Now().After(deadline) || ctx.Err() != nil {
 			return err
 		}
