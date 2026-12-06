@@ -91,6 +91,8 @@ proxy:
     type: ClusterIP
     port: 80
     annotations: {}
+    # For example eks.amazonaws.com/nlb on EKS Auto Mode.
+    loadBalancerClass: ""
     # Local keeps the client address on LoadBalancer and NodePort services.
     externalTrafficPolicy: ""
   # Networks whose X-Forwarded-For is trusted, such as the load balancer's
@@ -124,6 +126,8 @@ control:
   service:
     type: ClusterIP
     port: 8081
+    annotations: {}
+    loadBalancerClass: ""
   bootstrapAdminEmail: ""
   sessionTTL: 12h
   # Turn off only when the dashboard is served over plain HTTP.
@@ -183,12 +187,11 @@ networkPolicy:
         kubernetes.io/metadata.name: monitoring
     podSelector: {}
   # Who may reach the control plane API besides the proxies, usually the
-  # ingress controller.
-  controlIngress:
-    namespaceSelector:
-      matchLabels:
-        kubernetes.io/metadata.name: ingress-nginx
-    podSelector: {}
+  # ingress controller. Any NetworkPolicy peers: selectors or ipBlocks.
+  controlFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
 
 # Prometheus Operator resources.
 monitoring:

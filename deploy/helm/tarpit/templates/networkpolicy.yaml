@@ -40,7 +40,9 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "tarpit.selector" (dict "ctx" $ "component" "proxy") | nindent 14 }}
-        - {{- toYaml (dict "namespaceSelector" $np.controlIngress.namespaceSelector "podSelector" $np.controlIngress.podSelector) | nindent 10 }}
+        {{- with $np.controlFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       ports:
         - { port: http, protocol: TCP }
     - from:

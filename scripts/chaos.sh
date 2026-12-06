@@ -83,7 +83,11 @@ traffic
 [ "$(curl -s -o /dev/null -w '%{http_code}' localhost:9090/readyz)" = 200 ] || fail "proxy left the load balancer because Redis is down"
 [ "$(metric 9090 tarpit_state_store_skipped)" = 1 ] || fail "proxy did not set the frozen store aside"
 $COMPOSE unpause redis
-store_back() { [ "$(metric 9090 tarpit_state_store_skipped)" = 0 ]; }
+# The proxy only tries the store again when a request needs it.
+store_back() {
+	curl -s -o /dev/null localhost:8080/api/products/5 -H "User-Agent: Mozilla/5.0 Chrome/131.0" -H "Accept: application/json"
+	[ "$(metric 9090 tarpit_state_store_skipped)" = 0 ]
+}
 wait_for "proxy did not go back to Redis" 15 store_back
 echo "proxies stayed ready, skipped the frozen store, and went back to it"
 

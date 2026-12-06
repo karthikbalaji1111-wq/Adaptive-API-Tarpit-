@@ -120,8 +120,15 @@ metadata:
   labels:
     {{- include "tarpit.labels" . | nindent 4 }}
     app.kubernetes.io/component: control
+  {{- with $v.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   type: {{ $v.service.type }}
+  {{- with $v.service.loadBalancerClass }}
+  loadBalancerClass: {{ . }}
+  {{- end }}
   selector:
     {{- include "tarpit.selector" $c | nindent 4 }}
   ports:
