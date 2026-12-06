@@ -49,6 +49,7 @@ services:
     environment:
       TARPIT_CLICKHOUSE_DSN: clickhouse://tarpit:tarpit@clickhouse:9000/tarpit
       TARPIT_CLICKHOUSE_KAFKA_BROKERS: redpanda:9092
+      TARPIT_KAFKA_BROKERS: redpanda:9092
       TARPIT_REDIS_ADDRS: redis:6379
       TARPIT_SCORE_INTERVAL: 5s
     ports: ["9093:9093"]

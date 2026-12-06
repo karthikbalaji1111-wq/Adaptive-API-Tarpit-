@@ -18,7 +18,15 @@ ADMIN_TOKEN=local-admin-token-change-me
 PROXY_ADMIN_TOKEN=local-proxy-admin-token
 CH="http://localhost:8123/?user=tarpit&password=tarpit&database=tarpit"
 
-fail() { echo "FAIL: $*" >&2; $COMPOSE logs --tail=50 scorer proxy-a clickhouse >&2 || true; exit 1; }
+fail() {
+	echo "FAIL: $*" >&2
+	echo "-- diagnostics" >&2
+	curl -s localhost:9090/metrics | grep -E '^tarpit_events' >&2 || true
+	ch "SELECT database, table, assignments.topic, exceptions.text FROM system.kafka_consumers FORMAT Vertical" >&2 || true
+	$COMPOSE exec -T clickhouse tail -n 30 /var/log/clickhouse-server/clickhouse-server.err.log >&2 || true
+	$COMPOSE logs --tail=40 scorer proxy-a >&2 || true
+	exit 1
+}
 step() { echo; echo "== $*"; }
 ch() { curl -sS --fail "$CH" --data-binary "$1"; }
 

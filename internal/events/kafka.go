@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
@@ -123,5 +125,22 @@ func (k *Kafka) Run(ctx context.Context) error {
 		k.log.Warn("could not flush all events before shutdown", "err", err)
 	}
 	k.client.Close()
+	return nil
+}
+
+// EnsureTopic creates the event topic if it does not exist yet. Consumers
+// such as ClickHouse may only look for new topics every few minutes, so
+// creating it up front means events flow from the very first request.
+func EnsureTopic(ctx context.Context, brokers []string, topic string, partitions int32, replicas int16) error {
+	client, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
+	if err != nil {
+		return fmt.Errorf("events: %w", err)
+	}
+	defer client.Close()
+
+	_, err = kadm.NewClient(client).CreateTopic(ctx, partitions, replicas, nil, topic)
+	if err != nil && !errors.Is(err, kerr.TopicAlreadyExists) {
+		return fmt.Errorf("create topic %s: %w", topic, err)
+	}
 	return nil
 }

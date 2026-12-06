@@ -92,14 +92,33 @@ func TestKafkaDropsWhenBufferFull(t *testing.T) {
 	if time.Since(start) > time.Second {
 		t.Fatal("Emit must not block when the buffer is full")
 	}
-	// A few records can be in flight outside the buffer, so allow some slack.
-	if n := testutil.ToFloat64(k.dropped.WithLabelValues("buffer_full")); n < 35 {
-		t.Fatalf("dropped = %v, want at least 35", n)
+	// Drops are reported through callbacks, so give them a moment to land.
+	// Nearly all of the 45 events beyond the buffer should be dropped.
+	deadline := time.Now().Add(2 * time.Second)
+	for testutil.ToFloat64(k.dropped.WithLabelValues("buffer_full")) < 40 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := testutil.ToFloat64(k.dropped.WithLabelValues("buffer_full")); n < 40 {
+		t.Fatalf("dropped = %v, want at least 40", n)
 	}
 }
 
 func TestNewKafkaValidates(t *testing.T) {
 	if _, err := NewKafka(KafkaConfig{}); err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestEnsureTopic(t *testing.T) {
+	cluster, err := kfake.NewCluster(kfake.NumBrokers(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cluster.Close()
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if err := EnsureTopic(ctx, cluster.ListenAddrs(), "events", 3, 1); err != nil {
+			t.Fatalf("call %d: %v", i+1, err)
+		}
 	}
 }

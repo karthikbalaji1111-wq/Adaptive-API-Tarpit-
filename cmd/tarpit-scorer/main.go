@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/events"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/scoring"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/telemetry"
@@ -33,6 +34,9 @@ func run() error {
 		adminAddr     = env.String("TARPIT_ADMIN_ADDR", ":9093")
 		chDSN         = env.Required("TARPIT_CLICKHOUSE_DSN")
 		chKafka       = env.List("TARPIT_CLICKHOUSE_KAFKA_BROKERS")
+		kafkaBrokers  = env.List("TARPIT_KAFKA_BROKERS")
+		partitions    = env.Int("TARPIT_KAFKA_PARTITIONS", 6)
+		replicas      = env.Int("TARPIT_KAFKA_REPLICAS", 1)
 		topic         = env.String("TARPIT_KAFKA_TOPIC", "tarpit.requests")
 		retention     = env.Int("TARPIT_RETENTION_DAYS", 30)
 		redisAddrs    = env.List("TARPIT_REDIS_ADDRS")
@@ -58,6 +62,13 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	// Make sure the topic exists before ClickHouse subscribes to it.
+	if len(kafkaBrokers) > 0 {
+		if err := ensureTopic(ctx, kafkaBrokers, topic, partitions, replicas); err != nil {
+			return err
+		}
+	}
 
 	wh, err := connectWarehouse(ctx, chDSN)
 	if err != nil {
@@ -116,6 +127,20 @@ func run() error {
 	err = g.Wait()
 	log.Info("scorer stopped")
 	return err
+}
+
+func ensureTopic(ctx context.Context, brokers []string, topic string, partitions, replicas int) error {
+	if partitions < 1 || partitions > 10_000 || replicas < 1 || replicas > 32 {
+		return fmt.Errorf("kafka partitions must be 1 to 10000 and replicas 1 to 32")
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		err := events.EnsureTopic(ctx, brokers, topic, int32(partitions), int16(replicas))
+		if err == nil || time.Now().After(deadline) || ctx.Err() != nil {
+			return err
+		}
+		time.Sleep(2 * time.Second)
+	}
 }
 
 // connectWarehouse retries for a while, since ClickHouse can take a few
