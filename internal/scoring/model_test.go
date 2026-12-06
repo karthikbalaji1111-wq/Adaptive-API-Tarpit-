@@ -215,8 +215,9 @@ func TestEachTenantHasItsOwnNormal(t *testing.T) {
 
 // TestSwarmCannotMakePeopleLookOdd covers a botnet that spreads a crawl
 // over hundreds of addresses. Each address is slow and quiet, and there
-// are many more of them than people, so they set the median. People then
-// look fast next to that median, and must still not score as bots.
+// are many more of them than people. If they set the median, people look
+// odd next to it and a stealth crawler that shares their habits looks
+// normal. People must stay low and both kinds of bot must stand out.
 func TestSwarmCannotMakePeopleLookOdd(t *testing.T) {
 	r := rand.New(rand.NewPCG(7, 1))
 	var clients []Client
@@ -228,7 +229,7 @@ func TestSwarmCannotMakePeopleLookOdd(t *testing.T) {
 			DistinctPaths:   1,
 			RefererRatio:    0,
 			GapCV:           0.3 + r.Float64()*3,
-			SequentialRatio: 0.6 + r.Float64()*0.3,
+			SequentialRatio: 0.8 + r.Float64()*0.2,
 			HeaderShare:     0.9,
 			TLSShare:        -1,
 		})
@@ -250,8 +251,8 @@ func TestSwarmCannotMakePeopleLookOdd(t *testing.T) {
 	for i := range 3 {
 		clients = append(clients, Client{
 			TenantID: "acme", ID: fmt.Sprintf("stealth%d", i),
-			Requests:        uint64(600 + r.IntN(200)),
-			RatePerMinute:   220 + r.Float64()*40,
+			Requests:        uint64(250 + r.IntN(500)),
+			RatePerMinute:   25 + r.Float64()*50,
 			DistinctPaths:   1,
 			RefererRatio:    0,
 			GapCV:           0.05,
@@ -268,7 +269,9 @@ func TestSwarmCannotMakePeopleLookOdd(t *testing.T) {
 			case strings.HasPrefix(res.ClientID, "person") && res.Score >= 50:
 				t.Fatalf("%s scored %.1f; people must stay under 50 (reasons %v)", res.ClientID, res.Score, res.Reasons)
 			case strings.HasPrefix(res.ClientID, "stealth") && res.Score < 90:
-				t.Fatalf("%s scored %.1f; a fast regular crawler should be over 90", res.ClientID, res.Score)
+				t.Fatalf("%s scored %.1f; a steady sequential crawler should be over 90 (reasons %v)", res.ClientID, res.Score, res.Reasons)
+			case strings.HasPrefix(res.ClientID, "swarm") && res.Score < 70:
+				t.Fatalf("%s scored %.1f; a swarm address walking ids in order should be over 70 (reasons %v)", res.ClientID, res.Score, res.Reasons)
 			}
 		}
 	}

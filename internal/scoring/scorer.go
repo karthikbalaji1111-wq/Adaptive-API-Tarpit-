@@ -48,22 +48,24 @@ func (s *Scorer) Score(clients []Client) []Result {
 		return nil
 	}
 	vs := make([]Vector, len(clients))
-	byTenant := map[string][]Vector{}
 	for i := range clients {
 		vs[i] = clients[i].Vector()
-		byTenant[clients[i].TenantID] = append(byTenant[clients[i].TenantID], vs[i])
 	}
+	global := NewBaseline(reference(clients, vs, func(*Client) bool { return true }))
 	// Each API has its own idea of normal: a search API sees far more
 	// requests per client than a checkout API. So clients are compared
 	// with others on the same tenant when there are enough of them.
-	global := NewBaseline(vs)
+	byTenant := map[string]int{}
+	for i := range clients {
+		byTenant[clients[i].TenantID]++
+	}
 	baselines := make(map[string]Baseline, len(byTenant))
-	for t, tv := range byTenant {
-		if len(tv) >= minTenantClients {
-			baselines[t] = NewBaseline(tv)
-		} else {
+	for t, n := range byTenant {
+		if n < minTenantClients {
 			baselines[t] = global
+			continue
 		}
+		baselines[t] = NewBaseline(reference(clients, vs, func(c *Client) bool { return c.TenantID == t }))
 	}
 
 	var examples []Example
@@ -100,6 +102,37 @@ func (s *Scorer) Score(clients []Client) []Result {
 		s.model.Train(examples, s.train)
 	}
 	return results
+}
+
+// baselineMinRequests is how many requests a client needs before it helps
+// decide what normal looks like. Every client is still scored. But a client
+// seen only a few times has noisy timing and ordering features, and a
+// botnet that sends a few requests from each of thousands of addresses
+// would otherwise outnumber real people and become the definition of
+// normal, hiding itself and making people look strange.
+const baselineMinRequests = 10
+
+// minReference is how many well observed clients a baseline needs. With
+// fewer, every client is used, since a tiny sample is worse than a noisy one.
+const minReference = 10
+
+// reference picks the vectors a baseline is built from: the clients that
+// match keep, preferring those seen often enough to trust.
+func reference(clients []Client, vs []Vector, keep func(*Client) bool) []Vector {
+	var all, trusted []Vector
+	for i := range clients {
+		if !keep(&clients[i]) {
+			continue
+		}
+		all = append(all, vs[i])
+		if clients[i].Requests >= baselineMinRequests {
+			trusted = append(trusted, vs[i])
+		}
+	}
+	if len(trusted) >= minReference {
+		return trusted
+	}
+	return all
 }
 
 type label int
