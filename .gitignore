@@ -3,3 +3,4 @@
 *.test
 .env
 .DS_Store
+sim-report/

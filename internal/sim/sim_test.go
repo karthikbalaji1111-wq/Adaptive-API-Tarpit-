@@ -1,0 +1,151 @@
+package sim
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// catalogServer serves a small catalog. When lie is true it plays a
+// deceiving proxy for anything that is not a browser: it doubles prices
+// and adds a planted record to lists.
+func catalogServer(t *testing.T, lie bool) *httptest.Server {
+	t.Helper()
+	items := make([]Product, 40)
+	for i := range items {
+		items[i] = Product{ID: int64(i + 1), Price: float64(10 + i), Stock: i}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fake := lie && strings.HasPrefix(r.UserAgent(), "python")
+		if lie && r.Header.Get("Sec-Fetch-Mode") == "" && !fake {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		mangle := func(p Product) Product {
+			if fake {
+				p.Price *= 2
+			}
+			return p
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if id, ok := strings.CutPrefix(r.URL.Path, "/api/products/"); ok {
+			n, _ := strconv.Atoi(id)
+			if n < 1 || n > len(items) {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(mangle(items[n-1]))
+			return
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		page = max(page, 1)
+		var out []Product
+		for i := (page - 1) * 20; i < min(page*20, len(items)); i++ {
+			out = append(out, mangle(items[i]))
+		}
+		if fake && len(out) > 0 {
+			out = append(out, Product{ID: 900000001, Price: 1})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": out})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestLoadTruth(t *testing.T) {
+	srv := catalogServer(t, false)
+	truth, err := LoadTruth(context.Background(), srv.Client(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(truth) != 40 || truth[7].Price != 16 {
+		t.Fatalf("truth = %d items, item 7 = %+v", len(truth), truth[7])
+	}
+}
+
+func TestRunSeesWhatEachKindGot(t *testing.T) {
+	truthSrv := catalogServer(t, false)
+	proxy := catalogServer(t, true)
+	truth, err := LoadTruth(context.Background(), truthSrv.Client(), truthSrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{
+		Target:     proxy.URL,
+		Duration:   1500 * time.Millisecond,
+		Counts:     map[Kind]int{Human: 2, Scraper: 1, Stealth: 1},
+		BotnetSize: 4,
+		Seed:       1,
+	}
+	rep := Run(context.Background(), cfg, truth)
+
+	scr := rep.Kinds[Scraper]
+	if scr.Requests == 0 || scr.FakeShare() < 0.9 || scr.Canaries == 0 {
+		t.Fatalf("scraper = %+v, fake share %.2f", scr, scr.FakeShare())
+	}
+	// Stealth sends browser headers here, so this fake proxy lets it by.
+	if st := rep.Kinds[Stealth]; st.Requests == 0 || st.FakeShare() != 0 || st.Refused() != 0 {
+		t.Fatalf("stealth = %+v", st)
+	}
+	if h := rep.Kinds[Human]; h.Requests == 0 || h.FakeShare() != 0 || h.Refused() != 0 {
+		t.Fatalf("human = %+v", h)
+	}
+
+	var buf bytes.Buffer
+	rep.Write(&buf)
+	out := buf.String()
+	if !strings.Contains(out, "scraper") || strings.Contains(out, "botnet") {
+		t.Fatalf("report:\n%s", out)
+	}
+}
+
+func TestLoad(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Forwarded-For") == "" {
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+	res, err := Load(context.Background(), LoadConfig{URL: srv.URL, Concurrency: 4, Duration: 300 * time.Millisecond, Warmup: 50 * time.Millisecond, Clients: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Requests == 0 || res.Status[200] != res.Requests || res.P50 <= 0 || res.P99 < res.P50 {
+		t.Fatalf("result = %+v", res)
+	}
+	if !strings.Contains(res.String(), "req/s") {
+		t.Fatal(res.String())
+	}
+}
+
+func TestReportSurvivesJSON(t *testing.T) {
+	rep := newReport()
+	rep.Kinds[Human].Clients = 1
+	rep.record(Human, outcome{status: 200, latency: time.Millisecond, records: 1})
+	rep.record(Human, outcome{status: 429, latency: 3 * time.Second})
+	rep.finish()
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(rep); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadReport(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := got.Kinds[Human]
+	if h.Requests != 2 || h.Refused() != 0.5 || h.Slowed() != 0.5 {
+		t.Fatalf("after a round trip: requests %d refused %v slowed %v", h.Requests, h.Refused(), h.Slowed())
+	}
+	var text bytes.Buffer
+	got.Write(&text)
+	if !strings.Contains(text.String(), "50.0%") {
+		t.Fatalf("text report = %q", text.String())
+	}
+}
