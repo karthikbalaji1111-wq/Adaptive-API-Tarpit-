@@ -1,0 +1,37 @@
+{
+  "version": 0,
+  "default_rate_limit_per_minute": 600,
+  "rules": [
+    {
+      "id": "health-checks",
+      "description": "Let the load balancer through without counting it.",
+      "match": {"path_prefix": "/healthz"},
+      "action": "allow"
+    },
+    {
+      "id": "scraping-tools",
+      "description": "Common scraping libraries that do not hide who they are.",
+      "match": {"user_agent_regex": "(?i)(scrapy|python-requests|go-http-client|curl|wget|httpclient|okhttp)"},
+      "action": "block"
+    },
+    {
+      "id": "no-accept-header",
+      "description": "Every real browser sends Accept. Most quick scripts do not.",
+      "match": {"missing_headers": ["Accept"]},
+      "action": "block"
+    },
+    {
+      "id": "search-limit",
+      "description": "Search is expensive, so it gets a tighter limit.",
+      "match": {"path_prefix": "/api/search", "methods": ["GET"]},
+      "action": "throttle",
+      "rate_limit_per_minute": 60
+    },
+    {
+      "id": "burst",
+      "description": "Nobody browses a catalog at five pages a second.",
+      "match": {"min_requests_per_minute": 300},
+      "action": "block"
+    }
+  ]
+}

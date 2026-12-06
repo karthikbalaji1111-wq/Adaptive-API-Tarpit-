@@ -1,0 +1,246 @@
+// Package proxy is the data plane: the part that sits in front of the real
+// API, looks at every request, and decides whether to let it through.
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"math"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
+)
+
+// Headers the proxy adds to requests it forwards, so the upstream API can
+// see what the proxy decided. Any copies sent by the client are removed
+// first, so they cannot be faked.
+const (
+	HeaderClientID = "X-Tarpit-Client-Id"
+	HeaderDecision = "X-Tarpit-Decision"
+	HeaderRule     = "X-Tarpit-Rule"
+)
+
+// EngineSource returns the policy engine to use right now.
+type EngineSource interface {
+	Current() *policy.Engine
+}
+
+// Config holds everything the proxy needs.
+type Config struct {
+	Upstream     *url.URL
+	PreserveHost bool
+
+	Policies     EngineSource
+	Store        state.Store
+	Fingerprints *fingerprint.Builder
+
+	// StoreTimeout caps how long one request may wait on the state store.
+	StoreTimeout time.Duration
+
+	// FailOpen decides what happens when the state store is down. When
+	// true, requests are judged without rate data and usually let through.
+	// When false, they are refused with 503. Most APIs prefer staying up,
+	// so true is the usual choice.
+	FailOpen bool
+
+	Transport http.RoundTripper
+	Logger    *slog.Logger
+	Metrics   *Metrics
+
+	// Now is the clock. Tests replace it.
+	Now func() time.Time
+}
+
+// Proxy is an http.Handler that guards an upstream API.
+type Proxy struct {
+	cfg     Config
+	forward *httputil.ReverseProxy
+}
+
+// New builds a Proxy and checks its config.
+func New(cfg Config) (*Proxy, error) {
+	switch {
+	case cfg.Upstream == nil || cfg.Upstream.Host == "":
+		return nil, errors.New("proxy: upstream URL is required")
+	case cfg.Policies == nil:
+		return nil, errors.New("proxy: policy source is required")
+	case cfg.Store == nil:
+		return nil, errors.New("proxy: state store is required")
+	case cfg.Fingerprints == nil:
+		return nil, errors.New("proxy: fingerprint builder is required")
+	case cfg.Metrics == nil:
+		return nil, errors.New("proxy: metrics are required")
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.StoreTimeout <= 0 {
+		cfg.StoreTimeout = 50 * time.Millisecond
+	}
+	if cfg.Transport == nil {
+		cfg.Transport = NewTransport(30 * time.Second)
+	}
+
+	p := &Proxy{cfg: cfg}
+	p.forward = &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(cfg.Upstream)
+			pr.SetXForwarded()
+			if cfg.PreserveHost {
+				pr.Out.Host = pr.In.Host
+			}
+		},
+		Transport:    cfg.Transport,
+		ErrorHandler: p.upstreamError,
+		// Flush streamed responses straight away instead of buffering.
+		FlushInterval: -1,
+	}
+	return p, nil
+}
+
+// NewTransport returns an HTTP transport tuned for talking to one busy
+// upstream: many idle connections kept warm, and firm timeouts everywhere.
+func NewTransport(responseHeaderTimeout time.Duration) *http.Transport {
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	return &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          1024,
+		MaxIdleConnsPerHost:   512,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		ResponseHeaderTimeout: responseHeaderTimeout,
+	}
+}
+
+// ServeHTTP decides what to do with the request, then does it.
+func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := p.cfg.Now()
+	fp := p.cfg.Fingerprints.Build(r)
+	engine := p.cfg.Policies.Current()
+
+	req := policy.Request{
+		Method:    r.Method,
+		Path:      r.URL.Path,
+		UserAgent: fp.UserAgent,
+		Header:    r.Header,
+		ClientIP:  fp.IP,
+	}
+
+	// Only touch the shared store when the policy actually uses rates.
+	// This keeps a network round trip off the hot path when it is not needed.
+	rateKnown := true
+	if engine.NeedsRate() {
+		rate, err := p.hit(r.Context(), fp.ClientID, start)
+		if err != nil {
+			p.cfg.Metrics.storeErrors.Inc()
+			p.cfg.Logger.Warn("state store unavailable", "err", err, "fail_open", p.cfg.FailOpen)
+			if !p.cfg.FailOpen {
+				p.finish(start, "unavailable", "")
+				writeJSONError(w, http.StatusServiceUnavailable, "service temporarily unavailable")
+				return
+			}
+			rateKnown = false
+		}
+		req.RequestsPerMinute = rate
+	}
+
+	d := engine.Evaluate(&req)
+	logger := p.cfg.Logger.With(
+		"client_id", fp.ClientID,
+		"ip", fp.IP.String(),
+		"method", r.Method,
+		"path", r.URL.Path,
+		"rule", d.RuleID,
+		"policy_version", engine.Version(),
+	)
+
+	switch {
+	case d.Action == policy.ActionBlock:
+		p.finish(start, "block", d.RuleID)
+		logger.Info("request blocked")
+		writeJSONError(w, http.StatusForbidden, "forbidden")
+		return
+
+	case d.Action == policy.ActionThrottle && rateKnown && req.RequestsPerMinute > float64(d.RateLimit):
+		p.finish(start, "throttle", d.RuleID)
+		logger.Info("request throttled", "rate", req.RequestsPerMinute, "limit", d.RateLimit)
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter(start)))
+		writeJSONError(w, http.StatusTooManyRequests, "too many requests")
+		return
+	}
+
+	p.finish(start, "allow", d.RuleID)
+	logger.Debug("request allowed", "rate", req.RequestsPerMinute)
+
+	stripInternalHeaders(r.Header)
+	r.Header.Set(HeaderClientID, fp.ClientID)
+	r.Header.Set(HeaderDecision, string(d.Action))
+	if d.RuleID != "" {
+		r.Header.Set(HeaderRule, d.RuleID)
+	}
+	p.forward.ServeHTTP(w, r)
+}
+
+func (p *Proxy) hit(ctx context.Context, clientID string, now time.Time) (float64, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.cfg.StoreTimeout)
+	defer cancel()
+	return p.cfg.Store.Hit(ctx, clientID, now)
+}
+
+func (p *Proxy) finish(start time.Time, action, rule string) {
+	p.cfg.Metrics.decisionTime.Observe(p.cfg.Now().Sub(start).Seconds())
+	p.cfg.Metrics.requests.WithLabelValues(action, rule).Inc()
+}
+
+func (p *Proxy) upstreamError(w http.ResponseWriter, r *http.Request, err error) {
+	// A client hanging up is normal and not worth an error log.
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	p.cfg.Metrics.upstreamErrors.Inc()
+	p.cfg.Logger.Error("upstream request failed", "err", err, "path", r.URL.Path)
+
+	status := http.StatusBadGateway
+	if errors.Is(err, context.DeadlineExceeded) {
+		status = http.StatusGatewayTimeout
+	}
+	writeJSONError(w, status, http.StatusText(status))
+}
+
+// retryAfter tells a throttled client to come back when the current
+// counting window ends, which is when its rate starts to fall.
+func retryAfter(now time.Time) int {
+	next := now.Truncate(time.Minute).Add(time.Minute)
+	return int(math.Max(1, math.Ceil(next.Sub(now).Seconds())))
+}
+
+func stripInternalHeaders(h http.Header) {
+	for name := range h {
+		if strings.HasPrefix(name, "X-Tarpit-") {
+			delete(h, name)
+		}
+	}
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}

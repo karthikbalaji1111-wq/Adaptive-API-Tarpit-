@@ -1,0 +1,66 @@
+# Local stack: two proxies behind one control plane, sharing Redis.
+# Start it with: make up
+name: tarpit
+
+x-proxy: &proxy
+  build: { context: .., args: { SERVICE: tarpit-proxy } }
+  environment: &proxy-env
+    TARPIT_UPSTREAM_URL: http://demo-api:8000
+    TARPIT_REDIS_ADDRS: redis:6379
+    TARPIT_CONTROL_URL: http://control:8081
+    TARPIT_CONTROL_TOKEN: ${TARPIT_READ_TOKEN:-local-read-token-change-me}
+    TARPIT_POLICY_FILE: /etc/tarpit/policy.json
+    TARPIT_LOG_LEVEL: info
+  volumes:
+    - ./policies/default.json:/etc/tarpit/policy.json:ro
+  depends_on:
+    redis: { condition: service_healthy }
+    control: { condition: service_started }
+    demo-api: { condition: service_started }
+  restart: unless-stopped
+
+services:
+  proxy-a:
+    <<: *proxy
+    ports: ["8080:8080", "9090:9090"]
+
+  proxy-b:
+    <<: *proxy
+    ports: ["8082:8080", "9092:9090"]
+
+  control:
+    build: { context: .., args: { SERVICE: tarpit-control } }
+    environment:
+      TARPIT_DATABASE_URL: postgres://tarpit:tarpit@postgres:5432/tarpit?sslmode=disable
+      TARPIT_ADMIN_TOKEN: ${TARPIT_ADMIN_TOKEN:-local-admin-token-change-me}
+      TARPIT_READ_TOKEN: ${TARPIT_READ_TOKEN:-local-read-token-change-me}
+    ports: ["8081:8081", "9091:9091"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+  demo-api:
+    build: { context: .., args: { SERVICE: demo-api } }
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory-policy", "volatile-ttl"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 15
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: tarpit
+      POSTGRES_PASSWORD: tarpit
+      POSTGRES_DB: tarpit
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "tarpit"]
+      interval: 2s
+      retries: 15
+
+volumes:
+  pgdata:

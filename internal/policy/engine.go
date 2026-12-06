@@ -1,0 +1,167 @@
+package policy
+
+import (
+	"net/http"
+	"net/netip"
+	"regexp"
+	"strings"
+)
+
+// Request is everything the engine needs to know about one request.
+// It is filled in by the proxy, so the engine never touches net/http state
+// that might change while it is running.
+type Request struct {
+	Method    string
+	Path      string
+	UserAgent string
+	Header    http.Header
+	ClientIP  netip.Addr
+
+	// RequestsPerMinute is how fast this client has been sending requests,
+	// counted across every proxy in the cluster.
+	RequestsPerMinute float64
+}
+
+// Decision is the result of evaluating a request.
+type Decision struct {
+	Action Action
+
+	// RuleID is the rule that matched, or empty when the default applied.
+	RuleID string
+
+	// RateLimit is the per minute limit that applies. Zero means unlimited.
+	RateLimit int
+}
+
+// Engine is a compiled policy. It is read only after Compile returns, so
+// one Engine can serve any number of goroutines without locks.
+type Engine struct {
+	version          int64
+	defaultRateLimit int
+	rules            []compiledRule
+}
+
+type compiledRule struct {
+	id        string
+	action    Action
+	rateLimit int
+
+	pathPrefix     string
+	methods        map[string]struct{}
+	userAgent      *regexp.Regexp
+	prefixes       []netip.Prefix
+	missingHeaders []string
+	minRPM         float64
+}
+
+// Compile checks the policy and turns it into an Engine.
+func Compile(p *Policy) (*Engine, error) {
+	if err := p.Validate(); err != nil {
+		return nil, err
+	}
+
+	e := &Engine{
+		version:          p.Version,
+		defaultRateLimit: p.DefaultRateLimit,
+		rules:            make([]compiledRule, 0, len(p.Rules)),
+	}
+	for _, r := range p.Rules {
+		cr := compiledRule{
+			id:         r.ID,
+			action:     r.Action,
+			rateLimit:  r.RateLimit,
+			pathPrefix: r.Match.PathPrefix,
+			minRPM:     float64(r.Match.MinRequestsPerMinute),
+		}
+		if len(r.Match.Methods) > 0 {
+			cr.methods = make(map[string]struct{}, len(r.Match.Methods))
+			for _, m := range r.Match.Methods {
+				cr.methods[m] = struct{}{}
+			}
+		}
+		if r.Match.UserAgentRegex != "" {
+			// Validate already proved this compiles.
+			cr.userAgent = regexp.MustCompile(r.Match.UserAgentRegex)
+		}
+		for _, c := range r.Match.CIDRs {
+			cr.prefixes = append(cr.prefixes, netip.MustParsePrefix(c).Masked())
+		}
+		for _, h := range r.Match.MissingHeaders {
+			cr.missingHeaders = append(cr.missingHeaders, http.CanonicalHeaderKey(strings.TrimSpace(h)))
+		}
+		e.rules = append(e.rules, cr)
+	}
+	return e, nil
+}
+
+// Version reports which policy version this engine was built from.
+func (e *Engine) Version() int64 { return e.version }
+
+// NeedsRate reports whether any rule or limit depends on the client's
+// request rate. When it does not, the proxy can skip the shared state lookup.
+func (e *Engine) NeedsRate() bool {
+	if e.defaultRateLimit > 0 {
+		return true
+	}
+	for i := range e.rules {
+		if e.rules[i].minRPM > 0 || e.rules[i].action == ActionThrottle {
+			return true
+		}
+	}
+	return false
+}
+
+// Evaluate returns the decision for a request. The first matching rule wins.
+// If nothing matches, the request is allowed under the default rate limit.
+func (e *Engine) Evaluate(req *Request) Decision {
+	for i := range e.rules {
+		r := &e.rules[i]
+		if r.matches(req) {
+			return Decision{Action: r.action, RuleID: r.id, RateLimit: r.rateLimit}
+		}
+	}
+	if e.defaultRateLimit > 0 {
+		return Decision{Action: ActionThrottle, RateLimit: e.defaultRateLimit}
+	}
+	return Decision{Action: ActionAllow}
+}
+
+// matches checks the cheap conditions first so most rules fail fast.
+func (r *compiledRule) matches(req *Request) bool {
+	if r.pathPrefix != "" && !strings.HasPrefix(req.Path, r.pathPrefix) {
+		return false
+	}
+	if r.methods != nil {
+		if _, ok := r.methods[req.Method]; !ok {
+			return false
+		}
+	}
+	if r.minRPM > 0 && req.RequestsPerMinute < r.minRPM {
+		return false
+	}
+	for _, h := range r.missingHeaders {
+		if req.Header.Get(h) != "" {
+			return false
+		}
+	}
+	if len(r.prefixes) > 0 && !containsAddr(r.prefixes, req.ClientIP) {
+		return false
+	}
+	if r.userAgent != nil && !r.userAgent.MatchString(req.UserAgent) {
+		return false
+	}
+	return true
+}
+
+func containsAddr(prefixes []netip.Prefix, addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, p := range prefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}

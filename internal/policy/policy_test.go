@@ -1,0 +1,165 @@
+package policy
+
+import (
+	"net/http"
+	"net/netip"
+	"strings"
+	"testing"
+)
+
+const samplePolicy = `{
+  "version": 3,
+  "default_rate_limit_per_minute": 600,
+  "rules": [
+    {"id": "office", "match": {"cidrs": ["10.0.0.0/8"]}, "action": "allow"},
+    {"id": "known-bots", "match": {"user_agent_regex": "(?i)(curl|python-requests|scrapy)"}, "action": "block"},
+    {"id": "no-accept", "match": {"missing_headers": ["accept"]}, "action": "block"},
+    {"id": "search", "match": {"path_prefix": "/api/search", "methods": ["GET"]}, "action": "throttle", "rate_limit_per_minute": 30},
+    {"id": "too-fast", "match": {"min_requests_per_minute": 300}, "action": "block"}
+  ]
+}`
+
+func mustEngine(t *testing.T, raw string) *Engine {
+	t.Helper()
+	p, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	e, err := Compile(p)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	return e
+}
+
+func browserRequest() *Request {
+	h := http.Header{}
+	h.Set("Accept", "application/json")
+	return &Request{
+		Method:    http.MethodGet,
+		Path:      "/api/products",
+		UserAgent: "Mozilla/5.0",
+		Header:    h,
+		ClientIP:  netip.MustParseAddr("203.0.113.7"),
+	}
+}
+
+func TestEvaluate(t *testing.T) {
+	e := mustEngine(t, samplePolicy)
+
+	tests := []struct {
+		name     string
+		change   func(r *Request)
+		wantRule string
+		want     Action
+		wantRate int
+	}{
+		{name: "normal browser gets default limit", change: func(*Request) {}, want: ActionThrottle, wantRate: 600},
+		{name: "office range wins over everything", change: func(r *Request) {
+			r.ClientIP = netip.MustParseAddr("10.1.2.3")
+			r.UserAgent = "curl/8.0"
+		}, wantRule: "office", want: ActionAllow},
+		{name: "ipv4 mapped ipv6 still matches", change: func(r *Request) {
+			r.ClientIP = netip.MustParseAddr("::ffff:10.1.2.3")
+		}, wantRule: "office", want: ActionAllow},
+		{name: "scraper user agent", change: func(r *Request) { r.UserAgent = "Python-Requests/2.31" }, wantRule: "known-bots", want: ActionBlock},
+		{name: "missing accept header", change: func(r *Request) { r.Header.Del("Accept") }, wantRule: "no-accept", want: ActionBlock},
+		{name: "search is throttled", change: func(r *Request) { r.Path = "/api/search?q=x" }, wantRule: "search", want: ActionThrottle, wantRate: 30},
+		{name: "search POST is not", change: func(r *Request) {
+			r.Path = "/api/search"
+			r.Method = http.MethodPost
+		}, want: ActionThrottle, wantRate: 600},
+		{name: "fast client is blocked", change: func(r *Request) { r.RequestsPerMinute = 450 }, wantRule: "too-fast", want: ActionBlock},
+		{name: "unknown client ip skips cidr rules", change: func(r *Request) { r.ClientIP = netip.Addr{} }, want: ActionThrottle, wantRate: 600},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := browserRequest()
+			tt.change(req)
+			got := e.Evaluate(req)
+			if got.Action != tt.want || got.RuleID != tt.wantRule || got.RateLimit != tt.wantRate {
+				t.Fatalf("got %+v, want action=%s rule=%q rate=%d", got, tt.want, tt.wantRule, tt.wantRate)
+			}
+		})
+	}
+}
+
+func TestEmptyPolicyAllowsEverything(t *testing.T) {
+	e := mustEngine(t, `{"version": 1, "rules": []}`)
+	if got := e.Evaluate(browserRequest()); got.Action != ActionAllow {
+		t.Fatalf("got %+v", got)
+	}
+	if e.NeedsRate() {
+		t.Fatal("empty policy should not need rate lookups")
+	}
+}
+
+func TestNeedsRate(t *testing.T) {
+	if !mustEngine(t, samplePolicy).NeedsRate() {
+		t.Fatal("sample policy uses rates")
+	}
+	e := mustEngine(t, `{"rules":[{"id":"a","match":{"path_prefix":"/x"},"action":"block"}]}`)
+	if e.NeedsRate() {
+		t.Fatal("block-only policy should not need rates")
+	}
+}
+
+func TestParseRejectsBadPolicies(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		wantErr string
+	}{
+		{"unknown field", `{"rulez": []}`, "unknown field"},
+		{"trailing data", `{} {}`, "unexpected data"},
+		{"missing id", `{"rules":[{"action":"allow"}]}`, "id is required"},
+		{"bad id", `{"rules":[{"id":"Bad ID","action":"allow"}]}`, "id must be"},
+		{"duplicate id", `{"rules":[{"id":"a","action":"allow"},{"id":"a","action":"block"}]}`, "duplicate id"},
+		{"bad action", `{"rules":[{"id":"a","action":"explode"}]}`, "unknown action"},
+		{"throttle without limit", `{"rules":[{"id":"a","action":"throttle"}]}`, "positive rate_limit"},
+		{"limit on block", `{"rules":[{"id":"a","action":"block","rate_limit_per_minute":5}]}`, "only applies to throttle"},
+		{"bad regex", `{"rules":[{"id":"a","action":"block","match":{"user_agent_regex":"("}}]}`, "user_agent_regex"},
+		{"bad cidr", `{"rules":[{"id":"a","action":"block","match":{"cidrs":["10.0.0.0/99"]}}]}`, "cidr"},
+		{"relative path", `{"rules":[{"id":"a","action":"block","match":{"path_prefix":"api"}}]}`, "path_prefix"},
+		{"lowercase method", `{"rules":[{"id":"a","action":"block","match":{"methods":["get"]}}]}`, "uppercase"},
+		{"negative default", `{"default_rate_limit_per_minute": -1}`, "must not be negative"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Parse([]byte(tt.raw))
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("got error %v, want one containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateReportsAllProblems(t *testing.T) {
+	_, err := Parse([]byte(`{"rules":[{"id":"a","action":"nope"},{"action":"block"}]}`))
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	msg := err.Error()
+	for _, want := range []string{"unknown action", "id is required"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q is missing %q", msg, want)
+		}
+	}
+}
+
+func BenchmarkEvaluate(b *testing.B) {
+	p, err := Parse([]byte(samplePolicy))
+	if err != nil {
+		b.Fatal(err)
+	}
+	e, err := Compile(p)
+	if err != nil {
+		b.Fatal(err)
+	}
+	req := browserRequest()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = e.Evaluate(req)
+	}
+}

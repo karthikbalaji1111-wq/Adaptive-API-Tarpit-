@@ -1,0 +1,271 @@
+// Command tarpit-proxy runs the data plane: a reverse proxy that sits in
+// front of an API and decides, request by request, what each client gets.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policysync"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/proxy"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/telemetry"
+)
+
+type settings struct {
+	listenAddr      string
+	adminAddr       string
+	upstream        *url.URL
+	preserveHost    bool
+	upstreamTimeout time.Duration
+	tlsCert         string
+	tlsKey          string
+	trustedProxies  []string
+
+	redisAddrs    []string
+	redisPassword string
+	redisCluster  bool
+	redisPrefix   string
+	stateTimeout  time.Duration
+	failOpen      bool
+
+	policyFile   string
+	controlURL   string
+	controlToken string
+
+	logLevel string
+}
+
+func loadSettings(env *config.Env) (*settings, error) {
+	s := &settings{
+		listenAddr:      env.String("TARPIT_LISTEN_ADDR", ":8080"),
+		adminAddr:       env.String("TARPIT_ADMIN_ADDR", ":9090"),
+		preserveHost:    env.Bool("TARPIT_PRESERVE_HOST", false),
+		upstreamTimeout: env.Duration("TARPIT_UPSTREAM_TIMEOUT", 30*time.Second),
+		tlsCert:         env.String("TARPIT_TLS_CERT_FILE", ""),
+		tlsKey:          env.String("TARPIT_TLS_KEY_FILE", ""),
+		trustedProxies:  env.List("TARPIT_TRUSTED_PROXIES"),
+		redisAddrs:      env.List("TARPIT_REDIS_ADDRS"),
+		redisPassword:   env.String("TARPIT_REDIS_PASSWORD", ""),
+		redisCluster:    env.Bool("TARPIT_REDIS_CLUSTER", false),
+		redisPrefix:     env.String("TARPIT_REDIS_PREFIX", "tarpit:"),
+		stateTimeout:    env.Duration("TARPIT_STATE_TIMEOUT", 50*time.Millisecond),
+		failOpen:        env.Bool("TARPIT_FAIL_OPEN", true),
+		policyFile:      env.String("TARPIT_POLICY_FILE", ""),
+		controlURL:      env.String("TARPIT_CONTROL_URL", ""),
+		controlToken:    env.String("TARPIT_CONTROL_TOKEN", ""),
+		logLevel:        env.String("TARPIT_LOG_LEVEL", "info"),
+	}
+
+	raw := env.Required("TARPIT_UPSTREAM_URL")
+	if raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			env.Fail("TARPIT_UPSTREAM_URL must be an http or https URL")
+		}
+		s.upstream = u
+	}
+	if (s.tlsCert == "") != (s.tlsKey == "") {
+		env.Fail("TARPIT_TLS_CERT_FILE and TARPIT_TLS_KEY_FILE must be set together")
+	}
+	if s.controlURL != "" && s.controlToken == "" {
+		env.Fail("TARPIT_CONTROL_TOKEN is required when TARPIT_CONTROL_URL is set")
+	}
+	return s, env.Err()
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "tarpit-proxy:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := loadSettings(config.FromOS())
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	log, err := telemetry.NewLogger(os.Stdout, cfg.logLevel, "tarpit-proxy")
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	reg := telemetry.NewRegistry()
+
+	// Start with the policy file if there is one, otherwise with an empty
+	// policy that lets everything through until the control plane answers.
+	initial, err := policy.Compile(&policy.Policy{})
+	if err != nil {
+		return err
+	}
+	if cfg.policyFile != "" {
+		if initial, err = policysync.LoadFile(cfg.policyFile); err != nil {
+			return err
+		}
+	}
+	holder := policysync.NewHolder(initial)
+	policyVersion := prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: "tarpit", Name: "policy_version", Help: "Version of the policy this proxy is running.",
+	})
+	reg.MustRegister(policyVersion)
+	policyVersion.Set(float64(initial.Version()))
+	holder.OnChange(func(e *policy.Engine) { policyVersion.Set(float64(e.Version())) })
+
+	store, closeStore, err := newStore(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer closeStore()
+
+	ips, err := fingerprint.NewIPResolver(cfg.trustedProxies)
+	if err != nil {
+		return err
+	}
+	var tlsRec *fingerprint.TLSRecorder
+	if cfg.tlsCert != "" {
+		tlsRec = fingerprint.NewTLSRecorder()
+	}
+
+	handler, err := proxy.New(proxy.Config{
+		Upstream:     cfg.upstream,
+		PreserveHost: cfg.preserveHost,
+		Policies:     holder,
+		Store:        store,
+		Fingerprints: fingerprint.NewBuilder(ips, tlsRec),
+		StoreTimeout: cfg.stateTimeout,
+		FailOpen:     cfg.failOpen,
+		Transport:    proxy.NewTransport(cfg.upstreamTimeout),
+		Logger:       log,
+		Metrics:      proxy.NewMetrics(reg),
+	})
+	if err != nil {
+		return err
+	}
+
+	srv := &http.Server{
+		Addr:              cfg.listenAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	if tlsRec != nil {
+		srv.TLSConfig = tlsRec.Wrap(&tls.Config{MinVersion: tls.VersionTLS12})
+		srv.ConnState = func(c net.Conn, s http.ConnState) {
+			if s == http.StateClosed || s == http.StateHijacked {
+				tlsRec.Forget(c.RemoteAddr().String())
+			}
+		}
+	}
+
+	admin := &http.Server{
+		Addr:              cfg.adminAddr,
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: telemetry.AdminHandler(reg, telemetry.Check{
+			Name: "state-store",
+			Fn:   store.Ping,
+		}),
+	}
+
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		log.Info("proxy listening", "addr", cfg.listenAddr, "upstream", cfg.upstream.String(), "tls", tlsRec != nil)
+		return telemetry.Serve(ctx, srv, 25*time.Second, func() error {
+			if tlsRec != nil {
+				return srv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey)
+			}
+			return srv.ListenAndServe()
+		})
+	})
+	g.Go(func() error {
+		return telemetry.Serve(ctx, admin, 5*time.Second, admin.ListenAndServe)
+	})
+	if cfg.controlURL != "" {
+		client, err := policysync.NewClient(cfg.controlURL, cfg.controlToken, holder, log)
+		if err != nil {
+			return err
+		}
+		g.Go(func() error {
+			client.Run(ctx)
+			return nil
+		})
+	}
+
+	err = g.Wait()
+	log.Info("proxy stopped")
+	return err
+}
+
+// newStore picks Redis when addresses are given, and memory otherwise.
+func newStore(ctx context.Context, cfg *settings, log *slog.Logger) (state.Store, func(), error) {
+	if len(cfg.redisAddrs) == 0 {
+		log.Warn("no TARPIT_REDIS_ADDRS set, using in-memory state; rates will not be shared between proxies")
+		mem := state.NewMemory()
+		sweepCtx, cancel := context.WithCancel(ctx)
+		go func() {
+			t := time.NewTicker(time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-sweepCtx.Done():
+					return
+				case now := <-t.C:
+					mem.Sweep(now)
+				}
+			}
+		}()
+		return mem, cancel, nil
+	}
+
+	opts := &redis.UniversalOptions{
+		Addrs:         cfg.redisAddrs,
+		Password:      cfg.redisPassword,
+		IsClusterMode: cfg.redisCluster,
+		DialTimeout:   2 * time.Second,
+		ReadTimeout:   cfg.stateTimeout,
+		WriteTimeout:  cfg.stateTimeout,
+		PoolSize:      256,
+		MinIdleConns:  16,
+	}
+	client := redis.NewUniversalClient(opts)
+
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := client.Ping(pingCtx).Err(); err != nil {
+		// Starting anyway matches fail open: the proxy serves traffic and
+		// the readiness check reports the problem.
+		if !cfg.failOpen {
+			_ = client.Close()
+			return nil, nil, fmt.Errorf("redis: %w", err)
+		}
+		log.Warn("redis not reachable at start up", "err", err)
+	}
+	return state.NewRedis(client, cfg.redisPrefix), func() {
+		if err := client.Close(); err != nil && !errors.Is(err, redis.ErrClosed) {
+			log.Warn("closing redis", "err", err)
+		}
+	}, nil
+}

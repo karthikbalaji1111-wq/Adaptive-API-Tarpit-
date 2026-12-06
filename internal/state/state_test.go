@@ -1,0 +1,185 @@
+package state
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
+)
+
+func TestSlidingRate(t *testing.T) {
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name       string
+		prev, curr int64
+		at         time.Duration
+		want       float64
+	}{
+		{"start of window counts all of last minute", 60, 0, 0, 60},
+		{"half way counts half", 60, 10, 30 * time.Second, 40},
+		{"end of window counts none", 60, 10, 59999 * time.Millisecond, 10},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := slidingRate(tt.prev, tt.curr, start.Add(tt.at))
+			if math.Abs(got-tt.want) > 0.01 {
+				t.Fatalf("got %.3f, want %.3f", got, tt.want)
+			}
+		})
+	}
+}
+
+// storeContract runs the same checks against every Store so they behave alike.
+func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
+	ctx := context.Background()
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	t.Run("counts within a window", func(t *testing.T) {
+		s := newStore(t)
+		var rate float64
+		for i := 0; i < 5; i++ {
+			var err error
+			rate, err = s.Hit(ctx, "a", start.Add(time.Duration(i)*time.Second))
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if rate != 5 {
+			t.Fatalf("got %v, want 5", rate)
+		}
+	})
+
+	t.Run("clients are separate", func(t *testing.T) {
+		s := newStore(t)
+		_, _ = s.Hit(ctx, "a", start)
+		_, _ = s.Hit(ctx, "a", start)
+		rate, err := s.Hit(ctx, "b", start)
+		if err != nil || rate != 1 {
+			t.Fatalf("got %v, %v", rate, err)
+		}
+	})
+
+	t.Run("last minute is weighted", func(t *testing.T) {
+		s := newStore(t)
+		for i := 0; i < 10; i++ {
+			_, _ = s.Hit(ctx, "a", start.Add(10*time.Second))
+		}
+		// Half way through the next minute, 10 old requests count as 5.
+		rate, err := s.Hit(ctx, "a", start.Add(90*time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if math.Abs(rate-6) > 0.01 {
+			t.Fatalf("got %v, want 6", rate)
+		}
+	})
+
+	t.Run("old traffic is forgotten", func(t *testing.T) {
+		s := newStore(t)
+		for i := 0; i < 10; i++ {
+			_, _ = s.Hit(ctx, "a", start)
+		}
+		rate, err := s.Hit(ctx, "a", start.Add(3*time.Minute))
+		if err != nil || rate != 1 {
+			t.Fatalf("got %v, %v", rate, err)
+		}
+	})
+
+	t.Run("safe under concurrent use", func(t *testing.T) {
+		s := newStore(t)
+		var wg sync.WaitGroup
+		for g := 0; g < 8; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < 50; i++ {
+					if _, err := s.Hit(ctx, "shared", start); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		rate, _ := s.Hit(ctx, "shared", start)
+		if rate != 401 {
+			t.Fatalf("got %v, want 401", rate)
+		}
+	})
+
+	t.Run("ping", func(t *testing.T) {
+		if err := newStore(t).Ping(ctx); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestMemoryStore(t *testing.T) {
+	storeContract(t, func(*testing.T) Store { return NewMemory() })
+}
+
+func TestRedisStore(t *testing.T) {
+	storeContract(t, func(t *testing.T) Store {
+		mr := miniredis.RunT(t)
+		client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+		t.Cleanup(func() { _ = client.Close() })
+		return NewRedis(client, "test:")
+	})
+}
+
+func TestRedisKeysExpire(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer client.Close()
+	s := NewRedis(client, "t:")
+
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	if _, err := s.Hit(context.Background(), "x", now); err != nil {
+		t.Fatal(err)
+	}
+	key := fmt.Sprintf("t:rate:{x}:%d", bucketOf(now))
+	if ttl := mr.TTL(key); ttl != 2*time.Minute {
+		t.Fatalf("ttl = %v, want 2m", ttl)
+	}
+}
+
+func TestRedisErrorIsReturned(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1})
+	defer client.Close()
+	mr.Close()
+
+	if _, err := NewRedis(client, "").Hit(context.Background(), "x", time.Now()); err == nil {
+		t.Fatal("expected an error when redis is down")
+	}
+}
+
+func TestMemorySweep(t *testing.T) {
+	m := NewMemory()
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	_, _ = m.Hit(context.Background(), "old", start)
+	_, _ = m.Hit(context.Background(), "new", start.Add(2*time.Minute))
+	m.Sweep(start.Add(2 * time.Minute))
+	if m.Len() != 1 {
+		t.Fatalf("got %d clients, want 1", m.Len())
+	}
+}
+
+func BenchmarkMemoryHit(b *testing.B) {
+	m := NewMemory()
+	ctx := context.Background()
+	now := time.Now()
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		i := 0
+		for pb.Next() {
+			_, _ = m.Hit(ctx, fmt.Sprintf("c%d", i%1024), now)
+			i++
+		}
+	})
+}
