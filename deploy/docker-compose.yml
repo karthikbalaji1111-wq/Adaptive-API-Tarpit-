@@ -1,4 +1,5 @@
-# Local stack: two proxies behind one control plane, sharing Redis.
+# Local stack: two proxies behind one control plane, sharing Redis, with
+# events flowing through Redpanda into ClickHouse and back out as scores.
 # Start it with: make up
 name: tarpit
 
@@ -7,6 +8,7 @@ x-proxy: &proxy
   environment: &proxy-env
     TARPIT_UPSTREAM_URL: http://demo-api:8000
     TARPIT_REDIS_ADDRS: redis:6379
+    TARPIT_KAFKA_BROKERS: redpanda:9092
     TARPIT_CONTROL_URL: http://control:8081
     TARPIT_CONTROL_TOKEN: ${TARPIT_READ_TOKEN:-local-read-token-change-me}
     TARPIT_POLICY_FILE: /etc/tarpit/policy.json
@@ -19,6 +21,7 @@ x-proxy: &proxy
     redis: { condition: service_healthy }
     control: { condition: service_started }
     demo-api: { condition: service_started }
+    redpanda: { condition: service_healthy }
   restart: unless-stopped
 
 services:
@@ -41,8 +44,51 @@ services:
       postgres: { condition: service_healthy }
     restart: unless-stopped
 
+  scorer:
+    build: { context: .., args: { SERVICE: tarpit-scorer } }
+    environment:
+      TARPIT_CLICKHOUSE_DSN: clickhouse://tarpit:tarpit@clickhouse:9000/tarpit
+      TARPIT_CLICKHOUSE_KAFKA_BROKERS: redpanda:9092
+      TARPIT_REDIS_ADDRS: redis:6379
+      TARPIT_SCORE_INTERVAL: 5s
+    ports: ["9093:9093"]
+    depends_on:
+      clickhouse: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+    restart: unless-stopped
+
   demo-api:
     build: { context: .., args: { SERVICE: demo-api } }
+
+  redpanda:
+    image: redpandadata/redpanda:v24.2.18
+    command:
+      - redpanda start
+      - --mode dev-container
+      - --smp 1
+      - --kafka-addr internal://0.0.0.0:9092
+      - --advertise-kafka-addr internal://redpanda:9092
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"]
+      interval: 3s
+      retries: 20
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    environment:
+      CLICKHOUSE_DB: tarpit
+      CLICKHOUSE_USER: tarpit
+      CLICKHOUSE_PASSWORD: tarpit
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports: ["8123:8123"]
+    volumes: ["chdata:/var/lib/clickhouse"]
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 3s
+      retries: 20
 
   redis:
     image: redis:7.4-alpine
@@ -66,3 +112,4 @@ services:
 
 volumes:
   pgdata:
+  chdata:

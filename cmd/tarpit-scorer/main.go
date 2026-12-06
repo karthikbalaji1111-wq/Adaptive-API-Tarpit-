@@ -1,0 +1,135 @@
+// Command tarpit-scorer reads recent traffic from ClickHouse, scores every
+// active client, and writes the scores to Redis for the proxies to use.
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/scoring"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/telemetry"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "tarpit-scorer:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	env := config.FromOS()
+	var (
+		adminAddr     = env.String("TARPIT_ADMIN_ADDR", ":9093")
+		chDSN         = env.Required("TARPIT_CLICKHOUSE_DSN")
+		chKafka       = env.List("TARPIT_CLICKHOUSE_KAFKA_BROKERS")
+		topic         = env.String("TARPIT_KAFKA_TOPIC", "tarpit.requests")
+		retention     = env.Int("TARPIT_RETENTION_DAYS", 30)
+		redisAddrs    = env.List("TARPIT_REDIS_ADDRS")
+		redisPassword = env.String("TARPIT_REDIS_PASSWORD", "")
+		redisCluster  = env.Bool("TARPIT_REDIS_CLUSTER", false)
+		prefix        = env.String("TARPIT_REDIS_PREFIX", "tarpit:")
+		interval      = env.Duration("TARPIT_SCORE_INTERVAL", 10*time.Second)
+		window        = env.Duration("TARPIT_SCORE_WINDOW", 10*time.Minute)
+		ttl           = env.Duration("TARPIT_SCORE_TTL", 15*time.Minute)
+		minRequests   = env.Int("TARPIT_SCORE_MIN_REQUESTS", 3)
+		logLevel      = env.String("TARPIT_LOG_LEVEL", "info")
+	)
+	if len(redisAddrs) == 0 {
+		env.Fail("TARPIT_REDIS_ADDRS is required")
+	}
+	if err := env.Err(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	log, err := telemetry.NewLogger(os.Stdout, logLevel, "tarpit-scorer")
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	wh, err := connectWarehouse(ctx, chDSN)
+	if err != nil {
+		return err
+	}
+	defer wh.Close()
+	if err := wh.Migrate(ctx, scoring.SchemaConfig{
+		RetentionDays: retention,
+		KafkaBrokers:  chKafka,
+		KafkaTopic:    topic,
+	}); err != nil {
+		return err
+	}
+
+	rdb := redis.NewUniversalClient(&redis.UniversalOptions{
+		Addrs:         redisAddrs,
+		Password:      redisPassword,
+		IsClusterMode: redisCluster,
+	})
+	defer rdb.Close()
+
+	reg := telemetry.NewRegistry()
+	host, _ := os.Hostname()
+	svc, err := scoring.NewService(ctx, scoring.ServiceConfig{
+		Source:      wh,
+		Store:       state.NewRedis(rdb, prefix),
+		Redis:       rdb,
+		Prefix:      prefix,
+		Interval:    interval,
+		Window:      window,
+		ScoreTTL:    ttl,
+		MinRequests: minRequests,
+		Logger:      log,
+		Registry:    reg,
+		Instance:    fmt.Sprintf("%s-%d", host, os.Getpid()),
+	})
+	if err != nil {
+		return err
+	}
+
+	admin := &http.Server{
+		Addr:              adminAddr,
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: telemetry.AdminHandler(reg,
+			telemetry.Check{Name: "clickhouse", Fn: wh.Ping},
+			telemetry.Check{Name: "redis", Fn: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
+		),
+	}
+
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return telemetry.Serve(ctx, admin, 5*time.Second, admin.ListenAndServe) })
+	g.Go(func() error {
+		log.Info("scorer running", "interval", interval, "window", window)
+		return svc.Run(ctx)
+	})
+	err = g.Wait()
+	log.Info("scorer stopped")
+	return err
+}
+
+// connectWarehouse retries for a while, since ClickHouse can take a few
+// seconds to start in a fresh environment.
+func connectWarehouse(ctx context.Context, dsn string) (*scoring.Warehouse, error) {
+	deadline := time.Now().Add(90 * time.Second)
+	for {
+		wh, err := scoring.OpenWarehouse(ctx, dsn)
+		if err == nil {
+			return wh, nil
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return nil, err
+		}
+		time.Sleep(2 * time.Second)
+	}
+}

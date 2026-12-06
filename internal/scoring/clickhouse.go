@@ -1,0 +1,258 @@
+package scoring
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+)
+
+// Warehouse reads recent traffic from ClickHouse and writes scores back.
+type Warehouse struct {
+	conn driver.Conn
+}
+
+// OpenWarehouse connects using a DSN such as
+// clickhouse://user:pass@host:9000/tarpit.
+func OpenWarehouse(ctx context.Context, dsn string) (*Warehouse, error) {
+	opts, err := clickhouse.ParseDSN(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse dsn: %w", err)
+	}
+	opts.DialTimeout = 5 * time.Second
+	opts.MaxOpenConns = 8
+	conn, err := clickhouse.Open(opts)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse: %w", err)
+	}
+	if err := conn.Ping(ctx); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("clickhouse ping: %w", err)
+	}
+	return &Warehouse{conn: conn}, nil
+}
+
+// Close releases the connection.
+func (w *Warehouse) Close() error { return w.conn.Close() }
+
+// Ping checks the connection.
+func (w *Warehouse) Ping(ctx context.Context) error { return w.conn.Ping(ctx) }
+
+// SchemaConfig controls Migrate.
+type SchemaConfig struct {
+	// RetentionDays is how long raw request events are kept.
+	RetentionDays int
+
+	// KafkaBrokers, as ClickHouse itself reaches them. When set, ClickHouse
+	// reads the event topic directly through its Kafka engine, so no extra
+	// ingest service is needed. Leave empty to load events some other way.
+	KafkaBrokers []string
+	KafkaTopic   string
+	KafkaGroup   string
+}
+
+// Migrate creates the tables if they do not exist. It is safe to run on
+// every start.
+func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
+	if cfg.RetentionDays <= 0 {
+		cfg.RetentionDays = 30
+	}
+	stmts := []string{
+		// Raw events. Sorted by client and time, because almost every
+		// query asks "what has this client been doing lately".
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests (
+			ts              DateTime64(3, 'UTC'),
+			proxy_id        LowCardinality(String),
+			client_id       String,
+			ip              String,
+			method          LowCardinality(String),
+			path            String,
+			user_agent      String,
+			tls_hash        LowCardinality(String),
+			header_shape    LowCardinality(String),
+			has_referer     Bool,
+			action          LowCardinality(String),
+			rule            LowCardinality(String),
+			policy_version  Int64,
+			rate_per_minute Float32,
+			risk_score      Float32,
+			status          UInt16,
+			bytes_out       UInt64,
+			duration_ms     Float32
+		) ENGINE = MergeTree
+		PARTITION BY toDate(ts)
+		ORDER BY (client_id, ts)
+		TTL toDateTime(ts) + INTERVAL %d DAY`, cfg.RetentionDays),
+
+		// Every score the scorer produces, with its reasons. The dashboard
+		// reads this to explain why a client was treated the way it was.
+		`CREATE TABLE IF NOT EXISTS client_scores (
+			ts        DateTime64(3, 'UTC'),
+			client_id String,
+			score     Float32,
+			anomaly   Float32,
+			model     Float32,
+			reasons   Array(String),
+			features  Array(Float32)
+		) ENGINE = MergeTree
+		PARTITION BY toDate(ts)
+		ORDER BY (client_id, ts)
+		TTL toDateTime(ts) + INTERVAL 14 DAY`,
+	}
+
+	if len(cfg.KafkaBrokers) > 0 {
+		if cfg.KafkaGroup == "" {
+			cfg.KafkaGroup = "tarpit-clickhouse"
+		}
+		stmts = append(stmts,
+			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests_queue AS requests
+			ENGINE = Kafka
+			SETTINGS kafka_broker_list = %s,
+			         kafka_topic_list = %s,
+			         kafka_group_name = %s,
+			         kafka_format = 'JSONEachRow',
+			         kafka_skip_broken_messages = 1000,
+			         kafka_num_consumers = 1`,
+				quote(strings.Join(cfg.KafkaBrokers, ",")), quote(cfg.KafkaTopic), quote(cfg.KafkaGroup)),
+			`CREATE MATERIALIZED VIEW IF NOT EXISTS requests_ingest TO requests AS SELECT * FROM requests_queue`,
+		)
+	}
+
+	for _, s := range stmts {
+		if err := w.conn.Exec(ctx, s); err != nil {
+			return fmt.Errorf("clickhouse migrate: %w", err)
+		}
+	}
+	return nil
+}
+
+// browserFamily groups user agents by browser engine, so a TLS handshake
+// can be compared with what other clients claiming the same browser send.
+const browserFamily = `multiIf(
+	position(%[1]s, 'Edg/') > 0, 'edge',
+	position(%[1]s, 'Chrome/') > 0, 'chrome',
+	position(%[1]s, 'Firefox/') > 0, 'firefox',
+	position(%[1]s, 'Safari/') > 0, 'safari',
+	'other')`
+
+// featureQuery computes every feature for every active client in one pass.
+// The heavy lifting stays inside ClickHouse; only one row per client comes
+// back over the network.
+var featureQuery = `
+WITH
+recent AS (
+	SELECT client_id, ts, path, status, has_referer, header_shape, tls_hash, user_agent, action, rule, risk_score
+	FROM requests
+	WHERE ts >= now64(3) - toIntervalSecond({window:UInt32})
+),
+total AS (SELECT greatest(uniqExact(client_id), 1) AS clients FROM recent),
+shapes AS (
+	SELECT header_shape, uniqExact(client_id) AS clients FROM recent GROUP BY header_shape
+),
+tls AS (
+	SELECT family, tls_hash, uniqExact(client_id) / sum(uniqExact(client_id)) OVER (PARTITION BY family) AS share
+	FROM (SELECT ` + fmt.Sprintf(browserFamily, "user_agent") + ` AS family, tls_hash, client_id FROM recent WHERE tls_hash != '')
+	GROUP BY family, tls_hash
+),
+per_client AS (
+	SELECT
+		client_id,
+		count() AS requests,
+		count() / ({window:UInt32} / 60) AS rpm,
+		uniqExact(path) / count() AS distinct_paths,
+		countIf(status >= 400) / count() AS error_ratio,
+		avg(has_referer) AS referer_ratio,
+		arraySort(x -> x.1, groupArray(2000)((toUnixTimestamp64Milli(ts), path))) AS ordered,
+		arrayPopFront(arrayDifference(arrayMap(x -> x.1, ordered))) AS gaps,
+		if(length(gaps) >= 2 AND arrayAvg(gaps) > 0,
+			sqrt(arrayAvg(arrayMap(g -> pow(g - arrayAvg(gaps), 2), gaps))) / arrayAvg(gaps),
+			0) AS gap_cv,
+		arrayMap(x -> toInt64OrZero(extract(x.2, '/(\\d+)/?$')), ordered) AS ids,
+		if(length(ids) >= 2,
+			countEqual(arrayPopFront(arrayDifference(ids)), 1) / (length(ids) - 1),
+			0) AS sequential,
+		any(header_shape) AS shape,
+		any(tls_hash) AS tls_hash,
+		any(` + fmt.Sprintf(browserFamily, "user_agent") + `) AS family,
+		countIf(action IN ('block', 'deceive', 'tarpit') AND rule != '' AND risk_score < 50) AS rule_hits,
+		countIf(action != 'allow' OR status >= 400) = 0 AS quiet
+	FROM recent
+	GROUP BY client_id
+	HAVING requests >= {min_requests:UInt32}
+)
+SELECT
+	p.client_id, p.requests, p.rpm, p.distinct_paths, p.error_ratio, p.referer_ratio,
+	p.gap_cv, p.sequential,
+	s.clients / t.clients AS header_share,
+	if(p.tls_hash = '', -1, tls.share) AS tls_share,
+	p.rule_hits, p.quiet
+FROM per_client AS p
+CROSS JOIN total AS t
+LEFT JOIN shapes AS s ON s.header_shape = p.shape
+LEFT JOIN tls ON tls.tls_hash = p.tls_hash AND tls.family = p.family
+LIMIT {max_clients:UInt32}`
+
+// RecentClients returns every client with at least minRequests requests in
+// the window, up to maxClients of them.
+func (w *Warehouse) RecentClients(ctx context.Context, window time.Duration, minRequests, maxClients int) ([]Client, error) {
+	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(clickhouse.Parameters{
+		"window":       fmt.Sprint(int(window.Seconds())),
+		"min_requests": fmt.Sprint(minRequests),
+		"max_clients":  fmt.Sprint(maxClients),
+	}))
+	rows, err := w.conn.Query(ctx, featureQuery)
+	if err != nil {
+		return nil, fmt.Errorf("feature query: %w", err)
+	}
+	defer rows.Close()
+
+	var out []Client
+	for rows.Next() {
+		var c Client
+		if err := rows.Scan(
+			&c.ID, &c.Requests, &c.RatePerMinute, &c.DistinctPaths, &c.ErrorRatio, &c.RefererRatio,
+			&c.GapCV, &c.SequentialRatio, &c.HeaderShare, &c.TLSShare, &c.RuleHits, &c.QuietAllows,
+		); err != nil {
+			return nil, fmt.Errorf("feature row: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// SaveScores appends a batch of results to client_scores.
+func (w *Warehouse) SaveScores(ctx context.Context, at time.Time, results []Result) error {
+	if len(results) == 0 {
+		return nil
+	}
+	batch, err := w.conn.PrepareBatch(ctx, "INSERT INTO client_scores")
+	if err != nil {
+		return fmt.Errorf("prepare scores: %w", err)
+	}
+	for _, r := range results {
+		feats := make([]float32, numFeatures)
+		for i, f := range r.Features {
+			feats[i] = float32(f)
+		}
+		reasons := r.Reasons
+		if reasons == nil {
+			reasons = []string{}
+		}
+		if err := batch.Append(at, r.ClientID, float32(r.Score), float32(r.Anomaly), float32(r.Model), reasons, feats); err != nil {
+			_ = batch.Abort()
+			return fmt.Errorf("append score: %w", err)
+		}
+	}
+	if err := batch.Send(); err != nil {
+		return fmt.Errorf("send scores: %w", err)
+	}
+	return nil
+}
+
+// quote makes a ClickHouse string literal.
+func quote(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
+}

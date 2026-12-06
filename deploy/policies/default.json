@@ -21,6 +21,20 @@
       "action": "block"
     },
     {
+      "id": "high-risk",
+      "description": "The scorer is very sure this is a bot. Feed it fake data, slowly.",
+      "match": {"min_risk_score": 90},
+      "action": "deceive",
+      "tarpit": {"delay_ms": 1500, "bytes_per_second": 256, "max_seconds": 45}
+    },
+    {
+      "id": "elevated-risk",
+      "description": "Looks automated but not certain. Slow it down without changing the data.",
+      "match": {"min_risk_score": 70},
+      "action": "tarpit",
+      "tarpit": {"delay_ms": 2000, "max_seconds": 30}
+    },
+    {
       "id": "search-limit",
       "description": "Search is expensive, so it gets a tighter limit.",
       "match": {"path_prefix": "/api/search", "methods": ["GET"]},
