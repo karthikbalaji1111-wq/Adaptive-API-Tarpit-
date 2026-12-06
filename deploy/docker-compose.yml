@@ -17,6 +17,8 @@ x-proxy: &proxy
     TARPIT_DECEPTION_SECRET: ${TARPIT_DECEPTION_SECRET:-local-deception-secret-change-me-0123456789}
     TARPIT_ADMIN_API_TOKEN: ${TARPIT_ADMIN_API_TOKEN:-local-proxy-admin-token}
     TARPIT_LOG_LEVEL: info
+    # Trust X-Forwarded-For only from these networks. make simulate sets it.
+    TARPIT_TRUSTED_PROXIES: ${TARPIT_TRUSTED_PROXIES:-}
     # Tracing is off unless an OTLP endpoint is given; make observe sets it.
     OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_traceidratio}
@@ -74,6 +76,8 @@ services:
 
   demo-api:
     build: { context: .., args: { SERVICE: demo-api } }
+    # Published so the simulator can read the real catalog to compare with.
+    ports: ["8000:8000"]
 
   redpanda:
     image: redpandadata/redpanda:v24.2.18

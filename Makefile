@@ -2,7 +2,7 @@ COMPOSE := docker compose -f deploy/docker-compose.yml
 ADMIN_TOKEN ?= local-admin-token-change-me-0123456789
 TENANT ?= demo
 
-.PHONY: build test test-all lint bench up observe seed down logs push-policy e2e dashboard
+.PHONY: build test test-all lint bench up observe seed down logs push-policy e2e simulate dashboard
 
 build:
 	go build -trimpath -o bin/ ./cmd/...
@@ -42,6 +42,11 @@ down:
 # Starts the full stack in Docker and checks it end to end.
 e2e:
 	./scripts/e2e.sh
+
+# Plays people, scrapers, stealth crawlers and a botnet through the stack
+# and prints how each was treated. DURATION=5m make simulate runs longer.
+simulate:
+	./scripts/simulate.sh
 
 logs:
 	$(COMPOSE) logs -f proxy-a proxy-b control scorer
