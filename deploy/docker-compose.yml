@@ -17,6 +17,8 @@ x-proxy: &proxy
     TARPIT_DECEPTION_SECRET: ${TARPIT_DECEPTION_SECRET:-local-deception-secret-change-me-0123456789}
     TARPIT_ADMIN_API_TOKEN: ${TARPIT_ADMIN_API_TOKEN:-local-proxy-admin-token}
     TARPIT_LOG_LEVEL: info
+    # Decisions for gateways; Envoy in the gateway profile uses it.
+    TARPIT_AUTH_ADDR: ":8083"
     # Trust X-Forwarded-For only from these networks. make simulate sets it.
     TARPIT_TRUSTED_PROXIES: ${TARPIT_TRUSTED_PROXIES:-}
     # Tracing is off unless an OTLP endpoint is given; make observe sets it.
@@ -127,6 +129,17 @@ services:
       test: ["CMD", "pg_isready", "-U", "tarpit"]
       interval: 2s
       retries: 15
+
+  # Envoy asking the tarpit about each request instead of sending traffic
+  # through it. Started with the gateway profile, on port 10000.
+  envoy:
+    image: envoyproxy/envoy:v1.38.0
+    profiles: [gateway]
+    command: ["envoy", "-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+    volumes:
+      - ./gateways/envoy.yaml:/etc/envoy/envoy.yaml:ro
+    ports: ["10000:10000"]
+    depends_on: [proxy-a, proxy-b, demo-api]
 
   # Observability, started only with the observability profile.
   prometheus:

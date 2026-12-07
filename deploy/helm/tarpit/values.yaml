@@ -98,6 +98,15 @@ proxy:
   # Networks whose X-Forwarded-For is trusted, such as the load balancer's
   # subnets. Leave empty if clients connect straight to the proxy.
   trustedProxies: []
+  # Answer gateways such as Envoy (ext_authz), ingress-nginx (auth-url)
+  # and Traefik (ForwardAuth) on a separate port and Service. That port
+  # trusts the gateway to describe the request, so only the peers listed
+  # in from may reach it.
+  gatewayAuth:
+    enabled: false
+    port: 8083
+    from:
+      - namespaceSelector: {}
   failOpen: true
   stateTimeout: 50ms
   upstreamTimeout: 30s

@@ -78,6 +78,10 @@ For the proxy, the important ones are TARPIT_CONTROL_URL and TARPIT_CONTROL_TOKE
 
 For the control plane, set TARPIT_DATABASE_URL, TARPIT_ADMIN_TOKEN and TARPIT_READ_TOKEN, each token at least 32 characters. TARPIT_BOOTSTRAP_ADMIN_EMAIL and TARPIT_BOOTSTRAP_ADMIN_PASSWORD create the first superadmin. TARPIT_REDIS_ADDRS enables canary lookups and TARPIT_CLICKHOUSE_DSN enables traffic analytics. Single sign-on is turned on with TARPIT_OIDC_ISSUER, TARPIT_OIDC_CLIENT_ID, TARPIT_OIDC_CLIENT_SECRET and TARPIT_OIDC_REDIRECT_URL. For the scorer, set TARPIT_CLICKHOUSE_DSN, TARPIT_REDIS_ADDRS, and TARPIT_CLICKHOUSE_KAFKA_BROKERS if ClickHouse should read events from Kafka itself.
 
+## Using an existing gateway
+
+Teams that already run Envoy, nginx or Traefik do not have to add a hop. The proxy can also answer those gateways' external authorization calls: the gateway asks before forwarding each request, and the tarpit counts it, scores it, runs the policy and says allow, slow down or refuse. Fake data and slow trickling need the full proxy, since a gateway never shows the tarpit the response. docs/gateways.md has working configuration for each, and the end to end test runs Envoy this way.
+
 ## Running it in production
 
 deploy/helm/tarpit is a Helm chart for the three services, with autoscaling proxies, disruption budgets, zone spreading, network policies, hardened containers and optional Prometheus Operator resources. deploy/terraform/aws builds a full AWS setup around it: a three zone VPC, EKS in Auto Mode, Valkey on ElastiCache, MSK, Postgres on RDS and ClickHouse, then installs the chart. Pushing a version tag publishes multi-arch images to GHCR.

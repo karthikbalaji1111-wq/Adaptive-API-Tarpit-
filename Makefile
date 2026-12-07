@@ -37,7 +37,7 @@ seed:
 	./scripts/seed.sh
 
 down:
-	$(COMPOSE) --profile observability down
+	$(COMPOSE) --profile observability --profile gateway down
 
 # Starts the full stack in Docker and checks it end to end.
 e2e:

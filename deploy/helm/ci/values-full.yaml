@@ -16,6 +16,8 @@ secrets:
     bootstrap-admin-password: ci-bootstrap-password
 proxy:
   trustedProxies: [10.0.0.0/16]
+  gatewayAuth:
+    enabled: true
   service:
     type: LoadBalancer
     externalTrafficPolicy: Local

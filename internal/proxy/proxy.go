@@ -219,51 +219,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		annotateSpan(r.Context(), &ev)
 	}()
 
-	req := policy.Request{
-		Method:    r.Method,
-		Path:      r.URL.Path,
-		UserAgent: fp.UserAgent,
-		Header:    r.Header,
-		ClientIP:  fp.IP,
+	j, ok := p.judge(r, route, fp, stateKey, start, &ev)
+	if !ok {
+		writeJSONError(rec, http.StatusServiceUnavailable, "service temporarily unavailable")
+		return
 	}
-
-	// Only touch the shared store when the policy uses rates or scores.
-	// This keeps a network round trip off the hot path when it is not needed.
-	rateKnown := true
-	if engine.NeedsState() {
-		obs, err := p.hit(r.Context(), stateKey, start)
-		if err != nil {
-			p.cfg.Metrics.storeErrors.Inc()
-			if !errors.Is(err, state.ErrSkipped) {
-				// Skipped calls were already reported when the store
-				// was set aside, so they are not logged one by one.
-				p.cfg.Logger.Warn("state store unavailable", "err", err, "fail_open", p.cfg.FailOpen)
-			}
-			if !p.cfg.FailOpen {
-				ev.Action = "unavailable"
-				p.finish(start, route.TenantID, ev.Action, "")
-				writeJSONError(rec, http.StatusServiceUnavailable, "service temporarily unavailable")
-				return
-			}
-			rateKnown = false
-		}
-		req.RequestsPerMinute = obs.Rate
-		req.RiskScore = obs.RiskScore
-	}
-	ev.RatePerMinute = req.RequestsPerMinute
-	ev.RiskScore = req.RiskScore
-
-	d := engine.Evaluate(&req)
-	ev.Rule = d.RuleID
-	logger := p.cfg.Logger.With(
-		"tenant", route.TenantID,
-		"client_id", fp.ClientID,
-		"ip", ev.IP,
-		"method", r.Method,
-		"path", r.URL.Path,
-		"rule", d.RuleID,
-		"policy_version", engine.Version(),
-	)
+	d, req, rateKnown, logger := j.d, j.req, j.rateKnown, j.logger
 
 	if d.Action == policy.ActionDeceive && p.cfg.Deceiver == nil {
 		logger.Warn("deceive rule matched but deception is not configured, blocking instead")
@@ -334,6 +295,68 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	r = r.WithContext(context.WithValue(r.Context(), routeKey{}, route))
 	p.forward.ServeHTTP(out, r)
+}
+
+// judgement is what the policy decided about one request, with what it
+// knew when it decided.
+type judgement struct {
+	d         policy.Decision
+	req       policy.Request
+	rateKnown bool
+	logger    *slog.Logger
+}
+
+// judge reads the client's rate and score if the policy needs them, then
+// runs the policy. It fills in the event as it goes. It returns false
+// when the state store is down and the proxy fails closed; the caller
+// must then refuse the request.
+func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Fingerprint, stateKey string, start time.Time, ev *events.Event) (judgement, bool) {
+	engine := route.Engine
+	req := policy.Request{
+		Method:    r.Method,
+		Path:      r.URL.Path,
+		UserAgent: fp.UserAgent,
+		Header:    r.Header,
+		ClientIP:  fp.IP,
+	}
+
+	// Only touch the shared store when the policy uses rates or scores.
+	// This keeps a network round trip off the hot path when it is not needed.
+	rateKnown := true
+	if engine.NeedsState() {
+		obs, err := p.hit(r.Context(), stateKey, start)
+		if err != nil {
+			p.cfg.Metrics.storeErrors.Inc()
+			if !errors.Is(err, state.ErrSkipped) {
+				// Skipped calls were already reported when the store
+				// was set aside, so they are not logged one by one.
+				p.cfg.Logger.Warn("state store unavailable", "err", err, "fail_open", p.cfg.FailOpen)
+			}
+			if !p.cfg.FailOpen {
+				ev.Action = "unavailable"
+				p.finish(start, route.TenantID, ev.Action, "")
+				return judgement{}, false
+			}
+			rateKnown = false
+		}
+		req.RequestsPerMinute = obs.Rate
+		req.RiskScore = obs.RiskScore
+	}
+	ev.RatePerMinute = req.RequestsPerMinute
+	ev.RiskScore = req.RiskScore
+
+	d := engine.Evaluate(&req)
+	ev.Rule = d.RuleID
+	logger := p.cfg.Logger.With(
+		"tenant", route.TenantID,
+		"client_id", fp.ClientID,
+		"ip", ev.IP,
+		"method", r.Method,
+		"path", r.URL.Path,
+		"rule", d.RuleID,
+		"policy_version", engine.Version(),
+	)
+	return judgement{d: d, req: req, rateKnown: rateKnown, logger: logger}, true
 }
 
 func (p *Proxy) tooManyRequests(w http.ResponseWriter, now time.Time) {

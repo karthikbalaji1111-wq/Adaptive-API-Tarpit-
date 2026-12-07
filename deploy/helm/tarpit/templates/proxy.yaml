@@ -46,6 +46,9 @@ spec:
           ports:
             - { name: http, containerPort: 8080, protocol: TCP }
             - { name: admin, containerPort: 9090, protocol: TCP }
+            {{- if $v.gatewayAuth.enabled }}
+            - { name: auth, containerPort: {{ $v.gatewayAuth.port }}, protocol: TCP }
+            {{- end }}
           env:
             - name: TARPIT_LISTEN_ADDR
               value: ":8080"
@@ -69,6 +72,10 @@ spec:
             {{- end }}
             - name: TARPIT_TRUSTED_PROXIES
               value: {{ join "," $v.trustedProxies | quote }}
+            {{- if $v.gatewayAuth.enabled }}
+            - name: TARPIT_AUTH_ADDR
+              value: {{ printf ":%v" $v.gatewayAuth.port | quote }}
+            {{- end }}
             - name: TARPIT_FAIL_OPEN
               value: {{ $v.failOpen | quote }}
             - name: TARPIT_STATE_TIMEOUT
@@ -153,6 +160,23 @@ spec:
     {{- include "tarpit.selector" $c | nindent 4 }}
   ports:
     - { name: admin, port: 9090, targetPort: admin, protocol: TCP }
+{{- if $v.gatewayAuth.enabled }}
+---
+# Decisions for gateways, kept off the public Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tarpit.fullname" . }}-proxy-auth
+  labels:
+    {{- include "tarpit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: proxy
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "tarpit.selector" $c | nindent 4 }}
+  ports:
+    - { name: auth, port: {{ $v.gatewayAuth.port }}, targetPort: auth, protocol: TCP }
+{{- end }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

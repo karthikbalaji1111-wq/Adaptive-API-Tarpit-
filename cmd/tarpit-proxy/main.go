@@ -48,6 +48,7 @@ type settings struct {
 	redisPassword string
 	redisCluster  bool
 	redisTLS      bool
+	authAddr      string
 	kafkaTLS      bool
 	redisPrefix   string
 	stateTimeout  time.Duration
@@ -81,6 +82,7 @@ func loadSettings(env *config.Env) (*settings, error) {
 		redisPassword:   env.String("TARPIT_REDIS_PASSWORD", ""),
 		redisCluster:    env.Bool("TARPIT_REDIS_CLUSTER", false),
 		redisTLS:        env.Bool("TARPIT_REDIS_TLS", false),
+		authAddr:        env.String("TARPIT_AUTH_ADDR", ""),
 		kafkaTLS:        env.Bool("TARPIT_KAFKA_TLS", false),
 		redisPrefix:     env.String("TARPIT_REDIS_PREFIX", "tarpit:"),
 		stateTimeout:    env.Duration("TARPIT_STATE_TIMEOUT", 50*time.Millisecond),
@@ -294,6 +296,22 @@ func run() error {
 	g.Go(func() error {
 		return telemetry.Serve(ctx, admin, 5*time.Second, admin.ListenAndServe)
 	})
+	if cfg.authAddr != "" {
+		// Decisions for gateways such as Envoy, ingress-nginx and Traefik.
+		auth := &http.Server{
+			Addr:              cfg.authAddr,
+			Handler:           telemetry.TraceHandler(handler.AuthHandler(), "proxy-auth"),
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    64 << 10,
+			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+			BaseContext:       func(net.Listener) context.Context { return ctx },
+		}
+		log.Info("gateway decisions listening", "addr", cfg.authAddr)
+		g.Go(func() error {
+			return telemetry.Serve(ctx, auth, 25*time.Second, auth.ListenAndServe)
+		})
+	}
 	if eventRunner != nil {
 		g.Go(func() error { return eventRunner.Run(ctx) })
 	}

@@ -21,6 +21,12 @@ spec:
         - {{- toYaml $metrics | nindent 10 }}
       ports:
         - { port: admin, protocol: TCP }
+    {{- if .Values.proxy.gatewayAuth.enabled }}
+    - from:
+        {{- toYaml .Values.proxy.gatewayAuth.from | nindent 8 }}
+      ports:
+        - { port: auth, protocol: TCP }
+    {{- end }}
 ---
 # The control plane API is reached by the proxies and by whatever serves
 # the dashboard to people, usually the ingress controller.
