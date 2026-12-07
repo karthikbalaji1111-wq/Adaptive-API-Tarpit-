@@ -94,7 +94,7 @@ real=$(cat /tmp/person.json)
 code=$(curl -s -o /tmp/scraper.json -w '%{http_code}' -H "User-Agent: python-requests/2.32" -H "Accept: */*" localhost:18080/api/products/7)
 [ "$code" = 200 ] || fail "the scraper got $code"
 [ "$(cat /tmp/scraper.json)" != "$real" ] || fail "the scraper got the real record"
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "User-Agent: Mozilla/5.0" localhost:18080/api/products/7)
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "User-Agent: Mozilla/5.0" -H "Accept:" localhost:18080/api/products/7)
 [ "$code" = 403 ] || fail "a client without Accept got $code, expected 403"
 echo "people get real data, scrapers get fake data, and header-less scripts are blocked"
 

@@ -162,7 +162,7 @@ done
 browser=(-H "User-Agent: Mozilla/5.0 (Gateway) Chrome/120.0" -H "Accept: application/json")
 code=$(curl -s -o /dev/null -w '%{http_code}' "${browser[@]}" localhost:10000/api/products/3)
 [ "$code" = 200 ] || fail "a person through Envoy got $code"
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "User-Agent: Mozilla/5.0" localhost:10000/api/products/3)
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "User-Agent: Mozilla/5.0" -H "Accept:" localhost:10000/api/products/3)
 [ "$code" = 403 ] || fail "a client without Accept through Envoy got $code, expected 403"
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "User-Agent: python-requests/2.32" -H "Accept: */*" localhost:10000/api/products/3)
 [ "$code" = 403 ] || fail "a scraper through Envoy got $code, expected 403"
