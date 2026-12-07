@@ -178,7 +178,7 @@ per_client AS (
 		-- not the one right after the previous id.
 		arrayFilter(x -> x.2 > 0, arrayZip(arrayMap(x -> x.1, ordered), ids)) AS id_reqs,
 		arrayFilter(i -> i = 1 OR id_reqs[i].2 != id_reqs[i - 1].2 + 1, arrayEnumerate(id_reqs)) AS run_starts,
-		arrayMap(k -> if(k < length(run_starts), run_starts[k + 1] - 1, length(id_reqs)), arrayEnumerate(run_starts)) AS run_ends,
+		arrayMap(k -> if(k < length(run_starts), toUInt64(run_starts[k + 1] - 1), length(id_reqs)), arrayEnumerate(run_starts)) AS run_ends,
 		arraySlice(arrayFilter(r -> r.2 - r.1 + 1 >= {min_run:UInt32}, arrayZip(run_starts, run_ends)), 1, {max_runs:UInt32}) AS runs,
 		arrayMap(r -> id_reqs[r.1].2, runs) AS run_start_ids,
 		arrayMap(r -> id_reqs[r.1].1, runs) AS run_start_ms,
