@@ -14,13 +14,24 @@ import (
 )
 
 // getBundle returns the whole configuration. Only proxies and superadmins
-// may see it, because it holds every tenant.
-func (a *API) getBundle(w http.ResponseWriter, _ *http.Request, p *principal) {
-	if !p.proxy && !p.superadmin {
+// may see it, because it holds every tenant. Proxies get the cached copy.
+// People get it straight from Postgres, so they see their own change at
+// once even when another replica took the write and this one has not
+// heard about it yet.
+func (a *API) getBundle(w http.ResponseWriter, r *http.Request, p *principal) {
+	switch {
+	case p.proxy:
+		writeJSON(w, http.StatusOK, a.cfg.Broadcaster.Latest())
+	case p.superadmin:
+		b, err := a.db.Bundle(r.Context())
+		if err != nil {
+			a.internalError(w, "read bundle", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, b)
+	default:
 		writeError(w, http.StatusForbidden, "only proxies and superadmins can read the bundle")
-		return
 	}
-	writeJSON(w, http.StatusOK, a.cfg.Broadcaster.Latest())
 }
 
 // watchBundle is a long poll. It answers as soon as a bundle newer than

@@ -370,6 +370,40 @@ func TestProxiesWatchTheBundle(t *testing.T) {
 	}
 }
 
+func TestPeopleReadTheirOwnWritesOnAnyReplica(t *testing.T) {
+	e := newEnv(t, nil)
+
+	// A second replica on the same database that never hears about changes.
+	stale, err := e.db.Bundle(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := NewAPI(APIConfig{
+		DB: e.db, Broadcaster: NewBroadcaster(stale), Logger: testLogger(),
+		AdminToken: adminToken, ReadToken: readToken,
+		Canaries: deception.NewMemoryRegistry(), Analytics: fakeAnalytics{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(other.Handler())
+	t.Cleanup(srv.Close)
+	e2 := &env{t: t, db: e.db, api: other, srv: srv}
+
+	e.bearer(adminToken).do("POST", "/v1/tenants", shopInput(), http.StatusCreated, nil)
+
+	var fresh, cached bundle.Bundle
+	e2.bearer(adminToken).do("GET", "/v1/bundle", nil, http.StatusOK, &fresh)
+	if fresh.Version <= stale.Version || len(fresh.Tenants) != 1 {
+		t.Fatalf("superadmin got version %d with %d tenants, want the new one", fresh.Version, len(fresh.Tenants))
+	}
+	// Proxies keep reading the cache, which moves only on notifications.
+	e2.bearer(readToken).do("GET", "/v1/bundle", nil, http.StatusOK, &cached)
+	if cached.Version != stale.Version {
+		t.Fatalf("proxy got version %d, want the cached %d", cached.Version, stale.Version)
+	}
+}
+
 func TestCanariesAndAnalytics(t *testing.T) {
 	e := newEnv(t, nil)
 	admin := e.bearer(adminToken)

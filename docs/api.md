@@ -140,7 +140,9 @@ Bundle, for proxies and superadmins:
     GET    /v1/bundle/watch?after=VERSION&timeout=30s
 
 watch answers as soon as a bundle newer than after exists, or with 204
-when the timeout passes first. The timeout can be up to 60s.
+when the timeout passes first. The timeout can be up to 60s. Proxies get
+the copy each replica keeps in memory. Superadmins get it read fresh from
+Postgres, so a change shows up at once whichever replica took it.
 
 ## Limits
 
