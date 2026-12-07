@@ -372,7 +372,17 @@ func TestRolesAndKeys(t *testing.T) {
 	if ti.Name != "Shop EU" || ti.Upstream != "http://shop:8000" {
 		t.Fatalf("patched = %+v", ti)
 	}
-	owner.do("PATCH", "/v1/tenants/shop", map[string]any{"hosts": []string{"api.blog.example"}}, http.StatusConflict, nil)
+	admin.do("PATCH", "/v1/tenants/shop", map[string]any{"hosts": []string{"api.blog.example"}}, http.StatusConflict, nil)
+
+	// Only superadmins may move traffic. Sending the current values, as
+	// the dashboard does when renaming, is still allowed.
+	owner.do("PATCH", "/v1/tenants/shop", map[string]any{"upstream": "http://169.254.169.254"}, http.StatusForbidden, nil)
+	owner.do("PATCH", "/v1/tenants/shop", map[string]any{"hosts": []string{"*"}}, http.StatusForbidden, nil)
+	owner.do("PATCH", "/v1/tenants/shop", map[string]any{"name": "Shop", "hosts": []string{"api.shop.example"}, "upstream": "http://shop:8000"}, http.StatusOK, nil)
+	admin.do("PATCH", "/v1/tenants/shop", map[string]any{"upstream": "http://shop-v2:8000"}, http.StatusOK, &ti)
+	if ti.Upstream != "http://shop-v2:8000" {
+		t.Fatalf("patched = %+v", ti)
+	}
 	owner.do("PATCH", "/v1/tenants/shop", map[string]any{"colour": "red"}, http.StatusBadRequest, nil)
 }
 

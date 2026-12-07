@@ -60,6 +60,9 @@ export function Home() {
 export function Settings() {
   const { tenant = "" } = useParams();
   const { reloadTenants } = useShell();
+  const { me } = useSession();
+  // Only superadmins may change where traffic goes.
+  const canRoute = !!me?.user.superadmin;
   const t = useLoad(`tenant:${tenant}`, () => api.tenant(tenant));
   const [name, setName] = useState("");
   const [hosts, setHosts] = useState("");
@@ -101,12 +104,13 @@ export function Settings() {
           </label>
           <label className="field">
             Hosts, one per line. Use * to catch every host no other tenant claims.
-            <textarea rows={4} className="mono" value={hosts} onChange={(e) => setHosts(e.target.value)} />
+            <textarea rows={4} className="mono" value={hosts} readOnly={!canRoute} onChange={(e) => setHosts(e.target.value)} />
           </label>
           <label className="field">
             Upstream URL
-            <input required type="url" value={upstream} onChange={(e) => setUpstream(e.target.value)} />
+            <input required type="url" value={upstream} readOnly={!canRoute} onChange={(e) => setUpstream(e.target.value)} />
           </label>
+          {!canRoute && <div className="muted">Only a superadmin can change hosts and the upstream.</div>}
           <div className="row">
             <button className="primary" type="submit" disabled={save.busy}>
               Save
