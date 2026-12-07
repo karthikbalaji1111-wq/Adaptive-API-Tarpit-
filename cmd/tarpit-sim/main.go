@@ -75,6 +75,11 @@ func runMix(ctx context.Context, args []string, out io.Writer) error {
 		size     = fs.Int("botnet-size", 200, "addresses per botnet")
 		seed     = fs.Uint64("seed", 1, "random seed, for repeatable runs")
 		asJSON   = fs.Bool("json", false, "print the report as JSON")
+		control  = fs.String("control", "", "control plane URL; when set, also report how many addresses the scorer flagged")
+		token    = fs.String("token", os.Getenv("TARPIT_TOKEN"), "token for reading the tenant's analytics (default $TARPIT_TOKEN)")
+		tenant   = fs.String("tenant", "demo", "tenant the traffic belongs to")
+		settle   = fs.Duration("settle", 25*time.Second, "how long to wait after the run for the scorer to rate the last requests")
+		flagAt   = fs.Float64("flag-at", 50, "peak risk at or above which an address counts as flagged")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -102,6 +107,17 @@ func runMix(ctx context.Context, args []string, out io.Writer) error {
 		BotnetSize: *size,
 		Seed:       *seed,
 	}, t)
+	if *control != "" {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(*settle):
+		}
+		cfg := sim.JudgeConfig{Control: *control, Token: *token, Tenant: *tenant, Threshold: *flagAt}
+		if err := sim.Judge(ctx, client, cfg, rep); err != nil {
+			return err
+		}
+	}
 	if *asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")

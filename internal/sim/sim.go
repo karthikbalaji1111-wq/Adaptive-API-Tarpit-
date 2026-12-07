@@ -266,7 +266,7 @@ func (a *agent) get(ctx context.Context, path, referer string, browserHeaders bo
 	resp, err := a.client.Do(req)
 	if err != nil {
 		if ctx.Err() == nil {
-			a.rep.record(a.kind, outcome{failed: true, latency: time.Since(start)})
+			a.rep.record(a.kind, outcome{ip: a.ip, failed: true, latency: time.Since(start)})
 		}
 		return
 	}
@@ -274,10 +274,10 @@ func (a *agent) get(ctx context.Context, path, referer string, browserHeaders bo
 	_ = resp.Body.Close()
 	if err != nil && ctx.Err() != nil {
 		// The run ended mid answer; a tarpit that outlasted the run.
-		a.rep.record(a.kind, outcome{status: resp.StatusCode, latency: time.Since(start), cutOff: true})
+		a.rep.record(a.kind, outcome{ip: a.ip, status: resp.StatusCode, latency: time.Since(start), cutOff: true})
 		return
 	}
-	o := outcome{status: resp.StatusCode, latency: time.Since(start)}
+	o := outcome{ip: a.ip, status: resp.StatusCode, latency: time.Since(start)}
 	if resp.StatusCode == http.StatusOK {
 		o.records, o.fake, o.canaries = a.check(path, body)
 	}

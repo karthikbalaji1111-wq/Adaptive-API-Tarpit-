@@ -149,3 +149,48 @@ func TestReportSurvivesJSON(t *testing.T) {
 		t.Fatalf("text report = %q", text.String())
 	}
 }
+
+func TestJudgeCountsFlaggedAddresses(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" || r.URL.Path != "/v1/tenants/demo/analytics/clients" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`[
+			{"ip":"198.18.0.1","peak_risk":90},
+			{"ip":"198.18.0.2","peak_risk":10},
+			{"ip":"198.18.0.2","peak_risk":60},
+			{"ip":"198.18.0.3","peak_risk":20}
+		]`))
+	}))
+	defer srv.Close()
+
+	rep := newReport()
+	for _, ip := range []string{"198.18.0.1", "198.18.0.2", "198.18.0.9"} {
+		rep.record(Botnet, outcome{ip: ip, status: 200})
+	}
+	rep.record(Human, outcome{ip: "198.18.0.3", status: 200})
+	rep.finish()
+
+	cfg := JudgeConfig{Control: srv.URL, Token: "tok", Tenant: "demo", Threshold: 50}
+	if err := Judge(context.Background(), srv.Client(), cfg, rep); err != nil {
+		t.Fatal(err)
+	}
+	if b := rep.Kinds[Botnet]; b.Addresses != 3 || b.Flagged != 2 {
+		t.Fatalf("botnet = %d of %d flagged, want 2 of 3", b.Flagged, b.Addresses)
+	}
+	if h := rep.Kinds[Human]; h.Flagged != 0 {
+		t.Fatalf("human flagged = %d", h.Flagged)
+	}
+	rep.Kinds[Botnet].Clients = 1
+	var buf bytes.Buffer
+	rep.Write(&buf)
+	if !strings.Contains(buf.String(), "2 of 3") {
+		t.Fatalf("report:\n%s", buf.String())
+	}
+
+	cfg.Token = "wrong"
+	if err := Judge(context.Background(), srv.Client(), cfg, rep); err == nil {
+		t.Fatal("a refused read should fail")
+	}
+}

@@ -12,6 +12,7 @@ import (
 
 // outcome is what one request looked like to the client.
 type outcome struct {
+	ip       string // the address the request came from
 	status   int
 	latency  time.Duration
 	failed   bool // no answer at all
@@ -35,7 +36,20 @@ type KindStats struct {
 	P50       time.Duration `json:"p50_ns"`
 	P95       time.Duration `json:"p95_ns"`
 	Max       time.Duration `json:"max_ns"`
+	// Addresses is how many addresses this kind used, and Flagged how many
+	// of them the scorer rated as bots. Flagged is filled in by Judge.
+	Addresses int `json:"addresses"`
+	Flagged   int `json:"flagged"`
 	latencies []time.Duration
+	addrs     map[string]struct{}
+}
+
+// FlaggedShare is the share of this kind's addresses the scorer rated as bots.
+func (k *KindStats) FlaggedShare() float64 {
+	if k.Addresses == 0 {
+		return 0
+	}
+	return float64(k.Flagged) / float64(k.Addresses)
 }
 
 // Refused is the share of requests answered 403 or 429.
@@ -69,12 +83,15 @@ func (k *KindStats) Slowed() float64 {
 type Report struct {
 	mu    sync.Mutex
 	Kinds map[Kind]*KindStats `json:"kinds"`
+	// Judged says the scorer's verdicts were collected, so Flagged means
+	// something.
+	Judged bool `json:"judged"`
 }
 
 func newReport() *Report {
 	r := &Report{Kinds: map[Kind]*KindStats{}}
 	for _, k := range Kinds {
-		r.Kinds[k] = &KindStats{Status: map[int]int{}}
+		r.Kinds[k] = &KindStats{Status: map[int]int{}, addrs: map[string]struct{}{}}
 	}
 	return r
 }
@@ -84,6 +101,9 @@ func (r *Report) record(kind Kind, o outcome) {
 	defer r.mu.Unlock()
 	k := r.Kinds[kind]
 	k.Requests++
+	if o.ip != "" {
+		k.addrs[o.ip] = struct{}{}
+	}
 	switch {
 	case o.failed:
 		k.Failed++
@@ -101,6 +121,7 @@ func (r *Report) record(kind Kind, o outcome) {
 
 func (r *Report) finish() {
 	for _, k := range r.Kinds {
+		k.Addresses = len(k.addrs)
 		if len(k.latencies) == 0 {
 			continue
 		}
@@ -127,6 +148,7 @@ func ReadReport(r io.Reader) (*Report, error) {
 		if rep.Kinds[k] == nil {
 			rep.Kinds[k] = &KindStats{Status: map[int]int{}}
 		}
+		rep.Kinds[k].addrs = map[string]struct{}{}
 	}
 	return rep, nil
 }
@@ -134,15 +156,23 @@ func ReadReport(r io.Reader) (*Report, error) {
 // Write prints the report as plain aligned text.
 func (r *Report) Write(w io.Writer) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(tw, "kind\tclients\trequests\trefused\tslowed >2s\tfake records\tcanaries\tp50\tp95\t")
+	head := "kind\tclients\trequests\trefused\tslowed >2s\tfake records\tcanaries\tp50\tp95\t"
+	if r.Judged {
+		head += "flagged\t"
+	}
+	fmt.Fprintln(tw, head)
 	for _, kind := range Kinds {
 		k := r.Kinds[kind]
 		if k.Clients == 0 {
 			continue
 		}
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%.1f%%\t%.1f%%\t%.1f%%\t%d\t%s\t%s\t\n",
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%.1f%%\t%.1f%%\t%.1f%%\t%d\t%s\t%s\t",
 			kind, k.Clients, k.Requests, 100*k.Refused(), 100*k.Slowed(), 100*k.FakeShare(), k.Canaries,
 			k.P50.Round(time.Millisecond), k.P95.Round(time.Millisecond))
+		if r.Judged {
+			fmt.Fprintf(tw, "%d of %d\t", k.Flagged, k.Addresses)
+		}
+		fmt.Fprintln(tw)
 	}
 	_ = tw.Flush()
 }

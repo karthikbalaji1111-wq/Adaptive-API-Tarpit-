@@ -40,16 +40,19 @@ args=(
 	-duration "${DURATION:-3m}"
 	-humans "${HUMANS:-20}" -scrapers "${SCRAPERS:-3}" -stealth "${STEALTH:-3}"
 	-botnets "${BOTNETS:-1}" -botnet-size "${BOTNET_SIZE:-200}"
+	-control "$CONTROL" -token "$TOKEN"
 )
 "$OUT/tarpit-sim" mix "${args[@]}" -json >"$OUT/report.json"
 "$OUT/tarpit-sim" report "$OUT/report.json" | tee "$OUT/report.txt"
 
-# People must come through untouched, and the declared scrapers must be fed
-# fake data. Stealth crawlers and botnets are reported but not checked,
-# since how fast they are caught depends on how long the run is.
+# People must come through untouched and almost never be flagged, and the
+# declared scrapers must be fed fake data. Stealth crawlers and botnets are
+# reported but not checked, since how fast they are caught depends on how
+# long the run is.
 jq -e '
 	.kinds.human as $h | .kinds.scraper as $s |
 	($h.requests > 0) and
+	$h.flagged <= 0.05 * $h.addresses and
 	(($h.status["403"] // 0) + ($h.status["429"] // 0)) <= 0.01 * $h.requests and
 	($h.fake_records + $h.canaries) <= 0.01 * ([$h.records, 1] | max) and
 	$h.slow <= 0.02 * $h.requests and
