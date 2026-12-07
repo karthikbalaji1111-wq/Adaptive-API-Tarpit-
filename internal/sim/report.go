@@ -24,18 +24,18 @@ type outcome struct {
 
 // KindStats sums up how one kind of client was treated.
 type KindStats struct {
-	Clients   int           `json:"clients"`
-	Requests  int           `json:"requests"`
-	Status    map[int]int   `json:"status"`
-	Failed    int           `json:"failed"`
-	CutOff    int           `json:"cut_off"`
-	Records   int           `json:"records"`
-	Fake      int           `json:"fake_records"`
-	Canaries  int           `json:"canaries"`
-	Slow      int           `json:"slow"`
-	P50       time.Duration `json:"p50_ns"`
-	P95       time.Duration `json:"p95_ns"`
-	Max       time.Duration `json:"max_ns"`
+	Clients  int           `json:"clients"`
+	Requests int           `json:"requests"`
+	Status   map[int]int   `json:"status"`
+	Failed   int           `json:"failed"`
+	CutOff   int           `json:"cut_off"`
+	Records  int           `json:"records"`
+	Fake     int           `json:"fake_records"`
+	Canaries int           `json:"canaries"`
+	Slow     int           `json:"slow"`
+	P50      time.Duration `json:"p50_ns"`
+	P95      time.Duration `json:"p95_ns"`
+	Max      time.Duration `json:"max_ns"`
 	// Addresses is how many addresses this kind used, and Flagged how many
 	// of them the scorer rated as bots. Flagged is filled in by Judge.
 	Addresses int `json:"addresses"`
