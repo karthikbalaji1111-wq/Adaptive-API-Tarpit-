@@ -331,6 +331,13 @@ func (a *API) setMember(w http.ResponseWriter, r *http.Request, p *principal, id
 	if !readJSON(w, r, &in) {
 		return
 	}
+	// Whoever sets a first password knows it. A tenant owner who did that
+	// for someone new would keep a way into that account, and into every
+	// tenant the person is added to later. So only superadmins may.
+	if in.Password != "" && !p.superadmin {
+		writeError(w, http.StatusForbidden, "only superadmins can set a password; new people sign in with SSO or get one from a superadmin")
+		return
+	}
 	m, err := a.db.SetMember(r.Context(), id, in.Email, in.Name, in.Role, in.Password, p.actor)
 	if err != nil {
 		a.storeError(w, "set member", err)

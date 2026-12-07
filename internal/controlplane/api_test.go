@@ -283,8 +283,10 @@ func TestRolesAndKeys(t *testing.T) {
 	owner := e.login("owner@example.com", "owner password 123")
 	owner.do("GET", "/v1/users", nil, http.StatusForbidden, nil)
 
-	// A new member can be given a first password when invited.
-	owner.do("PUT", "/v1/tenants/shop/members", map[string]any{"email": "dev@example.com", "role": "viewer", "password": "dev password 1234"}, http.StatusOK, nil)
+	// Only a superadmin can give a new member a first password. An owner
+	// who could would keep a way into that person's account.
+	owner.do("PUT", "/v1/tenants/shop/members", map[string]any{"email": "dev@example.com", "role": "viewer", "password": "dev password 1234"}, http.StatusForbidden, nil)
+	admin.do("PUT", "/v1/tenants/shop/members", map[string]any{"email": "dev@example.com", "role": "viewer", "password": "dev password 1234"}, http.StatusOK, nil)
 	dev := e.login("dev@example.com", "dev password 1234")
 	dev.do("GET", "/v1/tenants/shop/policy", nil, http.StatusOK, nil)
 
