@@ -81,10 +81,11 @@ client over the last ten minutes: request rate, how widely it spreads
 over pages, error ratio, how rarely it sends a Referer, how regular its
 timing is, whether it walks ids in order, how rare its header set is, and
 whether its TLS handshake fits the browser it claims to be. The query also
-returns each client's first and last product id and when it asked for
-them. From those the scorer links any client that carries on exactly where
-another one stopped, a moment later, and scores each client by the length
-of the chain it is part of. That is how a botnet rotating through many
+returns each client's runs: stretches of three or more ids asked for one
+after another, with when each started and ended. From those the scorer
+links any client whose run carries on exactly where another client's run
+stopped, a moment later, and scores each client by the length of the
+chain it is part of. That is how a botnet rotating through many
 addresses shows up even though each address is quiet on its own.
 
 Two opinions are combined into the score. The first is how unusual a

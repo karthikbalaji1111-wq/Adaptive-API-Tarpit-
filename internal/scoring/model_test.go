@@ -225,7 +225,7 @@ func TestSwarmCannotMakePeopleLookOdd(t *testing.T) {
 		// Each address carries the crawl on from where the last one stopped.
 		first := int64(i*5 + 1)
 		clients = append(clients, Client{
-			FirstID: first, LastID: first + 4, FirstMS: int64(i) * 4000, LastMS: int64(i)*4000 + 3000,
+			Runs:     []Run{{StartID: first, EndID: first + 4, StartMS: int64(i) * 4000, EndMS: int64(i)*4000 + 3000}},
 			TenantID: "acme", ID: fmt.Sprintf("swarm%d", i),
 			Requests:        uint64(3 + r.IntN(6)),
 			RatePerMinute:   0.3 + r.Float64()*0.5,

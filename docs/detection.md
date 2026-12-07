@@ -71,13 +71,19 @@ back unnoticed.
 
 Each botnet address sends only a few requests, so on its own it looks
 like a quiet visitor. What gives it away is how the addresses fit
-together: one stops at some id, and another carries on from the very next
-id a moment later. The scorer now links every client whose first id
-continues another client's last id within thirty seconds, on the same
-tenant, and scores each client by the length of the chain it belongs to.
-People browsing at random almost never form such chains, and a chance pair
-counts for very little, while a chain of ten addresses or more is as
-strong a signal as any feature can give.
+together: one asks for a few ids in order and stops, and another carries
+on from the very next id a moment later. Addresses come back for more
+turns, so the scorer works with runs rather than whole sessions. A run is
+three or more ids asked for one after another. Two clients of the same
+tenant are linked when a run of one starts on the id right after a run of
+the other ended, within thirty seconds, and each client is scored by the
+length of the chain it belongs to.
+
+People browsing at random almost never open three neighbouring ids in a
+row, so a person cannot be pulled into a botnet's chain just by landing
+on the next id at the wrong moment. A chance pair of crawlers counts for
+very little, while a chain of ten addresses or more is as strong a signal
+as any feature can give.
 
 ## Known limits
 

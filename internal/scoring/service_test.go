@@ -187,8 +187,17 @@ func TestWarehouseFeatures(t *testing.T) {
 			bot1 = c
 		}
 	}
-	if bot1.FirstID != 104 || bot1.LastID != 107 || bot1.LastMS-bot1.FirstMS != 1200 {
-		t.Fatalf("bot1 ids and times wrong: %+v", bot1)
+	if len(bot1.Runs) != 1 || bot1.Runs[0].StartID != 104 || bot1.Runs[0].EndID != 107 ||
+		bot1.Runs[0].EndMS-bot1.Runs[0].StartMS != 1200 {
+		t.Fatalf("bot1 runs wrong: %+v", bot1.Runs)
+	}
+	// The crawler walks ids 1 to 50 in one run; people open ids at random
+	// and so have none.
+	if len(crawler.Runs) != 1 || crawler.Runs[0].StartID != 1 || crawler.Runs[0].EndID != 50 {
+		t.Fatalf("crawler runs wrong: %+v", crawler.Runs)
+	}
+	if len(person.Runs) != 0 {
+		t.Fatalf("person runs = %+v, want none", person.Runs)
 	}
 	if crawler.TenantID != "shop" {
 		t.Fatalf("crawler tenant = %q", crawler.TenantID)

@@ -74,11 +74,10 @@ type Client struct {
 	HeaderShare     float64 // share of the tenant's clients using the same header set
 	TLSShare        float64 // share of same-browser clients with this TLS hash; -1 if unknown
 
-	// The first and last product ids the client asked for, and when, in
-	// unix milliseconds. Zero when it asked for none. They let the scorer
-	// see one crawl being passed from address to address.
-	FirstID, LastID int64
-	FirstMS, LastMS int64
+	// Runs are the stretches where the client asked for ids one after
+	// another (n, n+1, n+2...). They let the scorer see one crawl being
+	// passed from address to address.
+	Runs []Run
 
 	// Label hints from the proxy's own rules.
 	RuleHits    uint64 // requests stopped or fooled by rules that do not use the score
@@ -104,4 +103,11 @@ func (c *Client) Vector() Vector {
 		v[FeatTLSMismatch] = 1 - c.TLSShare
 	}
 	return v
+}
+
+// Run is a stretch of at least minRunLength ids asked for in order, with
+// when it started and ended in unix milliseconds.
+type Run struct {
+	StartID, EndID int64
+	StartMS, EndMS int64
 }

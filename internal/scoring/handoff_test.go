@@ -5,43 +5,70 @@ import (
 	"testing"
 )
 
+// run is a short way to write a Run in tests.
+func run(start, end, startMS, endMS int64) Run {
+	return Run{StartID: start, EndID: end, StartMS: startMS, EndMS: endMS}
+}
+
 func TestHandoffChains(t *testing.T) {
 	var clients []Client
-	// A botnet: twelve addresses, each asking for five ids in order and
-	// handing on to the next address half a second later.
-	for i := range 12 {
-		first := int64(i*5 + 1)
-		clients = append(clients, Client{
-			TenantID: "shop", ID: fmt.Sprintf("bot%d", i),
-			FirstID: first, LastID: first + 4,
-			FirstMS: int64(i) * 3000, LastMS: int64(i)*3000 + 2500,
-		})
+	// A botnet: six addresses taking turns. Each turn is a run of five ids
+	// in order, handed on to a random-looking next address half a second
+	// later, and every address comes back for a second turn. Its first id
+	// and last id never line up with anyone, only its runs do.
+	bots := 6
+	for i := range bots {
+		clients = append(clients, Client{TenantID: "shop", ID: fmt.Sprintf("bot%d", i)})
 	}
-	// A person who happens to start on the id after a bot's last one, but
-	// much later, and one on another tenant at the right moment.
+	for turn := range 2 * bots {
+		b := (turn * 5) % bots // 0, 5, 4, 3, 2, 1, 0...
+		first := int64(turn*5 + 1)
+		ms := int64(turn) * 3000
+		clients[b].Runs = append(clients[b].Runs, run(first, first+4, ms, ms+2500))
+	}
 	clients = append(clients,
-		Client{TenantID: "shop", ID: "late", FirstID: 6, LastID: 90, FirstMS: 120_000, LastMS: 130_000},
-		Client{TenantID: "news", ID: "other", FirstID: 6, LastID: 90, FirstMS: 3000, LastMS: 9000},
-		Client{TenantID: "shop", ID: "lists-only"},
+		// A person who lands on the id right after a bot's run, at the
+		// right moment, but opens only that one id: no run, no link.
+		Client{TenantID: "shop", ID: "person"},
+		// A run that carries on from a bot, but long after.
+		Client{TenantID: "shop", ID: "late", Runs: []Run{run(6, 9, 120_000, 121_000)}},
+		// The right run at the right moment, on another tenant.
+		Client{TenantID: "news", ID: "other", Runs: []Run{run(6, 9, 3000, 4000)}},
+		// A run too short to count, even though it lines up.
+		Client{TenantID: "shop", ID: "short", Runs: []Run{run(11, 12, 6000, 6500)}},
 	)
 
 	got := handoffChains(clients)
-	for i := range 12 {
-		if got[i] != 1 {
-			t.Fatalf("bot%d chain = %v, want 1 for a chain of twelve", i, got[i])
+	for i := range bots {
+		if want := float64(bots-1) / 9; got[i] != want {
+			t.Fatalf("bot%d chain = %v, want %v for a chain of six", i, got[i], want)
 		}
 	}
-	for i, id := range []string{"late", "other", "lists-only"} {
-		if v := got[12+i]; v != 0 {
+	for i, id := range []string{"person", "late", "other", "short"} {
+		if v := got[bots+i]; v != 0 {
 			t.Fatalf("%s chain = %v, want 0", id, v)
+		}
+	}
+}
+
+func TestLongChainsSaturate(t *testing.T) {
+	var clients []Client
+	for i := range 12 {
+		first := int64(i*5 + 1)
+		ms := int64(i) * 3000
+		clients = append(clients, Client{TenantID: "shop", ID: fmt.Sprintf("bot%d", i), Runs: []Run{run(first, first+4, ms, ms+2500)}})
+	}
+	for i, v := range handoffChains(clients) {
+		if v != 1 {
+			t.Fatalf("bot%d chain = %v, want 1 for a chain of twelve", i, v)
 		}
 	}
 }
 
 func TestShortChainsScoreLow(t *testing.T) {
 	two := []Client{
-		{TenantID: "shop", ID: "a", FirstID: 10, LastID: 20, FirstMS: 0, LastMS: 1000},
-		{TenantID: "shop", ID: "b", FirstID: 21, LastID: 30, FirstMS: 2000, LastMS: 3000},
+		{TenantID: "shop", ID: "a", Runs: []Run{run(10, 20, 0, 1000)}},
+		{TenantID: "shop", ID: "b", Runs: []Run{run(21, 30, 2000, 3000)}},
 	}
 	got := handoffChains(two)
 	if got[0] != got[1] || got[0] > 0.12 {

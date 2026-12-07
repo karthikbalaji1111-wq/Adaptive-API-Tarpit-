@@ -174,11 +174,16 @@ per_client AS (
 			sqrt(arrayAvg(arrayMap(g -> pow(g - arrayAvg(gaps), 2), gaps))) / arrayAvg(gaps),
 			0) AS gap_cv,
 		arrayMap(x -> toInt64OrZero(extract(x.2, '/(\\d+)/?$')), ordered) AS ids,
+		-- Runs of ids asked for in order: a run starts wherever the id is
+		-- not the one right after the previous id.
 		arrayFilter(x -> x.2 > 0, arrayZip(arrayMap(x -> x.1, ordered), ids)) AS id_reqs,
-		if(length(id_reqs) > 0, id_reqs[1].2, 0) AS first_id,
-		if(length(id_reqs) > 0, id_reqs[1].1, 0) AS first_ms,
-		if(length(id_reqs) > 0, id_reqs[-1].2, 0) AS last_id,
-		if(length(id_reqs) > 0, id_reqs[-1].1, 0) AS last_ms,
+		arrayFilter(i -> i = 1 OR id_reqs[i].2 != id_reqs[i - 1].2 + 1, arrayEnumerate(id_reqs)) AS run_starts,
+		arrayMap(k -> if(k < length(run_starts), run_starts[k + 1] - 1, length(id_reqs)), arrayEnumerate(run_starts)) AS run_ends,
+		arraySlice(arrayFilter(r -> r.2 - r.1 + 1 >= {min_run:UInt32}, arrayZip(run_starts, run_ends)), 1, {max_runs:UInt32}) AS runs,
+		arrayMap(r -> id_reqs[r.1].2, runs) AS run_start_ids,
+		arrayMap(r -> id_reqs[r.1].1, runs) AS run_start_ms,
+		arrayMap(r -> id_reqs[r.2].2, runs) AS run_end_ids,
+		arrayMap(r -> id_reqs[r.2].1, runs) AS run_end_ms,
 		if(length(ids) >= 2,
 			countEqual(arrayPopFront(arrayDifference(ids)), 1) / (length(ids) - 1),
 			0) AS sequential,
@@ -197,7 +202,7 @@ SELECT
 	s.clients / t.clients AS header_share,
 	if(p.tls_hash = '', -1, tls.share) AS tls_share,
 	p.rule_hits, p.quiet,
-	p.first_id, p.last_id, p.first_ms, p.last_ms
+	p.run_start_ids, p.run_end_ids, p.run_start_ms, p.run_end_ms
 FROM per_client AS p
 JOIN total AS t ON t.tenant_id = p.tenant_id
 LEFT JOIN shapes AS s ON s.tenant_id = p.tenant_id AND s.header_shape = p.shape
@@ -211,6 +216,8 @@ func (w *Warehouse) RecentClients(ctx context.Context, window time.Duration, min
 		"window":       fmt.Sprint(int(window.Seconds())),
 		"min_requests": fmt.Sprint(minRequests),
 		"max_clients":  fmt.Sprint(maxClients),
+		"min_run":      fmt.Sprint(minRunLength),
+		"max_runs":     fmt.Sprint(maxRuns),
 	}))
 	rows, err := w.conn.Query(ctx, featureQuery)
 	if err != nil {
@@ -220,13 +227,20 @@ func (w *Warehouse) RecentClients(ctx context.Context, window time.Duration, min
 
 	var out []Client
 	for rows.Next() {
-		var c Client
+		var (
+			c                    Client
+			startIDs, endIDs     []int64
+			startTimes, endTimes []int64
+		)
 		if err := rows.Scan(
 			&c.TenantID, &c.ID, &c.Requests, &c.RatePerMinute, &c.DistinctPaths, &c.ErrorRatio, &c.RefererRatio,
 			&c.GapCV, &c.SequentialRatio, &c.HeaderShare, &c.TLSShare, &c.RuleHits, &c.QuietAllows,
-			&c.FirstID, &c.LastID, &c.FirstMS, &c.LastMS,
+			&startIDs, &endIDs, &startTimes, &endTimes,
 		); err != nil {
 			return nil, fmt.Errorf("feature row: %w", err)
+		}
+		for i := range startIDs {
+			c.Runs = append(c.Runs, Run{StartID: startIDs[i], EndID: endIDs[i], StartMS: startTimes[i], EndMS: endTimes[i]})
 		}
 		out = append(out, c)
 	}
