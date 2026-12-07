@@ -35,6 +35,7 @@ go build -trimpath -o "$BIN/" ./cmd/demo-api ./cmd/tarpit-proxy ./cmd/tarpit-sim
 
 taskset -c "$LOAD_CPUS" redis-server --port 6391 --save '' --appendonly no >/dev/null &
 pids+=($!)
+redis_pid=$!
 DEMO_LISTEN_ADDR=127.0.0.1:8011 taskset -c "$LOAD_CPUS" "$BIN/demo-api" >/dev/null 2>&1 &
 pids+=($!)
 cpus=$(( $(tr ',' '\n' <<<"$PROXY_CPUS" | wc -l) ))
@@ -78,6 +79,11 @@ echo "proxy on cores $PROXY_CPUS, load and upstream on cores $LOAD_CPUS, $DURATI
 echo
 echo "Throughput, $CONCURRENCY concurrent workers:"
 paths
+# Redis frozen mid flight: calls hang instead of failing fast. The proxy
+# fails open, and its breaker stops waiting on Redis after a few calls.
+kill -STOP "$redis_pid"
+load "proxy, allowed, Redis frozen" -url http://127.0.0.1:8091/api/products/7 "${browser[@]}"
+kill -CONT "$redis_pid"
 # One worker at a time shows what the proxy adds to a single request,
 # without any queueing behind other requests.
 echo

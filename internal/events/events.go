@@ -8,7 +8,6 @@ package events
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 )
 
@@ -33,15 +32,6 @@ type Event struct {
 	Status        int       `json:"status"`
 	BytesOut      int64     `json:"bytes_out"`
 	DurationMS    float64   `json:"duration_ms"`
-}
-
-// MarshalJSON writes the time in a form ClickHouse reads directly.
-func (e Event) MarshalJSON() ([]byte, error) {
-	type plain Event
-	return json.Marshal(struct {
-		plain
-		Time string `json:"ts"`
-	}{plain(e), e.Time.UTC().Format("2006-01-02 15:04:05.000")})
 }
 
 // Sink receives events. Emit must never block.
