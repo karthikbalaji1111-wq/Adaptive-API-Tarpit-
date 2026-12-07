@@ -222,7 +222,10 @@ func TestSwarmCannotMakePeopleLookOdd(t *testing.T) {
 	r := rand.New(rand.NewPCG(7, 1))
 	var clients []Client
 	for i := range 200 {
+		// Each address carries the crawl on from where the last one stopped.
+		first := int64(i*5 + 1)
 		clients = append(clients, Client{
+			FirstID: first, LastID: first + 4, FirstMS: int64(i) * 4000, LastMS: int64(i)*4000 + 3000,
 			TenantID: "acme", ID: fmt.Sprintf("swarm%d", i),
 			Requests:        uint64(3 + r.IntN(6)),
 			RatePerMinute:   0.3 + r.Float64()*0.5,
@@ -270,9 +273,19 @@ func TestSwarmCannotMakePeopleLookOdd(t *testing.T) {
 				t.Fatalf("%s scored %.1f; people must stay under 50 (reasons %v)", res.ClientID, res.Score, res.Reasons)
 			case strings.HasPrefix(res.ClientID, "stealth") && res.Score < 90:
 				t.Fatalf("%s scored %.1f; a steady sequential crawler should be over 90 (reasons %v)", res.ClientID, res.Score, res.Reasons)
-			case strings.HasPrefix(res.ClientID, "swarm") && res.Score < 70:
-				t.Fatalf("%s scored %.1f; a swarm address walking ids in order should be over 70 (reasons %v)", res.ClientID, res.Score, res.Reasons)
+			case strings.HasPrefix(res.ClientID, "swarm") && res.Score < 90:
+				t.Fatalf("%s scored %.1f; a swarm address carrying on another's crawl should be over 90 (reasons %v)", res.ClientID, res.Score, res.Reasons)
 			}
 		}
+	}
+}
+
+func TestOldModelsGainNewWeights(t *testing.T) {
+	var m Model
+	if err := m.UnmarshalBinary([]byte(`{"weights":[2,2,2,2,2,2,2,2],"bias":-5,"trained":7}`)); err != nil {
+		t.Fatal(err)
+	}
+	if m.Weights[0] != 2 || m.Weights[FeatHandoff] != anomalyWeights[FeatHandoff] || m.Bias != -5 || m.Trained != 7 {
+		t.Fatalf("model = %+v", m)
 	}
 }

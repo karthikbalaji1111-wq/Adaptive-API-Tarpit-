@@ -157,6 +157,14 @@ func TestWarehouseFeatures(t *testing.T) {
 				fmt.Sprintf("/api/products/%d", (p*7+i*13)%40+1), chrome, "common", "shapeB", true, "allow", "", float32(0), uint16(200))
 		}
 	}
+	// A botnet: three addresses, each asking for four ids in order and
+	// handing the crawl to the next.
+	for b := 0; b < 3; b++ {
+		for i := 0; i < 4; i++ {
+			_ = batch.Append(now.Add(time.Duration(b*2000+i*400)*time.Millisecond), "shop", fmt.Sprintf("bot%d", b),
+				fmt.Sprintf("/api/products/%d", 100+b*4+i), chrome, "common", "shapeB", false, "allow", "", float32(0), uint16(200))
+		}
+	}
 	if err := batch.Send(); err != nil {
 		t.Fatal(err)
 	}
@@ -165,17 +173,22 @@ func TestWarehouseFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(clients) != 11 {
+	if len(clients) != 14 {
 		t.Fatalf("got %d clients", len(clients))
 	}
-	var crawler, person Client
+	var crawler, person, bot1 Client
 	for _, c := range clients {
 		switch c.ID {
 		case "crawler":
 			crawler = c
 		case "person0":
 			person = c
+		case "bot1":
+			bot1 = c
 		}
+	}
+	if bot1.FirstID != 104 || bot1.LastID != 107 || bot1.LastMS-bot1.FirstMS != 1200 {
+		t.Fatalf("bot1 ids and times wrong: %+v", bot1)
 	}
 	if crawler.TenantID != "shop" {
 		t.Fatalf("crawler tenant = %q", crawler.TenantID)
@@ -195,7 +208,7 @@ func TestWarehouseFeatures(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n uint64
-	if err := w.conn.QueryRow(ctx, "SELECT count() FROM client_scores").Scan(&n); err != nil || n != 11 {
+	if err := w.conn.QueryRow(ctx, "SELECT count() FROM client_scores").Scan(&n); err != nil || n != 14 {
 		t.Fatalf("saved %d scores, %v", n, err)
 	}
 }

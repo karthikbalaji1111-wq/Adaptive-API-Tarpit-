@@ -48,8 +48,10 @@ func (s *Scorer) Score(clients []Client) []Result {
 		return nil
 	}
 	vs := make([]Vector, len(clients))
+	chains := handoffChains(clients)
 	for i := range clients {
 		vs[i] = clients[i].Vector()
+		vs[i][FeatHandoff] = chains[i]
 	}
 	global := NewBaseline(reference(clients, vs, func(*Client) bool { return true }))
 	// Each API has its own idea of normal: a search API sees far more

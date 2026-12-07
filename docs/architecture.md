@@ -76,11 +76,16 @@ through its Kafka engine and a materialized view, so there is no ingest
 service to run. The events table is ordered by tenant, client and time,
 partitioned by day, and expires after a set number of days.
 
-Each round, the scorer runs one query that works out eight features per
+Each round, the scorer runs one query that works out the features for each
 client over the last ten minutes: request rate, how widely it spreads
 over pages, error ratio, how rarely it sends a Referer, how regular its
 timing is, whether it walks ids in order, how rare its header set is, and
-whether its TLS handshake fits the browser it claims to be.
+whether its TLS handshake fits the browser it claims to be. The query also
+returns each client's first and last product id and when it asked for
+them. From those the scorer links any client that carries on exactly where
+another one stopped, a moment later, and scores each client by the length
+of the chain it is part of. That is how a botnet rotating through many
+addresses shows up even though each address is quiet on its own.
 
 Two opinions are combined into the score. The first is how unusual a
 client is next to the current population, measured against the median

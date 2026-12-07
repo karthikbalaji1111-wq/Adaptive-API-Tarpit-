@@ -30,6 +30,7 @@ var minSpread = Vector{
 	FeatSequential:   0.05,
 	FeatHeaderRarity: 0.05,
 	FeatTLSMismatch:  0.05,
+	FeatHandoff:      0.05,
 }
 
 // logScale puts request rate on a log scale before it is compared.
@@ -95,6 +96,7 @@ var anomalyWeights = Vector{
 	FeatSequential:   0.9,
 	FeatHeaderRarity: 0.5,
 	FeatTLSMismatch:  1.0,
+	FeatHandoff:      1.0,
 }
 
 // anomalyOffset sets how unusual a client must be before its score climbs.
@@ -207,8 +209,23 @@ func (m *Model) Train(examples []Example, cfg TrainConfig) {
 // MarshalBinary lets the model be saved, so a restart keeps what it learned.
 func (m *Model) MarshalBinary() ([]byte, error) { return json.Marshal(m) }
 
-// UnmarshalBinary restores a saved model.
-func (m *Model) UnmarshalBinary(b []byte) error { return json.Unmarshal(b, m) }
+// UnmarshalBinary restores a saved model. A model saved before a feature
+// was added has fewer weights; the new ones start from the anomaly
+// weights, as they would in a fresh model.
+func (m *Model) UnmarshalBinary(b []byte) error {
+	var raw struct {
+		Weights []float64 `json:"weights"`
+		Bias    float64   `json:"bias"`
+		Trained int       `json:"trained"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	m.Weights = anomalyWeights
+	copy(m.Weights[:], raw.Weights)
+	m.Bias, m.Trained = raw.Bias, raw.Trained
+	return nil
+}
 
 // Reasons returns plain descriptions of the features that added the most
 // to a score, largest first, ignoring ones that barely mattered.

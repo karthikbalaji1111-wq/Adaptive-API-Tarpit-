@@ -24,6 +24,7 @@ const (
 	FeatSequential
 	FeatHeaderRarity
 	FeatTLSMismatch
+	FeatHandoff
 	numFeatures
 )
 
@@ -42,6 +43,7 @@ var featureInfo = [numFeatures]struct {
 	FeatSequential:   {"sequential", "walks through ids in order"},
 	FeatHeaderRarity: {"header_rarity", "sends a header set that few other clients use"},
 	FeatTLSMismatch:  {"tls_mismatch", "TLS handshake does not match its claimed browser"},
+	FeatHandoff:      {"handoff", "picks up a crawl where other addresses left off, like a botnet rotating exits"},
 }
 
 // FeatureNames lists the features in vector order.
@@ -71,6 +73,12 @@ type Client struct {
 	SequentialRatio float64 // share of requests for the id right after the last
 	HeaderShare     float64 // share of the tenant's clients using the same header set
 	TLSShare        float64 // share of same-browser clients with this TLS hash; -1 if unknown
+
+	// The first and last product ids the client asked for, and when, in
+	// unix milliseconds. Zero when it asked for none. They let the scorer
+	// see one crawl being passed from address to address.
+	FirstID, LastID int64
+	FirstMS, LastMS int64
 
 	// Label hints from the proxy's own rules.
 	RuleHits    uint64 // requests stopped or fooled by rules that do not use the score

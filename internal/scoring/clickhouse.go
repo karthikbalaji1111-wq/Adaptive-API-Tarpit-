@@ -174,6 +174,11 @@ per_client AS (
 			sqrt(arrayAvg(arrayMap(g -> pow(g - arrayAvg(gaps), 2), gaps))) / arrayAvg(gaps),
 			0) AS gap_cv,
 		arrayMap(x -> toInt64OrZero(extract(x.2, '/(\\d+)/?$')), ordered) AS ids,
+		arrayFilter(x -> x.2 > 0, arrayZip(arrayMap(x -> x.1, ordered), ids)) AS id_reqs,
+		if(length(id_reqs) > 0, id_reqs[1].2, 0) AS first_id,
+		if(length(id_reqs) > 0, id_reqs[1].1, 0) AS first_ms,
+		if(length(id_reqs) > 0, id_reqs[-1].2, 0) AS last_id,
+		if(length(id_reqs) > 0, id_reqs[-1].1, 0) AS last_ms,
 		if(length(ids) >= 2,
 			countEqual(arrayPopFront(arrayDifference(ids)), 1) / (length(ids) - 1),
 			0) AS sequential,
@@ -191,7 +196,8 @@ SELECT
 	p.gap_cv, p.sequential,
 	s.clients / t.clients AS header_share,
 	if(p.tls_hash = '', -1, tls.share) AS tls_share,
-	p.rule_hits, p.quiet
+	p.rule_hits, p.quiet,
+	p.first_id, p.last_id, p.first_ms, p.last_ms
 FROM per_client AS p
 JOIN total AS t ON t.tenant_id = p.tenant_id
 LEFT JOIN shapes AS s ON s.tenant_id = p.tenant_id AND s.header_shape = p.shape
@@ -218,6 +224,7 @@ func (w *Warehouse) RecentClients(ctx context.Context, window time.Duration, min
 		if err := rows.Scan(
 			&c.TenantID, &c.ID, &c.Requests, &c.RatePerMinute, &c.DistinctPaths, &c.ErrorRatio, &c.RefererRatio,
 			&c.GapCV, &c.SequentialRatio, &c.HeaderShare, &c.TLSShare, &c.RuleHits, &c.QuietAllows,
+			&c.FirstID, &c.LastID, &c.FirstMS, &c.LastMS,
 		); err != nil {
 			return nil, fmt.Errorf("feature row: %w", err)
 		}
