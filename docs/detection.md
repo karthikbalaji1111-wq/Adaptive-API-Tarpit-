@@ -34,14 +34,15 @@ The proxy never tells a client what it decided, so the simulator measures
 what a client can see: how often it was refused, how often an answer took
 more than two seconds, and how much of the data it got back was fake.
 Real data is read straight from the upstream before the run, so every
-record can be checked. After the run it also asks the control plane how
-many of each kind's addresses the scorer rated 50 or more.
+record can be checked. After the run it waits for the scorer's last round
+and asks the control plane which addresses were rated 50 or more, so it
+can also report what was spotted, not only what was served.
 
 CI runs it for three minutes against the Docker stack on every push. It
 fails if any person is refused, slowed or fed fake data, if more than one
-person in twenty is flagged, or if declared scrapers, stealth crawlers,
-headless browsers or AI agents get real data. Run it locally with make
-simulate.
+person in twenty is flagged, if fewer than four in five botnet addresses
+are flagged, or if declared scrapers, stealth crawlers, headless browsers
+or AI agents get real data. Run it locally with make simulate.
 
 ## Latest results
 
@@ -49,20 +50,33 @@ From a four minute run of make simulate on four cores, including the
 first minute or two when the scorer has little history to go on:
 
     kind          requests   refused   slowed   fake records   flagged
-    people           1,606        0%       0%             0%   0 of 20
-    scrapers        14,490        0%       0%           100%     3 of 3
-    stealth          3,000        0%       0%           100%     3 of 3
-    botnet             109        0%       0%            15%   7 of 19
+    people           1,606        0%       0%             0%    0 of 20
+    scrapers        14,521        0%       0%           100%     3 of 3
+    stealth          3,003        0%       0%           100%     3 of 3
+    botnet             109        0%       0%            15%   18 of 19
     headless           629        0%       0%           100%     2 of 2
-    impersonator       235        0%     0.9%             4%   3 of 52
+    impersonator       235        0%     2.1%             3%   43 of 52
     agents             950        0%       0%           100%     2 of 2
 
-People came through untouched. Every bot that claims a browser it cannot
-back up was fed fake data from its first request. The botnet's addresses
-leave out Chrome's client hints, so each of its requests is held for a
-second and a half; it made 109 requests in four minutes against 301
-before, and its crawl moved at a third of the speed. The impersonator is
-the one that mostly gets through, see Known limits.
+People came through untouched and none was flagged. Declared scrapers
+were caught by rules on their first request and fed fake data throughout.
+So was every bot that claims a browser it cannot back up: stealth
+crawlers, headless browsers and AI agents. Nobody was refused, because
+the default policy prefers to waste a bot's time and poison its data
+rather than tell it to switch addresses.
+
+The botnet's addresses leave out Chrome's client hints, so each of its
+requests is held for a second and a half. It made 109 requests in four
+minutes against 303 before, so its crawl moved at about a third of the
+speed, and nearly every address was spotted. Only 15% of its records were
+fake, which is the nature of a rotating botnet: an address is usually
+rated after it has moved on, and the rating only bites when it comes
+back. Scores last for fifteen minutes, so in a longer crawl the share of
+poisoned data rises as addresses return.
+
+The impersonator is the one that mostly gets through. Most of its
+addresses were spotted after the fact, but it got real data 97% of the
+time; see Known limits.
 
 ## Disguised browsers
 
@@ -111,13 +125,13 @@ Before these changes, measured with the same simulator against the
 previous release:
 
     kind          requests   refused   slowed   fake records   flagged
-    people           1,606        0%       0%             0%   0 of 20
-    scrapers        14,469        0%       0%           100%     3 of 3
-    stealth            493        0%       3%            60%     3 of 3
-    botnet             301        0%       0%             9%   8 of 52
+    people           1,606        0%       0%             0%    0 of 20
+    scrapers        14,502        0%       0%           100%     3 of 3
+    stealth            492        0%       3%            60%     3 of 3
+    botnet             303        0%       0%             9%   52 of 52
     headless           464        0%     3.9%            28%     2 of 2
-    impersonator       234        0%       0%             6%   4 of 52
-    agents             781      8.6%     5.4%             0%     2 of 2
+    impersonator       234        0%       0%             6%   40 of 52
+    agents             774      8.3%     5.6%             0%     2 of 2
 
 The scorer did notice the headless browsers and the agents, but only
 after a minute or two of history, and their scores rarely reached the
@@ -186,9 +200,11 @@ three or more ids fixed both: 37 of 37 addresses flagged, and no person.
 A bot that copies a browser perfectly, as TLS impersonation libraries
 now do, passes every consistency check. If it also crawls in a random
 order from a large pool of addresses, with only a few requests from
-each, it leaves too little behind on any one address, and in a four
-minute run the scorer flagged only 3 of its 52 addresses. Catching it
-needs looking across addresses at once: many addresses with one exact
+each, it leaves too little behind on any one address while it is
+there. The scorer does rate most of those addresses as bots, but usually
+after they have moved on, so the impersonator still got real data 97% of
+the time. Catching it while it crawls needs looking across addresses at
+once: many addresses with one exact
 fingerprint that together cover far more of the catalog than people do.
 That is the next thing to build. HTTP/2 fingerprints (the SETTINGS and
 header order a client sends) would also help, but Go's HTTP server does
