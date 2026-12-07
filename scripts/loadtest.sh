@@ -22,6 +22,7 @@ CONCURRENCY=${CONCURRENCY:-64}
 PROXY_CPUS=${PROXY_CPUS:-0,1}
 LOAD_CPUS=${LOAD_CPUS:-2,3}
 BIN=$(mktemp -d)
+ADMIN_TOKEN=loadtest-admin-token-0123456789
 pids=()
 cleanup() {
 	for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
@@ -46,6 +47,7 @@ GOMAXPROCS=$cpus \
 	TARPIT_TRUSTED_PROXIES=127.0.0.1/32 \
 	TARPIT_DECEPTION_SECRET=loadtest-deception-secret-0123456789abcdef \
 	TARPIT_LOG_LEVEL=error \
+	TARPIT_ADMIN_API_TOKEN=$ADMIN_TOKEN \
 	taskset -c "$PROXY_CPUS" "$BIN/tarpit-proxy" >/dev/null 2>&1 &
 pids+=($!)
 proxy_pid=$!
@@ -84,18 +86,44 @@ CONCURRENCY=1 paths
 
 # The tarpit holds connections open on purpose, so throughput means
 # nothing there. What matters is what each held connection costs. One
-# client floods until the burst rule holds every request it sends.
+# client floods until the burst rule holds every request it sends. The
+# cost is read twice, with 1,000 and then 3,000 held, and the difference
+# is divided by the extra 2,000. That leaves out one time costs such as
+# warming the Redis and upstream connection pools.
 echo
-rss() { awk '/^VmRSS/{print $2}' "/proc/$proxy_pid/status"; }
-before=$(rss)
-taskset -c "$LOAD_CPUS" "$BIN/tarpit-sim" load -c 2000 -duration 15s -warmup 0s \
-	-url http://127.0.0.1:8091/api/products/7 "${browser[@]}" >/dev/null &
-flood=$!
+echo "Tarpit, cost of each held connection:"
+upstream_conns() {
+	# Each open upstream connection has one write loop goroutine.
+	curl -s -H "Authorization: Bearer $ADMIN_TOKEN" "127.0.0.1:9191/debug/pprof/goroutine?debug=1" |
+		awk '/^[0-9]+ @/ {n = $1} /persistConn\).writeLoop/ {s += n} END {print s + 0}'
+}
+sample() {
+	# Collect garbage first, so the numbers show memory in use.
+	curl -sf -o /dev/null -H "Authorization: Bearer $ADMIN_TOKEN" "127.0.0.1:9191/debug/pprof/heap?gc=1"
+	local m
+	m=$(curl -s 127.0.0.1:9191/metrics)
+	held=$(awk '/^tarpit_tarpit_active /{print int($2)}' <<<"$m")
+	goheap=$(awk '/^go_memstats_(heap_inuse|stack_inuse)_bytes /{s += $2} END {print int(s / 1024)}' <<<"$m")
+	rss=$(awk '/^VmRSS/{print $2}' "/proc/$proxy_pid/status")
+	conns=$(upstream_conns)
+}
+floods=()
+flood() {
+	taskset -c "$LOAD_CPUS" "$BIN/tarpit-sim" load -c "$1" -duration "$2" -warmup 0s \
+		-url http://127.0.0.1:8091/api/products/7 "${browser[@]}" >/dev/null &
+	floods+=($!)
+}
+flood 1000 30s
 sleep 12
-held=$(curl -s 127.0.0.1:9191/metrics | awk '/^tarpit_tarpit_active /{print $2}')
-after=$(rss)
-wait "$flood" || true
-echo "tarpit: ${held:-0} connections held, proxy memory grew by $(( (after - before) / 1024 )) MiB"
-if [ "${held:-0}" -gt 0 ]; then
-	echo "about $(( (after - before) / ${held%.*} )) KiB per held connection"
+sample
+held1=$held goheap1=$goheap rss1=$rss
+echo "  $held1 held: Go heap and stacks $((goheap1 / 1024)) MiB, RSS $((rss1 / 1024)) MiB, $conns upstream connections open"
+flood 2000 18s
+sleep 12
+sample
+echo "  $held held: Go heap and stacks $((goheap / 1024)) MiB, RSS $((rss / 1024)) MiB, $conns upstream connections open"
+extra=$((held - held1))
+if [ "$extra" -gt 0 ]; then
+	echo "  each extra held connection: about $(((goheap - goheap1) / extra)) KiB of Go heap and stacks, $(((rss - rss1) / extra)) KiB of RSS"
 fi
+wait "${floods[@]}" || true

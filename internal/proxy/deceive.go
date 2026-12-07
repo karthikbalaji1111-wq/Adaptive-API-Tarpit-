@@ -36,9 +36,20 @@ func withDeceive(ctx context.Context, info deceiveInfo) context.Context {
 // hand the real data to the client we are trying to fool.
 var errDropped = errors.New("response withheld from deceived client")
 
-// modifyResponse rewrites upstream answers for deceived clients. Other
-// responses pass through untouched.
+// modifyResponse rewrites upstream answers for deceived clients, then
+// trims answers that are held for the tarpit. Other responses pass
+// through untouched.
 func (p *Proxy) modifyResponse(resp *http.Response) error {
+	if err := p.deceive(resp); err != nil {
+		return err
+	}
+	capHeldBody(resp)
+	return nil
+}
+
+// deceive replaces the body with fake data when the request was marked
+// for deception.
+func (p *Proxy) deceive(resp *http.Response) error {
 	info, ok := resp.Request.Context().Value(deceiveKey{}).(deceiveInfo)
 	if !ok {
 		return nil
