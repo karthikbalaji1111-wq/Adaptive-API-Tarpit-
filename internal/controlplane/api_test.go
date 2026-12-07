@@ -223,6 +223,45 @@ func TestLoginFailuresAreLimited(t *testing.T) {
 	}
 }
 
+func TestLoginLimitHoldsUnderConcurrentAttempts(t *testing.T) {
+	e := newEnv(t, nil)
+	anon := e.bearer("")
+	var mu sync.Mutex
+	counts := map[int]int{}
+	var wg sync.WaitGroup
+	for range 40 {
+		wg.Go(func() {
+			r := anon.call("POST", "/v1/auth/login", map[string]string{"email": rootEmail, "password": "wrong password!!"})
+			mu.Lock()
+			counts[r.status]++
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	// Only the first ten may be checked; the rest must be refused.
+	if counts[http.StatusUnauthorized] != 10 || counts[http.StatusTooManyRequests] != 30 {
+		t.Fatalf("answers = %v", counts)
+	}
+}
+
+func TestLoginLimiterRefundsSuccess(t *testing.T) {
+	l := newLoginLimiter(2, time.Minute)
+	if l.take("ip:a", "user:x") != 0 || l.take("ip:a", "user:y") != 0 {
+		t.Fatal("first two attempts should pass")
+	}
+	l.refund("ip:a")
+	if l.take("ip:a", "user:z") != 0 {
+		t.Fatal("a refunded attempt should free a slot")
+	}
+	if l.take("ip:a", "user:w") == 0 {
+		t.Fatal("third counted attempt should wait")
+	}
+	// A refused attempt counts against nothing.
+	if l.seen["user:w"] != nil {
+		t.Fatal("refused attempt was counted")
+	}
+}
+
 func TestRolesAndKeys(t *testing.T) {
 	e := newEnv(t, nil)
 	admin := e.bearer(adminToken)

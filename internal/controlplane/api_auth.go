@@ -31,7 +31,10 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	}
 	email, _ := NormalizeEmail(in.Email)
 	ipKey, userKey := "ip:"+a.cfg.ClientIP(r), "user:"+email
-	if wait := max(a.limiter.blocked(ipKey), a.limiter.blocked(userKey)); wait > 0 {
+	// The attempt is counted before the password is checked. Checking
+	// first would let many requests sent at once all get through before
+	// any of their failures were counted.
+	if wait := a.limiter.take(ipKey, userKey); wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeError(w, http.StatusTooManyRequests, "too many failed sign in attempts, try again later")
 		return
@@ -47,13 +50,13 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		hash = dummyHash
 	}
 	if !CheckPassword(hash, in.Password) || err != nil || u.Disabled {
-		a.limiter.fail(ipKey)
-		a.limiter.fail(userKey)
 		_ = a.db.Audit(r.Context(), "", email, "auth.login_failed", email, map[string]any{"ip": a.cfg.ClientIP(r)})
 		writeError(w, http.StatusUnauthorized, "wrong email or password")
 		return
 	}
+	// Only failures count, so give back what this attempt took.
 	a.limiter.reset(userKey)
+	a.limiter.refund(ipKey)
 
 	s, err := a.startSession(w, r, u.ID)
 	if err != nil {
@@ -203,29 +206,23 @@ func newLoginLimiter(limit int, window time.Duration) *loginLimiter {
 	return &loginLimiter{limit: limit, window: window, seen: map[string]*attempts{}, now: time.Now}
 }
 
-// blocked returns how long key must wait, or zero.
-func (l *loginLimiter) blocked(key string) time.Duration {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	a, ok := l.seen[key]
-	if !ok {
-		return 0
-	}
-	now := l.now()
-	if now.After(a.until) {
-		delete(l.seen, key)
-		return 0
-	}
-	if a.count >= l.limit {
-		return a.until.Sub(now)
-	}
-	return 0
-}
-
-func (l *loginLimiter) fail(key string) {
+// take counts one attempt against every key and returns zero, or, when
+// any key has used up its attempts, counts nothing and returns how long
+// to wait. Checking and counting happen under one lock, so attempts sent
+// at the same moment cannot slip past the limit together.
+func (l *loginLimiter) take(keys ...string) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+	var wait time.Duration
+	for _, k := range keys {
+		if a, ok := l.seen[k]; ok && !now.After(a.until) && a.count >= l.limit {
+			wait = max(wait, a.until.Sub(now))
+		}
+	}
+	if wait > 0 {
+		return wait
+	}
 	// Keep memory bounded under a flood of distinct keys by dropping
 	// entries that have run out.
 	if len(l.seen) > 100_000 {
@@ -235,12 +232,24 @@ func (l *loginLimiter) fail(key string) {
 			}
 		}
 	}
-	a, ok := l.seen[key]
-	if !ok || now.After(a.until) {
-		a = &attempts{until: now.Add(l.window)}
-		l.seen[key] = a
+	for _, k := range keys {
+		a, ok := l.seen[k]
+		if !ok || now.After(a.until) {
+			a = &attempts{until: now.Add(l.window)}
+			l.seen[k] = a
+		}
+		a.count++
 	}
-	a.count++
+	return 0
+}
+
+// refund gives back one attempt, for one that turned out to succeed.
+func (l *loginLimiter) refund(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if a, ok := l.seen[key]; ok && a.count > 0 {
+		a.count--
+	}
 }
 
 func (l *loginLimiter) reset(key string) {
