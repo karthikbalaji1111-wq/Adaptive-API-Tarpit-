@@ -196,3 +196,16 @@ func TestJudgeCountsFlaggedAddresses(t *testing.T) {
 		t.Fatal("a refused read should fail")
 	}
 }
+
+func TestClientsNeverShareAnAddress(t *testing.T) {
+	seen := map[string]Kind{}
+	for _, kind := range Kinds {
+		for n := range 50 {
+			a := newAgent(Config{Seed: 1}, kind, n, nil, newReport())
+			if other, dup := seen[a.ip]; dup {
+				t.Fatalf("%s %d has the same address as a %s", kind, n, other)
+			}
+			seen[a.ip] = kind
+		}
+	}
+}

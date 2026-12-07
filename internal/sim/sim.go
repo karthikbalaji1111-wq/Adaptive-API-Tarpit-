@@ -2,8 +2,10 @@
 // each kind of client was treated, from the client's own point of view.
 //
 // It plays several kinds of clients at once: people browsing, a scraper
-// that admits what it is, a stealth crawler that looks like a browser, and
-// a botnet that spreads a crawl over many addresses. Because the proxy
+// that admits what it is, a stealth crawler that looks like a browser, a
+// botnet that spreads a crawl over many addresses, a headless browser, a
+// TLS impersonator that copies Chrome exactly, and an AI agent fetching
+// pages for a language model. Because the proxy
 // never tells a client what it decided, the report measures what a client
 // can actually observe: refusals, slow answers, and whether the data it
 // got back was real. Real data is known by reading the catalog straight
@@ -30,14 +32,17 @@ type Kind string
 
 // The kinds of client the simulator plays.
 const (
-	Human   Kind = "human"
-	Scraper Kind = "scraper"
-	Stealth Kind = "stealth"
-	Botnet  Kind = "botnet"
+	Human        Kind = "human"
+	Scraper      Kind = "scraper"
+	Stealth      Kind = "stealth"
+	Botnet       Kind = "botnet"
+	Headless     Kind = "headless"
+	Impersonator Kind = "impersonator"
+	Agent        Kind = "agent"
 )
 
 // Kinds lists every kind in report order.
-var Kinds = []Kind{Human, Scraper, Stealth, Botnet}
+var Kinds = []Kind{Human, Scraper, Stealth, Botnet, Headless, Impersonator, Agent}
 
 // Config describes one simulation run.
 type Config struct {
@@ -55,6 +60,11 @@ type Config struct {
 	// addresses travel in X-Forwarded-For, so the proxy must trust the
 	// simulator's address as a load balancer for them to count.
 	BotnetSize int
+
+	// JA4Header, when set, is the header each client's TLS fingerprint is
+	// sent in, the way a TLS-terminating edge passes it on. Every request
+	// also says it arrived over HTTPS, as it would behind such an edge.
+	JA4Header string
 
 	// Seed makes runs repeatable.
 	Seed uint64
@@ -123,13 +133,16 @@ func Run(ctx context.Context, cfg Config, truth Truth) *Report {
 		}
 	}
 	start(Human, cfg.Counts[Human], func(ctx context.Context, a *agent) { a.browse(ctx, ids) })
-	start(Scraper, cfg.Counts[Scraper], func(ctx context.Context, a *agent) { a.crawl(ctx, ids, 50*time.Millisecond, true) })
-	start(Stealth, cfg.Counts[Stealth], func(ctx context.Context, a *agent) { a.crawl(ctx, ids, 250*time.Millisecond, false) })
+	start(Scraper, cfg.Counts[Scraper], func(ctx context.Context, a *agent) { a.crawl(ctx, ids, 50*time.Millisecond) })
+	start(Stealth, cfg.Counts[Stealth], func(ctx context.Context, a *agent) { a.crawl(ctx, ids, 250*time.Millisecond) })
 	if n := cfg.Counts[Botnet]; n > 0 {
 		// The botnet is one crawl split across many addresses, each of
 		// which only sends a handful of requests.
 		start(Botnet, n, func(ctx context.Context, a *agent) { a.swarm(ctx, ids, max(cfg.BotnetSize, 1)) })
 	}
+	start(Headless, cfg.Counts[Headless], func(ctx context.Context, a *agent) { a.click(ctx, ids) })
+	start(Impersonator, cfg.Counts[Impersonator], func(ctx context.Context, a *agent) { a.scatter(ctx, ids, max(cfg.BotnetSize, 1)) })
+	start(Agent, cfg.Counts[Agent], func(ctx context.Context, a *agent) { a.fetchForModel(ctx, ids) })
 	wg.Wait()
 	rep.finish()
 	return rep
@@ -152,18 +165,16 @@ type agent struct {
 	rng    *rand.Rand
 	truth  Truth
 	rep    *Report
-	ua     string
+	prof   profile
 	ip     string
 }
 
-var browserUAs = []string{
-	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
-	"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
-	"Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
-}
-
 func newAgent(cfg Config, kind Kind, n int, truth Truth, rep *Report) *agent {
-	rng := rand.New(rand.NewPCG(cfg.Seed, uint64(n)*31+uint64(len(kind)))) //nolint:gosec // simulated behaviour, not security
+	// Each client gets its own random stream. Keying it by the length of
+	// the kind's name once gave scrapers and stealth crawlers the same
+	// seed, and so the same address, which blurred who was flagged.
+	stream := uint64(kindIndex(kind)+1)<<32 | uint64(n) //nolint:gosec // n is a small client number
+	rng := rand.New(rand.NewPCG(cfg.Seed, stream))      //nolint:gosec // simulated behaviour, not security
 	a := &agent{
 		kind:   kind,
 		cfg:    cfg,
@@ -171,20 +182,41 @@ func newAgent(cfg Config, kind Kind, n int, truth Truth, rep *Report) *agent {
 		rng:    rng,
 		truth:  truth,
 		rep:    rep,
-		ua:     browserUAs[rng.IntN(len(browserUAs))],
-		ip:     randomIP(rng),
+		ip:     ownIP(kind, n),
 	}
-	if kind == Scraper {
-		a.ua = "python-requests/2.32.3"
-	}
+	a.prof = profileFor(kind, rng)
 	return a
 }
 
-func randomIP(rng *rand.Rand) string {
-	// 198.18.0.0/15 is set aside for benchmarks, so nothing real is named.
+// Addresses come from 198.18.0.0/15, which is set aside for benchmarks,
+// so nothing real is named. Each kind gets its own block of 8192, so two
+// kinds never share an address and a flagged address always belongs to
+// one kind. A client's own address is its number in the block; rotating
+// pools draw from the top half.
+const kindBlock = 8192
+
+func ownIP(kind Kind, n int) string {
+	return blockIP(kind, uint32(n)%(kindBlock/2)) //nolint:gosec // n is a small client number
+}
+
+func poolIP(kind Kind, rng *rand.Rand) string {
+	return blockIP(kind, kindBlock/2+rng.Uint32N(kindBlock/2))
+}
+
+func blockIP(kind Kind, offset uint32) string {
 	var b [4]byte
-	binary.BigEndian.PutUint32(b[:], 0xC6120000+rng.Uint32N(1<<17))
+	binary.BigEndian.PutUint32(b[:], 0xC6120000+kindIndex(kind)*kindBlock+offset)
 	return netip.AddrFrom4(b).String()
+}
+
+// kindIndex is the kind's place in Kinds.
+func kindIndex(kind Kind) uint32 {
+	for i, k := range Kinds {
+		if k == kind {
+			return uint32(i)
+		}
+	}
+	return uint32(len(Kinds)) //nolint:gosec // Kinds has a handful of entries
 }
 
 // browse acts like a person: short sessions on a few pages, with a
@@ -201,25 +233,24 @@ func (a *agent) browse(ctx context.Context, ids []int64) {
 		default:
 			path = fmt.Sprintf("/api/products/%d", ids[a.rng.IntN(len(ids))])
 		}
-		a.get(ctx, path, referer, true)
+		a.get(ctx, path, referer)
 		referer = "https://shop.example" + path
 		// Reading time: mostly a few seconds, sometimes much longer.
 		sleep(ctx, time.Duration(500+a.rng.ExpFloat64()*2500)*time.Millisecond)
 	}
 }
 
-// crawl walks every id in order at a steady pace. A declared scraper does
-// not pretend; a stealth crawler sends browser headers.
-func (a *agent) crawl(ctx context.Context, ids []int64, gap time.Duration, declared bool) {
+// crawl walks every id in order at a steady pace.
+func (a *agent) crawl(ctx context.Context, ids []int64, gap time.Duration) {
 	for ctx.Err() == nil {
 		for _, id := range ids {
 			if ctx.Err() != nil {
 				return
 			}
 			if id%20 == 1 {
-				a.get(ctx, fmt.Sprintf("/api/products?page=%d", id/20+1), "", !declared)
+				a.get(ctx, fmt.Sprintf("/api/products?page=%d", id/20+1), "")
 			}
-			a.get(ctx, fmt.Sprintf("/api/products/%d", id), "", !declared)
+			a.get(ctx, fmt.Sprintf("/api/products/%d", id), "")
 			sleep(ctx, gap)
 		}
 	}
@@ -230,20 +261,84 @@ func (a *agent) crawl(ctx context.Context, ids []int64, gap time.Duration, decla
 func (a *agent) swarm(ctx context.Context, ids []int64, size int) {
 	pool := make([]string, size)
 	for i := range pool {
-		pool[i] = randomIP(a.rng)
+		pool[i] = poolIP(a.kind, a.rng)
 	}
 	i := a.rng.IntN(len(ids))
 	for ctx.Err() == nil {
 		a.ip = pool[a.rng.IntN(len(pool))]
 		for range 3 + a.rng.IntN(5) {
-			a.get(ctx, fmt.Sprintf("/api/products/%d", ids[i%len(ids)]), "", true)
+			a.get(ctx, fmt.Sprintf("/api/products/%d", ids[i%len(ids)]), "")
 			i++
 			sleep(ctx, time.Duration(300+a.rng.IntN(700))*time.Millisecond)
 		}
 	}
 }
 
-func (a *agent) get(ctx context.Context, path, referer string, browserHeaders bool) {
+// click acts like a headless browser driven page by page: it opens a list
+// page, then each product on it in a random order, with the list page as
+// Referer, the way a script clicking through links would.
+func (a *agent) click(ctx context.Context, ids []int64) {
+	const perPage = 20
+	pages := (len(ids) + perPage - 1) / perPage
+	for ctx.Err() == nil {
+		for _, p := range a.rng.Perm(pages) {
+			if ctx.Err() != nil {
+				return
+			}
+			list := fmt.Sprintf("/api/products?page=%d", p+1)
+			a.get(ctx, list, "")
+			onPage := ids[p*perPage : min((p+1)*perPage, len(ids))]
+			for _, j := range a.rng.Perm(len(onPage)) {
+				if ctx.Err() != nil {
+					return
+				}
+				sleep(ctx, time.Duration(400+a.rng.IntN(800))*time.Millisecond)
+				a.get(ctx, fmt.Sprintf("/api/products/%d", onPage[j]), "https://shop.example"+list)
+			}
+		}
+	}
+}
+
+// scatter crawls in a random order from a rotating pool of addresses,
+// a few requests from each. With a perfect browser disguise and no order
+// to the ids, there is very little left for per-client features to see.
+func (a *agent) scatter(ctx context.Context, ids []int64, size int) {
+	pool := make([]string, size)
+	for i := range pool {
+		pool[i] = poolIP(a.kind, a.rng)
+	}
+	order := a.rng.Perm(len(ids))
+	i := 0
+	for ctx.Err() == nil {
+		a.ip = pool[a.rng.IntN(len(pool))]
+		for range 2 + a.rng.IntN(5) {
+			a.get(ctx, fmt.Sprintf("/api/products/%d", ids[order[i%len(order)]]), "")
+			i++
+			sleep(ctx, time.Duration(300+a.rng.IntN(1200))*time.Millisecond)
+		}
+	}
+}
+
+// fetchForModel acts like an AI agent gathering pages to answer a
+// question: list pages, searches and products in no particular order,
+// faster than a person reads, from one cloud address.
+func (a *agent) fetchForModel(ctx context.Context, ids []int64) {
+	for ctx.Err() == nil {
+		var path string
+		switch r := a.rng.Float64(); {
+		case r < 0.25:
+			path = fmt.Sprintf("/api/products?page=%d", 1+a.rng.IntN(max(len(ids)/20, 1)))
+		case r < 0.35:
+			path = "/api/search?q=" + []string{"laptop", "phone", "audio", "camera", "best", "cheap"}[a.rng.IntN(6)]
+		default:
+			path = fmt.Sprintf("/api/products/%d", ids[a.rng.IntN(len(ids))])
+		}
+		a.get(ctx, path, "")
+		sleep(ctx, time.Duration(200+a.rng.IntN(600))*time.Millisecond)
+	}
+}
+
+func (a *agent) get(ctx context.Context, path, referer string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.cfg.Target+path, nil)
 	if err != nil {
 		return
@@ -251,12 +346,14 @@ func (a *agent) get(ctx context.Context, path, referer string, browserHeaders bo
 	if a.cfg.Host != "" {
 		req.Host = a.cfg.Host
 	}
-	req.Header.Set("User-Agent", a.ua)
+	for k, v := range a.prof.headers {
+		req.Header[k] = v
+	}
+	req.Header.Set("User-Agent", a.prof.ua)
 	req.Header.Set("X-Forwarded-For", a.ip)
-	req.Header.Set("Accept", "application/json")
-	if browserHeaders {
-		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
-		req.Header.Set("Sec-Fetch-Mode", "cors")
+	if a.cfg.JA4Header != "" {
+		req.Header.Set(a.cfg.JA4Header, a.prof.ja4)
+		req.Header.Set("X-Forwarded-Proto", "https")
 	}
 	if referer != "" {
 		req.Header.Set("Referer", referer)
