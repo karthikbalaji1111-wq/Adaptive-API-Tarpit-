@@ -7,7 +7,9 @@
 #   DURATION   how long to play traffic (default 3m; the scorer needs a
 #              minute or two of history before risk rules start to bite)
 #   OUT        directory for report.txt and report.json (default sim-report)
-#   HUMANS, SCRAPERS, STEALTH, BOTNETS, BOTNET_SIZE   the client mix
+#   HUMANS, SCRAPERS, STEALTH, BOTNETS, BOTNET_SIZE,
+#   HEADLESS, IMPERSONATORS, AGENTS                    the client mix
+#   TARPIT_JA4_HEADER  header the simulated edge passes JA4 in (default X-JA4)
 #
 # Run it with: make simulate
 set -euo pipefail
@@ -21,6 +23,9 @@ OUT=${OUT:-sim-report}
 # The simulator gives every client its own address in X-Forwarded-For, so
 # the proxies must trust the Docker network the traffic arrives from.
 export TARPIT_TRUSTED_PROXIES=${TARPIT_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16}
+# The simulator plays a TLS-terminating edge too, passing each client's
+# JA4 fingerprint in this header and saying the client used HTTPS.
+export TARPIT_JA4_HEADER=${TARPIT_JA4_HEADER:-X-JA4}
 $COMPOSE up -d --build --wait --wait-timeout 300
 ./scripts/seed.sh
 
@@ -40,23 +45,29 @@ args=(
 	-duration "${DURATION:-3m}"
 	-humans "${HUMANS:-20}" -scrapers "${SCRAPERS:-3}" -stealth "${STEALTH:-3}"
 	-botnets "${BOTNETS:-1}" -botnet-size "${BOTNET_SIZE:-200}"
+	-headless "${HEADLESS:-2}" -impersonators "${IMPERSONATORS:-1}" -agents "${AGENTS:-2}"
+	-ja4-header "$TARPIT_JA4_HEADER"
 	-control "$CONTROL" -token "$TOKEN"
 )
 "$OUT/tarpit-sim" mix "${args[@]}" -json >"$OUT/report.json"
 "$OUT/tarpit-sim" report "$OUT/report.json" | tee "$OUT/report.txt"
 
-# People must come through untouched and almost never be flagged, the
-# declared scrapers must be fed fake data, and most botnet addresses must be
-# spotted. How much of a stealth crawler's or botnet's data is fake depends
-# on how long the run is, so that is reported but not checked.
+# People must come through untouched and almost never be flagged, and most
+# botnet addresses must be spotted. Declared scrapers, and bots whose
+# disguise contradicts the browser they claim (stealth crawlers, headless
+# browsers, AI agents), must be fed fake data, since rules catch them on
+# their first request. How much of a botnet's or impersonator's data is
+# fake depends on how long the run is, so that is reported but not checked.
 jq -e '
+	def fed_fake($k): ($k.records == 0) or ($k.fake_records + $k.canaries) >= 0.9 * $k.records;
 	.kinds.human as $h | .kinds.scraper as $s | .kinds.botnet as $b |
 	($b.addresses == 0 or $b.flagged >= 0.8 * $b.addresses) and
+	fed_fake(.kinds.stealth) and fed_fake(.kinds.headless) and fed_fake(.kinds.agent) and
 	($h.requests > 0) and
 	$h.flagged <= 0.05 * $h.addresses and
 	(($h.status["403"] // 0) + ($h.status["429"] // 0)) <= 0.01 * $h.requests and
 	($h.fake_records + $h.canaries) <= 0.01 * ([$h.records, 1] | max) and
 	$h.slow <= 0.02 * $h.requests and
 	($s.fake_records + $s.canaries) >= 0.9 * $s.records
-' "$OUT/report.json" >/dev/null || { echo "FAIL: people were harmed, scrapers got real data, or the botnet went unseen" >&2; exit 1; }
-echo "people came through untouched, scrapers were fed fake data and the botnet was spotted"
+' "$OUT/report.json" >/dev/null || { echo "FAIL: people were harmed, bots got real data, or the botnet went unseen" >&2; exit 1; }
+echo "people came through untouched, scrapers and disguised bots were fed fake data, and the botnet was spotted"

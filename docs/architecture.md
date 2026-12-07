@@ -29,8 +29,10 @@ them work while the others stand by.
    tenant claims gets a 421.
 2. It works out who the client is. The address comes from the connection,
    or from X-Forwarded-For when the previous hop is a trusted proxy. When
-   the proxy terminates TLS it also fingerprints the handshake. The header
-   names the client sent are added to the mix.
+   the proxy terminates TLS it takes the JA4 fingerprint of the handshake;
+   behind an edge that passes JA4 on, it reads it from TARPIT_JA4_HEADER
+   instead. The header names the client sent are added to the mix, and
+   the request is checked against the browser its user agent claims.
 3. If the tenant's policy uses request rates or risk scores, one Redis
    round trip counts the request and reads back the client's current rate
    and risk score together, in a small Lua script. The keys carry a hash
@@ -79,8 +81,9 @@ partitioned by day, and expires after a set number of days.
 Each round, the scorer runs one query that works out the features for each
 client over the last ten minutes: request rate, how widely it spreads
 over pages, error ratio, how rarely it sends a Referer, how regular its
-timing is, whether it walks ids in order, how rare its header set is, and
-whether its TLS handshake fits the browser it claims to be. The query also
+timing is, whether it walks ids in order, how rare its header set is,
+whether its TLS handshake fits the browser it claims to be, and how often
+its requests contradict that browser. The query also
 returns each client's runs: stretches of three or more ids asked for one
 after another, with when each started and ended. From those the scorer
 links any client whose run carries on exactly where another client's run

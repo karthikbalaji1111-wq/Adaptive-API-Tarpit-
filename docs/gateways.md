@@ -32,8 +32,11 @@ slowly, and deception cannot swap fake data in. Deceive rules refuse the
 request instead. If fake data matters to you, run the tarpit as a proxy,
 at least for the routes scrapers want most.
 
-There is also no TLS fingerprint, since the gateway terminates TLS. The
-other signals all still work.
+The gateway terminates TLS, so the tarpit cannot see the handshake
+itself. If the gateway or the CDN in front of it can compute JA4, pass it
+in a header and set TARPIT_JA4_HEADER to that header's name. Otherwise
+the other signals all still work, and the browser consistency checks
+still use X-Forwarded-Proto to tell whether the client used HTTPS.
 
 ## Trust
 
