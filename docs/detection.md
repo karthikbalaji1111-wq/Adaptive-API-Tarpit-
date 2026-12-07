@@ -17,30 +17,40 @@ The proxy never tells a client what it decided, so the simulator measures
 what a client can see: how often it was refused, how often an answer took
 more than two seconds, and how much of the data it got back was fake.
 Real data is read straight from the upstream before the run, so every
-record can be checked.
+record can be checked. After the run it waits for the scorer's last round
+and asks the control plane which addresses were rated as bots, so it can
+also report what was spotted, not only what was served.
 
-CI runs it for three minutes against the Docker stack on every push, and
-fails if any person is refused, slowed or fed fake data, or if a declared
-scraper gets real data. Run it locally with make simulate.
+CI runs it for three minutes against the Docker stack on every push. It
+fails if any person is refused, slowed or fed fake data, if more than one
+person in twenty is flagged, if a declared scraper gets real data, or if
+fewer than four in five botnet addresses are flagged. Run it locally with
+make simulate.
 
 ## Latest results
 
 From a three minute run in CI, including the first minute or two when the
 scorer has little history to go on:
 
-    kind      requests   refused   slowed   fake records
-    people       1,211        0%       0%             0%
-    scrapers    10,935        0%       0%           100%
-    stealth        438        0%     2.1%            46%
-    botnet         208        0%       0%            11%
+    kind      requests   refused   slowed   fake records   flagged
+    people       1,211        0%       0%             0%   0 of 20
+    scrapers    10,920        0%       0%           100%    3 of 3
+    stealth        441        0%     2.0%            46%    3 of 3
+    botnet         208        0%       0%            11%  37 of 37
 
-People came through untouched. Declared scrapers were caught by rules on
-their first request and fed fake data throughout. Stealth crawlers and the
-botnet can only be caught by the scorer, which needs a few rounds of
-history before it can judge them, so a short run understates how much of
-their traffic is caught once the scorer has settled. Nobody was refused,
-because the default policy prefers to waste a bot's time and poison its
-data rather than tell it to switch addresses.
+People came through untouched and none was flagged. Declared scrapers
+were caught by rules on their first request and fed fake data throughout.
+Stealth crawlers and the botnet can only be caught by the scorer, which
+needs a few rounds of history before it can judge them, so a short run
+understates how much of their traffic is caught once the scorer has
+settled. Nobody was refused, because the default policy prefers to waste a
+bot's time and poison its data rather than tell it to switch addresses.
+
+Every botnet address was spotted, but only 11% of the botnet's records
+were fake. That gap is the nature of a rotating botnet: an address is
+usually rated after it has moved on, and the rating only bites when it
+comes back. Scores last for fifteen minutes, so in a longer crawl the share
+of poisoned data rises as addresses return.
 
 ## What the simulator found
 
@@ -84,6 +94,14 @@ row, so a person cannot be pulled into a botnet's chain just by landing
 on the next id at the wrong moment. A chance pair of crawlers counts for
 very little, while a chain of ten addresses or more is as strong a signal
 as any feature can give.
+
+The simulator shaped this. The first version linked whole sessions, the
+first id an address asked for to the last id of another. Measured end to
+end it flagged 4 of 37 botnet addresses, because addresses come back for
+several turns and their first and last ids rarely line up with anyone. It
+also once joined a person to the chain who happened to open the next id
+at the wrong moment, and that person was fed fake data. Linking runs of
+three or more ids fixed both: 37 of 37 addresses flagged, and no person.
 
 ## Known limits
 
