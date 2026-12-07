@@ -16,8 +16,11 @@ RUN go mod download
 COPY . .
 COPY --from=web /web/dist/app ./web/dist/app
 ARG SERVICE=tarpit-proxy
+ARG VERSION=""
 ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/app ./cmd/${SERVICE}
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+    -ldflags="-s -w -X github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/telemetry.version=${VERSION}" \
+    -o /out/app ./cmd/${SERVICE}
 
 # Distroless has no shell or package manager, which keeps the image small
 # and leaves very little for an attacker to work with.

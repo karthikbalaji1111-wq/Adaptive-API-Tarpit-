@@ -63,8 +63,16 @@ func TraceHandler(h http.Handler, name string) http.Handler {
 	}))
 }
 
-// Version is the git commit the binary was built from, or "dev".
+// version is stamped in at release time with
+// -ldflags "-X <module>/internal/telemetry.version=v0.1.0".
+var version string
+
+// Version is the release the binary was built as. Without one it falls
+// back to the git commit, and then to "dev".
 func Version() string {
+	if version != "" {
+		return version
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "dev"

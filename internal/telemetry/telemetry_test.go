@@ -54,3 +54,22 @@ func TestNewLogger(t *testing.T) {
 		t.Fatal("bad level should fail")
 	}
 }
+
+func TestRegistryReportsBuildInfo(t *testing.T) {
+	mfs, err := NewRegistry().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() != "tarpit_build_info" {
+			continue
+		}
+		for _, l := range mf.GetMetric()[0].GetLabel() {
+			if l.GetName() == "version" && l.GetValue() == "" {
+				t.Fatal("build info has an empty version")
+			}
+		}
+		return
+	}
+	t.Fatal("tarpit_build_info is missing")
+}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 
@@ -29,13 +30,20 @@ func NewLogger(w io.Writer, level, service string) (*slog.Logger, error) {
 }
 
 // NewRegistry returns a Prometheus registry with the standard Go runtime
-// and process metrics already added. We use our own registry instead of the
-// global one so tests can create as many as they like.
+// and process metrics already added, plus tarpit_build_info so dashboards
+// can show which release each pod runs. We use our own registry instead of
+// the global one so tests can create as many as they like.
 func NewRegistry() *prometheus.Registry {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Namespace:   "tarpit",
+			Name:        "build_info",
+			Help:        "Always 1. The labels say which build is running.",
+			ConstLabels: prometheus.Labels{"version": Version(), "go_version": runtime.Version()},
+		}, func() float64 { return 1 }),
 	)
 	return reg
 }

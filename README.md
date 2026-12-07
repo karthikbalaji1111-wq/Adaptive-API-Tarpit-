@@ -84,7 +84,7 @@ Teams that already run Envoy, nginx or Traefik do not have to add a hop. The pro
 
 ## Running it in production
 
-deploy/helm/tarpit is a Helm chart for the three services, with autoscaling proxies, disruption budgets, zone spreading, network policies, hardened containers and optional Prometheus Operator resources. deploy/terraform/aws builds a full AWS setup around it: a three zone VPC, EKS in Auto Mode, Valkey on ElastiCache, MSK, Postgres on RDS and ClickHouse, then installs the chart. Pushing a version tag publishes multi-arch images to GHCR.
+deploy/helm/tarpit is a Helm chart for the three services, with autoscaling proxies, disruption budgets, zone spreading, network policies, hardened containers and optional Prometheus Operator resources. deploy/terraform/aws builds a full AWS setup around it: a three zone VPC, EKS in Auto Mode, Valkey on ElastiCache, MSK, Postgres on RDS and ClickHouse, then installs the chart. Pushing a version tag publishes signed multi-arch images and the chart to GHCR, so `helm install tarpit oci://ghcr.io/karthikbalaji1111-wq/charts/tarpit` works without cloning anything.
 
 ## Further reading
 

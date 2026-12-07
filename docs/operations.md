@@ -18,13 +18,36 @@ terraform.tfvars, fill it in, then:
 Point your API's DNS at the proxy_hostname output, and create a tenant for
 it as described in the chart's notes.
 
-Anywhere else, install the chart from deploy/helm/tarpit and give it Redis,
-Kafka, ClickHouse and Postgres of your own. The values file explains every
-setting. Create the Secret yourself in production rather than passing
-credentials as values, and name it in secrets.existingSecret.
+Anywhere else, install the published chart and give it Redis, Kafka,
+ClickHouse and Postgres of your own:
 
-Images are published to GHCR when a version tag is pushed. Pin
-image.tag to a version rather than following a moving tag.
+    helm install tarpit oci://ghcr.io/karthikbalaji1111-wq/charts/tarpit \
+      --version 0.1.0 -n tarpit --create-namespace -f my-values.yaml
+
+The values file in deploy/helm/tarpit explains every setting. Create the
+Secret yourself in production rather than passing credentials as values,
+and name it in secrets.existingSecret.
+
+## Releases
+
+Pushing a tag such as v0.1.0 runs the release workflow. It refuses a tag
+that does not match the chart's version and appVersion, then builds each
+service for amd64 and arm64, attaches an SBOM and build provenance, signs
+every image by digest with cosign keyless signing, pushes the chart to
+GHCR as an OCI artifact and creates a GitHub release with the chart
+attached. The chart runs the images of its own appVersion, so installing
+a chart version always gets the matching code. Check a signature before
+you trust an image:
+
+    cosign verify ghcr.io/karthikbalaji1111-wq/tarpit-proxy:0.1.0 \
+      --certificate-identity-regexp 'https://github.com/karthikbalaji1111-wq/Adaptive-API-Tarpit-/' \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+Each service also reports its release in the tarpit_build_info metric, so
+a half finished rollout shows up as two versions side by side.
+
+To cut a release, bump version and appVersion in Chart.yaml together,
+merge that, then tag the commit.
 
 ## Sizing
 
