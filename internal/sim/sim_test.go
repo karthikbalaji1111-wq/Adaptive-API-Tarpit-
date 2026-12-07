@@ -160,7 +160,8 @@ func TestJudgeCountsFlaggedAddresses(t *testing.T) {
 			{"ip":"198.18.0.1","peak_risk":90},
 			{"ip":"198.18.0.2","peak_risk":10},
 			{"ip":"198.18.0.2","peak_risk":60},
-			{"ip":"198.18.0.3","peak_risk":20}
+			{"ip":"198.18.0.3","peak_risk":20},
+			{"ip":"198.18.0.9","risk_score":80,"peak_risk":0}
 		]`))
 	}))
 	defer srv.Close()
@@ -176,8 +177,9 @@ func TestJudgeCountsFlaggedAddresses(t *testing.T) {
 	if err := Judge(context.Background(), srv.Client(), cfg, rep); err != nil {
 		t.Fatal(err)
 	}
-	if b := rep.Kinds[Botnet]; b.Addresses != 3 || b.Flagged != 2 {
-		t.Fatalf("botnet = %d of %d flagged, want 2 of 3", b.Flagged, b.Addresses)
+	// .9 was scored as a bot after its last request, which still counts.
+	if b := rep.Kinds[Botnet]; b.Addresses != 3 || b.Flagged != 3 {
+		t.Fatalf("botnet = %d of %d flagged, want 3 of 3", b.Flagged, b.Addresses)
 	}
 	if h := rep.Kinds[Human]; h.Flagged != 0 {
 		t.Fatalf("human flagged = %d", h.Flagged)
@@ -185,7 +187,7 @@ func TestJudgeCountsFlaggedAddresses(t *testing.T) {
 	rep.Kinds[Botnet].Clients = 1
 	var buf bytes.Buffer
 	rep.Write(&buf)
-	if !strings.Contains(buf.String(), "2 of 3") {
+	if !strings.Contains(buf.String(), "3 of 3") {
 		t.Fatalf("report:\n%s", buf.String())
 	}
 

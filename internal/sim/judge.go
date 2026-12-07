@@ -39,9 +39,13 @@ func Judge(ctx context.Context, client *http.Client, cfg JudgeConfig, rep *Repor
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("read verdicts: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
+	// risk_score is the scorer's latest verdict; peak_risk is the highest
+	// score the proxy used on a request. A botnet address may never come
+	// back after being scored, so only the first shows it was spotted.
 	var clients []struct {
-		IP       string  `json:"ip"`
-		PeakRisk float64 `json:"peak_risk"`
+		IP        string  `json:"ip"`
+		RiskScore float64 `json:"risk_score"`
+		PeakRisk  float64 `json:"peak_risk"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&clients); err != nil {
 		return fmt.Errorf("read verdicts: %w", err)
@@ -50,7 +54,7 @@ func Judge(ctx context.Context, client *http.Client, cfg JudgeConfig, rep *Repor
 	// One address can show up as several clients if its headers changed.
 	peak := map[string]float64{}
 	for _, c := range clients {
-		peak[c.IP] = max(peak[c.IP], c.PeakRisk)
+		peak[c.IP] = max(peak[c.IP], c.RiskScore, c.PeakRisk)
 	}
 	rep.mu.Lock()
 	defer rep.mu.Unlock()
