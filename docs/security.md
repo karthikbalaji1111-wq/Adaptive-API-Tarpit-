@@ -138,13 +138,19 @@ namespace enforces with the restricted Pod Security Standard. Pods do not
 mount a Kubernetes service account token, since none of them talk to the
 Kubernetes API.
 
-## Known limits
+## Changing fingerprints
 
 Rates and scores are kept per client fingerprint, which includes the user
 agent and the set of headers sent. A client that changes either on every
-request starts a fresh count each time, so a rate rule alone will not
-catch it. Counting each address as well, and letting rules match on that
-rate, would close the gap.
+request looks new each time, so a per client limit alone never fires.
+Addresses are much harder to change, so a policy can also count requests
+per address, across every client behind it: ip_rate_limit_per_minute on a
+throttle rule, default_ip_rate_limit_per_minute for requests no rule
+matched, and min_ip_requests_per_minute to match busy addresses in any
+rule. Many people can share one address behind a company or carrier NAT,
+so address limits should sit well above the per client ones. Addresses
+are only counted when a rule uses them, so policies without these fields
+cost nothing extra.
 
 ## Reporting a problem
 

@@ -141,7 +141,10 @@ func TestParseRejectsBadPolicies(t *testing.T) {
 		{"duplicate id", `{"rules":[{"id":"a","action":"allow"},{"id":"a","action":"block"}]}`, "duplicate id"},
 		{"bad action", `{"rules":[{"id":"a","action":"explode"}]}`, "unknown action"},
 		{"throttle without limit", `{"rules":[{"id":"a","action":"throttle"}]}`, "positive rate_limit"},
-		{"limit on block", `{"rules":[{"id":"a","action":"block","rate_limit_per_minute":5}]}`, "only applies to throttle"},
+		{"limit on block", `{"rules":[{"id":"a","action":"block","rate_limit_per_minute":5}]}`, "only apply to throttle"},
+		{"ip limit on block", `{"rules":[{"id":"a","action":"block","ip_rate_limit_per_minute":5}]}`, "only apply to throttle"},
+		{"negative ip match", `{"rules":[{"id":"a","action":"block","match":{"min_ip_requests_per_minute":-1}}]}`, "min_ip_requests_per_minute"},
+		{"negative default ip limit", `{"default_ip_rate_limit_per_minute":-1,"rules":[]}`, "default_ip_rate_limit"},
 		{"bad regex", `{"rules":[{"id":"a","action":"block","match":{"user_agent_regex":"("}}]}`, "user_agent_regex"},
 		{"bad cidr", `{"rules":[{"id":"a","action":"block","match":{"cidrs":["10.0.0.0/99"]}}]}`, "cidr"},
 		{"relative path", `{"rules":[{"id":"a","action":"block","match":{"path_prefix":"api"}}]}`, "path_prefix"},
@@ -191,5 +194,51 @@ func BenchmarkEvaluate(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = e.Evaluate(req)
+	}
+}
+
+func TestIPRate(t *testing.T) {
+	p, err := Parse([]byte(`{"version":1,"default_ip_rate_limit_per_minute":600,"rules":[
+		{"id":"busy-address","match":{"min_ip_requests_per_minute":300,"path_prefix":"/search"},"action":"block"},
+		{"id":"api","match":{"path_prefix":"/api"},"action":"throttle","ip_rate_limit_per_minute":100}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := Compile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.NeedsIPRate() || !e.NeedsState() {
+		t.Fatal("engine should ask for the address rate")
+	}
+
+	// A client that looks new on every request is still caught by its address.
+	req := &Request{Path: "/search", RequestsPerMinute: 1, IPRequestsPerMinute: 350}
+	if d := e.Evaluate(req); d.RuleID != "busy-address" || d.Action != ActionBlock {
+		t.Fatalf("got %+v", d)
+	}
+	req = &Request{Path: "/api/items", RequestsPerMinute: 1, IPRequestsPerMinute: 150}
+	if d := e.Evaluate(req); d.RuleID != "api" || !d.OverLimit(req) {
+		t.Fatalf("got %+v, over=%v", d, d.OverLimit(req))
+	}
+	req.IPRequestsPerMinute = 50
+	if d := e.Evaluate(req); d.OverLimit(req) {
+		t.Fatal("under both limits should pass")
+	}
+	// No rule matched: only the default address limit applies.
+	req = &Request{Path: "/home", RequestsPerMinute: 5000, IPRequestsPerMinute: 700}
+	d := e.Evaluate(req)
+	if d.RateLimit != 0 || d.IPRateLimit != 600 || !d.OverLimit(req) {
+		t.Fatalf("got %+v", d)
+	}
+	req.IPRequestsPerMinute = 10
+	if d.OverLimit(req) {
+		t.Fatal("a zero client limit must not throttle")
+	}
+
+	plain, _ := Compile(&Policy{Rules: []Rule{{ID: "t", Action: ActionThrottle, RateLimit: 5}}})
+	if plain.NeedsIPRate() {
+		t.Fatal("a policy without address rules should not count addresses")
 	}
 }

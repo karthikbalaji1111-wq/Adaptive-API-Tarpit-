@@ -55,6 +55,11 @@ type Policy struct {
 	// Zero means no default limit.
 	DefaultRateLimit int `json:"default_rate_limit_per_minute"`
 
+	// DefaultIPRateLimit caps how fast one address may send requests when
+	// no rule matched, however many clients it claims to be. Zero means
+	// no limit.
+	DefaultIPRateLimit int `json:"default_ip_rate_limit_per_minute,omitempty"`
+
 	// Rules are checked in order and the first match wins.
 	Rules []Rule `json:"rules"`
 }
@@ -69,6 +74,12 @@ type Rule struct {
 	// RateLimit is the number of requests per minute a client may make
 	// before a throttle rule starts answering 429. Only used by throttle.
 	RateLimit int `json:"rate_limit_per_minute,omitempty"`
+
+	// IPRateLimit is the same limit counted per address instead of per
+	// client. A scraper that changes its user agent or headers on every
+	// request looks like a new client each time, but not a new address.
+	// Only used by throttle.
+	IPRateLimit int `json:"ip_rate_limit_per_minute,omitempty"`
 
 	// Tarpit sets how slow the response is. Required for tarpit, and
 	// optional for deceive, where it slows the fake answer down too.
@@ -125,6 +136,11 @@ type Match struct {
 	// least this many requests per minute.
 	MinRequestsPerMinute int `json:"min_requests_per_minute,omitempty"`
 
+	// MinIPRequestsPerMinute matches requests from addresses that are
+	// already sending at least this many requests per minute, counting
+	// every client behind the address.
+	MinIPRequestsPerMinute int `json:"min_ip_requests_per_minute,omitempty"`
+
 	// MinRiskScore matches clients the scoring service rates at least
 	// this high, on a scale from 0 to 100.
 	MinRiskScore float64 `json:"min_risk_score,omitempty"`
@@ -167,6 +183,9 @@ func (p *Policy) Validate() error {
 	if p.DefaultRateLimit < 0 {
 		errs = append(errs, errors.New("default_rate_limit_per_minute must not be negative"))
 	}
+	if p.DefaultIPRateLimit < 0 {
+		errs = append(errs, errors.New("default_ip_rate_limit_per_minute must not be negative"))
+	}
 	if len(p.Rules) > maxRules {
 		errs = append(errs, fmt.Errorf("too many rules: %d (max %d)", len(p.Rules), maxRules))
 	}
@@ -198,11 +217,14 @@ func (r *Rule) validate() []error {
 	if !r.Action.valid() {
 		errs = append(errs, fmt.Errorf("unknown action %q", r.Action))
 	}
-	if r.Action == ActionThrottle && r.RateLimit <= 0 {
-		errs = append(errs, errors.New("throttle needs a positive rate_limit_per_minute"))
+	if r.RateLimit < 0 || r.IPRateLimit < 0 {
+		errs = append(errs, errors.New("rate limits must not be negative"))
 	}
-	if r.Action != ActionThrottle && r.RateLimit != 0 {
-		errs = append(errs, errors.New("rate_limit_per_minute only applies to throttle"))
+	if r.Action == ActionThrottle && r.RateLimit <= 0 && r.IPRateLimit <= 0 {
+		errs = append(errs, errors.New("throttle needs a positive rate_limit_per_minute or ip_rate_limit_per_minute"))
+	}
+	if r.Action != ActionThrottle && (r.RateLimit != 0 || r.IPRateLimit != 0) {
+		errs = append(errs, errors.New("rate_limit_per_minute and ip_rate_limit_per_minute only apply to throttle"))
 	}
 	switch {
 	case r.Action == ActionTarpit && r.Tarpit == nil:
@@ -241,6 +263,9 @@ func (r *Rule) validate() []error {
 	}
 	if m.MinRequestsPerMinute < 0 {
 		errs = append(errs, errors.New("min_requests_per_minute must not be negative"))
+	}
+	if m.MinIPRequestsPerMinute < 0 {
+		errs = append(errs, errors.New("min_ip_requests_per_minute must not be negative"))
 	}
 	if m.MinRiskScore < 0 || m.MinRiskScore > 100 {
 		errs = append(errs, errors.New("min_risk_score must be between 0 and 100"))

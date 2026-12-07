@@ -252,10 +252,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(rec, http.StatusForbidden, "forbidden")
 		return
 
-	case d.Action == policy.ActionThrottle && rateKnown && req.RequestsPerMinute > float64(d.RateLimit):
+	case rateKnown && d.OverLimit(&req):
 		ev.Action = "throttle"
 		p.finish(start, route.TenantID, ev.Action, d.RuleID)
-		logger.Info("request throttled", "rate", req.RequestsPerMinute, "limit", d.RateLimit)
+		logger.Info("request throttled", "rate", req.RequestsPerMinute, "limit", d.RateLimit,
+			"ip_rate", req.IPRequestsPerMinute, "ip_limit", d.IPRateLimit)
 		p.tooManyRequests(rec, start)
 		return
 	}
@@ -357,7 +358,14 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 	// This keeps a network round trip off the hot path when it is not needed.
 	rateKnown := true
 	if engine.NeedsState() {
-		obs, err := p.hit(r.Context(), stateKey, start)
+		// Count the address too when a rule asks for it. A client can look
+		// new on every request by changing its user agent or headers, but
+		// it cannot change its address as easily.
+		addrKey := ""
+		if engine.NeedsIPRate() && fp.IP.IsValid() {
+			addrKey = route.TenantID + ":" + fp.IP.String()
+		}
+		obs, err := p.hit(r.Context(), stateKey, addrKey, start)
 		if err != nil {
 			p.cfg.Metrics.storeErrors.Inc()
 			if !errors.Is(err, state.ErrSkipped) {
@@ -373,6 +381,7 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 			rateKnown = false
 		}
 		req.RequestsPerMinute = obs.Rate
+		req.IPRequestsPerMinute = obs.IPRate
 		req.RiskScore = obs.RiskScore
 	}
 	ev.RatePerMinute = req.RequestsPerMinute
@@ -397,10 +406,10 @@ func (p *Proxy) tooManyRequests(w http.ResponseWriter, now time.Time) {
 	writeJSONError(w, http.StatusTooManyRequests, "too many requests")
 }
 
-func (p *Proxy) hit(ctx context.Context, clientID string, now time.Time) (state.Observation, error) {
+func (p *Proxy) hit(ctx context.Context, clientID, addrKey string, now time.Time) (state.Observation, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.StoreTimeout)
 	defer cancel()
-	return p.cfg.Store.Hit(ctx, clientID, now)
+	return p.cfg.Store.Hit(ctx, clientID, addrKey, now)
 }
 
 func (p *Proxy) finish(start time.Time, tenant, action, rule string) {

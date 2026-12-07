@@ -61,11 +61,11 @@ func TestServiceRoundWritesScores(t *testing.T) {
 	}
 
 	store := state.NewRedis(client, "t:")
-	obs, err := store.Hit(context.Background(), "acme:b0", time.Now())
+	obs, err := store.Hit(context.Background(), "acme:b0", "", time.Now())
 	if err != nil || obs.RiskScore < 90 {
 		t.Fatalf("bot score = %v, %v", obs.RiskScore, err)
 	}
-	obs, _ = store.Hit(context.Background(), "acme:h0", time.Now())
+	obs, _ = store.Hit(context.Background(), "acme:h0", "", time.Now())
 	if obs.RiskScore > 50 {
 		t.Fatalf("human score = %v", obs.RiskScore)
 	}

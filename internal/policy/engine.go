@@ -21,6 +21,10 @@ type Request struct {
 	// counted across every proxy in the cluster.
 	RequestsPerMinute float64
 
+	// IPRequestsPerMinute is the same, counted for every client sharing
+	// this client's address. It is only filled in when NeedsIPRate says so.
+	IPRequestsPerMinute float64
+
 	// RiskScore is the scoring service's view of this client, 0 to 100.
 	RiskScore float64
 }
@@ -32,8 +36,13 @@ type Decision struct {
 	// RuleID is the rule that matched, or empty when the default applied.
 	RuleID string
 
-	// RateLimit is the per minute limit that applies. Zero means unlimited.
+	// RateLimit is the per minute limit for the client. Zero means
+	// unlimited.
 	RateLimit int
+
+	// IPRateLimit is the per minute limit for the client's address. Zero
+	// means unlimited.
+	IPRateLimit int
 
 	// Tarpit is set when the response should be slowed down.
 	Tarpit *Tarpit
@@ -42,16 +51,18 @@ type Decision struct {
 // Engine is a compiled policy. It is read only after Compile returns, so
 // one Engine can serve any number of goroutines without locks.
 type Engine struct {
-	version          int64
-	defaultRateLimit int
-	rules            []compiledRule
+	version            int64
+	defaultRateLimit   int
+	defaultIPRateLimit int
+	rules              []compiledRule
 }
 
 type compiledRule struct {
-	id        string
-	action    Action
-	rateLimit int
-	tarpit    *Tarpit
+	id          string
+	action      Action
+	rateLimit   int
+	ipRateLimit int
+	tarpit      *Tarpit
 
 	pathPrefix     string
 	methods        map[string]struct{}
@@ -59,6 +70,7 @@ type compiledRule struct {
 	prefixes       []netip.Prefix
 	missingHeaders []string
 	minRPM         float64
+	minIPRPM       float64
 	minRisk        float64
 }
 
@@ -69,19 +81,22 @@ func Compile(p *Policy) (*Engine, error) {
 	}
 
 	e := &Engine{
-		version:          p.Version,
-		defaultRateLimit: p.DefaultRateLimit,
-		rules:            make([]compiledRule, 0, len(p.Rules)),
+		version:            p.Version,
+		defaultRateLimit:   p.DefaultRateLimit,
+		defaultIPRateLimit: p.DefaultIPRateLimit,
+		rules:              make([]compiledRule, 0, len(p.Rules)),
 	}
 	for _, r := range p.Rules {
 		cr := compiledRule{
-			id:         r.ID,
-			action:     r.Action,
-			rateLimit:  r.RateLimit,
-			tarpit:     copyTarpit(r.Tarpit),
-			pathPrefix: r.Match.PathPrefix,
-			minRPM:     float64(r.Match.MinRequestsPerMinute),
-			minRisk:    r.Match.MinRiskScore,
+			id:          r.ID,
+			action:      r.Action,
+			rateLimit:   r.RateLimit,
+			ipRateLimit: r.IPRateLimit,
+			tarpit:      copyTarpit(r.Tarpit),
+			pathPrefix:  r.Match.PathPrefix,
+			minRPM:      float64(r.Match.MinRequestsPerMinute),
+			minIPRPM:    float64(r.Match.MinIPRequestsPerMinute),
+			minRisk:     r.Match.MinRiskScore,
 		}
 		if len(r.Match.Methods) > 0 {
 			cr.methods = make(map[string]struct{}, len(r.Match.Methods))
@@ -111,12 +126,26 @@ func (e *Engine) Version() int64 { return e.version }
 // rate or risk score. When none does, the proxy can skip the shared state
 // lookup and keep a network round trip off the request path.
 func (e *Engine) NeedsState() bool {
-	if e.defaultRateLimit > 0 {
+	if e.defaultRateLimit > 0 || e.NeedsIPRate() {
 		return true
 	}
 	for i := range e.rules {
 		r := &e.rules[i]
 		if r.minRPM > 0 || r.minRisk > 0 || r.action == ActionThrottle {
+			return true
+		}
+	}
+	return false
+}
+
+// NeedsIPRate reports whether any rule uses the per address rate. When
+// none does, the proxy does not count addresses at all.
+func (e *Engine) NeedsIPRate() bool {
+	if e.defaultIPRateLimit > 0 {
+		return true
+	}
+	for i := range e.rules {
+		if r := &e.rules[i]; r.minIPRPM > 0 || r.ipRateLimit > 0 {
 			return true
 		}
 	}
@@ -129,13 +158,23 @@ func (e *Engine) Evaluate(req *Request) Decision {
 	for i := range e.rules {
 		r := &e.rules[i]
 		if r.matches(req) {
-			return Decision{Action: r.action, RuleID: r.id, RateLimit: r.rateLimit, Tarpit: r.tarpit}
+			return Decision{Action: r.action, RuleID: r.id, RateLimit: r.rateLimit, IPRateLimit: r.ipRateLimit, Tarpit: r.tarpit}
 		}
 	}
-	if e.defaultRateLimit > 0 {
-		return Decision{Action: ActionThrottle, RateLimit: e.defaultRateLimit}
+	if e.defaultRateLimit > 0 || e.defaultIPRateLimit > 0 {
+		return Decision{Action: ActionThrottle, RateLimit: e.defaultRateLimit, IPRateLimit: e.defaultIPRateLimit}
 	}
 	return Decision{Action: ActionAllow}
+}
+
+// OverLimit reports whether a throttle decision should refuse req: the
+// client or its address is past the limit that applies to it.
+func (d Decision) OverLimit(req *Request) bool {
+	if d.Action != ActionThrottle {
+		return false
+	}
+	return (d.RateLimit > 0 && req.RequestsPerMinute > float64(d.RateLimit)) ||
+		(d.IPRateLimit > 0 && req.IPRequestsPerMinute > float64(d.IPRateLimit))
 }
 
 // matches checks the cheap conditions first so most rules fail fast.
@@ -149,6 +188,9 @@ func (r *compiledRule) matches(req *Request) bool {
 		}
 	}
 	if r.minRPM > 0 && req.RequestsPerMinute < r.minRPM {
+		return false
+	}
+	if r.minIPRPM > 0 && req.IPRequestsPerMinute < r.minIPRPM {
 		return false
 	}
 	if r.minRisk > 0 && req.RiskScore < r.minRisk {
