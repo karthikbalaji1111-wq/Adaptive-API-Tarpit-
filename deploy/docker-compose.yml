@@ -15,7 +15,7 @@ x-proxy: &proxy
     TARPIT_CONTROL_URL: http://control:8081
     TARPIT_CONTROL_TOKEN: ${TARPIT_READ_TOKEN:-local-read-token-change-me-0123456789}
     TARPIT_DECEPTION_SECRET: ${TARPIT_DECEPTION_SECRET:-local-deception-secret-change-me-0123456789}
-    TARPIT_ADMIN_API_TOKEN: ${TARPIT_ADMIN_API_TOKEN:-local-proxy-admin-token}
+    TARPIT_ADMIN_API_TOKEN: ${TARPIT_ADMIN_API_TOKEN:-local-proxy-admin-token-0123456789}
     TARPIT_LOG_LEVEL: info
     # Decisions for gateways; Envoy in the gateway profile uses it.
     TARPIT_AUTH_ADDR: ":8083"
