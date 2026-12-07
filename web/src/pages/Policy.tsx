@@ -150,7 +150,7 @@ export function Policy() {
           <div className="muted">
             Rules are checked from top to bottom and the first match wins. Actions are allow, throttle, block, tarpit and
             deceive. A rule can match on path_prefix, methods, user_agent_regex, cidrs, missing_headers,
-            min_requests_per_minute and min_risk_score.
+            contradictions, min_requests_per_minute and min_risk_score.
           </div>
         </div>
         <div className="card">

@@ -21,6 +21,12 @@
       "action": "block"
     },
     {
+      "id": "fake-browsers",
+      "description": "Claims to be a browser, but its TLS handshake or client hints belong to something else, or it is headless Chrome. Real browsers never do this.",
+      "match": {"contradictions": ["headless", "tls_mismatch", "client_hints_mismatch"]},
+      "action": "deceive"
+    },
+    {
       "id": "high-risk",
       "description": "The scorer is very sure this is a bot. Feed it fake data, slowly.",
       "match": {"min_risk_score": 90},
@@ -33,6 +39,13 @@
       "match": {"min_risk_score": 70},
       "action": "tarpit",
       "tarpit": {"delay_ms": 2000, "max_seconds": 30}
+    },
+    {
+      "id": "incomplete-browsers",
+      "description": "Claims to be a modern browser but leaves out headers every such browser sends. Slow it down; the data stays real in case a person's proxy stripped them.",
+      "match": {"contradictions": ["no_client_hints", "no_fetch_metadata", "no_accept_language"]},
+      "action": "tarpit",
+      "tarpit": {"delay_ms": 1500, "max_seconds": 30}
     },
     {
       "id": "search-limit",

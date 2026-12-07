@@ -72,6 +72,10 @@ spec:
             {{- end }}
             - name: TARPIT_TRUSTED_PROXIES
               value: {{ join "," $v.trustedProxies | quote }}
+            {{- if $v.ja4Header }}
+            - name: TARPIT_JA4_HEADER
+              value: {{ $v.ja4Header | quote }}
+            {{- end }}
             {{- if $v.gatewayAuth.enabled }}
             - name: TARPIT_AUTH_ADDR
               value: {{ printf ":%v" $v.gatewayAuth.port | quote }}

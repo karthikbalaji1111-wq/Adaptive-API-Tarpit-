@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 )
 
 // Request is everything the engine needs to know about one request.
@@ -16,6 +18,10 @@ type Request struct {
 	UserAgent string
 	Header    http.Header
 	ClientIP  netip.Addr
+
+	// Contradictions are the ways the request disagrees with the browser
+	// it claims to be.
+	Contradictions fingerprint.Flags
 
 	// RequestsPerMinute is how fast this client has been sending requests,
 	// counted across every proxy in the cluster.
@@ -58,6 +64,7 @@ type compiledRule struct {
 	userAgent      *regexp.Regexp
 	prefixes       []netip.Prefix
 	missingHeaders []string
+	contradictions fingerprint.Flags
 	minRPM         float64
 	minRisk        float64
 }
@@ -98,6 +105,10 @@ func Compile(p *Policy) (*Engine, error) {
 		}
 		for _, h := range r.Match.MissingHeaders {
 			cr.missingHeaders = append(cr.missingHeaders, http.CanonicalHeaderKey(strings.TrimSpace(h)))
+		}
+		for _, c := range r.Match.Contradictions {
+			bits, _ := contradictionBits(c) // Validate already checked the names.
+			cr.contradictions |= bits
 		}
 		e.rules = append(e.rules, cr)
 	}
@@ -152,6 +163,9 @@ func (r *compiledRule) matches(req *Request) bool {
 		return false
 	}
 	if r.minRisk > 0 && req.RiskScore < r.minRisk {
+		return false
+	}
+	if r.contradictions != 0 && req.Contradictions&r.contradictions == 0 {
 		return false
 	}
 	for _, h := range r.missingHeaders {

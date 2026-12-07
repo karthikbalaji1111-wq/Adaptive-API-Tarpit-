@@ -86,6 +86,12 @@ func (s *Scorer) Score(clients []Client) []Result {
 				contrib[f] = (aContrib[f] + mContrib[f]) / 2
 			}
 		}
+		if floor := evidenceFloor(z); floor > prob {
+			prob = floor
+			for _, f := range absoluteFeatures {
+				contrib[f] = aContrib[f]
+			}
+		}
 		r.Score = math.Round(prob*10000) / 100
 		r.Reasons = Reasons(contrib, 3)
 		results[i] = r

@@ -24,6 +24,7 @@ type Event struct {
 	UserAgent     string    `json:"user_agent"`
 	TLSHash       string    `json:"tls_hash"`
 	HeaderShape   string    `json:"header_shape"`
+	ClientFlags   uint16    `json:"client_flags"` // fingerprint.Flags: where the client contradicts its claimed browser
 	Referer       bool      `json:"has_referer"`
 	Action        string    `json:"action"`
 	Rule          string    `json:"rule"`

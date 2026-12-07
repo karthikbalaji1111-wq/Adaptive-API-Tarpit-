@@ -63,7 +63,9 @@ func (p *Proxy) authorize(w http.ResponseWriter, r *http.Request) {
 		Method:        orig.Method,
 		Path:          orig.URL.Path,
 		UserAgent:     fp.UserAgent,
+		TLSHash:       fp.TLS,
 		HeaderShape:   fp.Headers,
+		ClientFlags:   uint16(fp.Flags),
 		Referer:       orig.Header.Get("Referer") != "",
 		PolicyVersion: route.Engine.Version(),
 	}
@@ -128,9 +130,12 @@ func (p *Proxy) authorize(w http.ResponseWriter, r *http.Request) {
 // Headers gateways use to describe the request they are asking about.
 // They are removed before the request is fingerprinted, so a client looks
 // the same whether it came through a gateway or straight to the proxy.
+// X-Forwarded-Proto stays: it says whether the client used HTTPS, which
+// the browser consistency checks need, and it never counts towards the
+// header shape.
 var authProtocolHeaders = []string{
 	"X-Original-Url", "X-Original-Uri", "X-Original-Method", "X-Sent-From", "X-Auth-Request-Redirect",
-	"X-Forwarded-Method", "X-Forwarded-Uri", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port",
+	"X-Forwarded-Method", "X-Forwarded-Uri", "X-Forwarded-Host", "X-Forwarded-Port",
 }
 
 // originalRequest rebuilds the request a gateway is asking about.

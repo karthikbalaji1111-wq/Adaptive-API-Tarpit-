@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 )
 
 const samplePolicy = `{
@@ -191,5 +193,35 @@ func BenchmarkEvaluate(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = e.Evaluate(req)
+	}
+}
+
+func TestContradictionsMatch(t *testing.T) {
+	e := mustEngine(t, `{"rules": [
+		{"id": "fakes", "match": {"contradictions": ["headless", "tls_mismatch"]}, "action": "deceive"},
+		{"id": "odd", "match": {"contradictions": ["any"]}, "action": "tarpit", "tarpit": {"delay_ms": 100, "max_seconds": 5}}
+	]}`)
+	tests := []struct {
+		flags fingerprint.Flags
+		want  string
+	}{
+		{0, ""},
+		{fingerprint.FlagTLSMismatch, "fakes"},
+		{fingerprint.FlagHeadless | fingerprint.FlagNoLanguage, "fakes"},
+		{fingerprint.FlagNoClientHints, "odd"},
+	}
+	for _, tt := range tests {
+		r := browserRequest()
+		r.Contradictions = tt.flags
+		if got := e.Evaluate(r).RuleID; got != tt.want {
+			t.Errorf("flags %v matched %q, want %q", tt.flags.Names(), got, tt.want)
+		}
+	}
+}
+
+func TestUnknownContradictionIsRejected(t *testing.T) {
+	_, err := Parse([]byte(`{"rules": [{"id": "x", "match": {"contradictions": ["nonsense"]}, "action": "block"}]}`))
+	if err == nil || !strings.Contains(err.Error(), "nonsense") {
+		t.Fatalf("err = %v", err)
 	}
 }

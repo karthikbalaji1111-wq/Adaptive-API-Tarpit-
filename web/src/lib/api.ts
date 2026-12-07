@@ -111,6 +111,7 @@ export interface ClientSummary {
 export interface ClientDetail extends ClientSummary {
   tls_hash: string;
   header_shape: string;
+  contradictions: string[];
   events: {
     ts: string;
     method: string;

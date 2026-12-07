@@ -16,6 +16,8 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 )
 
 // MaxWindow is the longest time range a query may cover.
@@ -97,10 +99,13 @@ type ScorePoint struct {
 // ClientDetail is everything we know about one client.
 type ClientDetail struct {
 	ClientSummary
-	TLSHash     string       `json:"tls_hash"`
-	HeaderShape string       `json:"header_shape"`
-	Events      []Event      `json:"events"`
-	Scores      []ScorePoint `json:"scores"`
+	TLSHash     string `json:"tls_hash"`
+	HeaderShape string `json:"header_shape"`
+	// Contradictions names every way the client's requests disagreed with
+	// the browser it claimed to be, such as headless or no_client_hints.
+	Contradictions []string     `json:"contradictions"`
+	Events         []Event      `json:"events"`
+	Scores         []ScorePoint `json:"scores"`
 }
 
 // ErrNoData means there is nothing stored for what was asked.
@@ -266,12 +271,18 @@ func (c *ClickHouse) Client(ctx context.Context, tenantID, clientID string, limi
 	ctx = params(ctx, map[string]string{"tenant": tenantID, "client": clientID, "window": secs(window)})
 	const where = `tenant_id = {tenant:String} AND client_id = {client:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})`
 
-	d := &ClientDetail{ClientSummary: ClientSummary{ClientID: clientID, Reasons: []string{}}, Events: []Event{}, Scores: []ScorePoint{}}
+	d := &ClientDetail{
+		ClientSummary:  ClientSummary{ClientID: clientID, Reasons: []string{}},
+		Contradictions: []string{},
+		Events:         []Event{},
+		Scores:         []ScorePoint{},
+	}
 	var risk, peak float32
+	var flags uint16
 	err := c.conn.QueryRow(ctx, `SELECT argMax(ip, ts), argMax(user_agent, ts), argMax(tls_hash, ts), argMax(header_shape, ts),
-			count(), min(ts), max(ts), sumMap(map(toString(action), toUInt64(1))), argMax(risk_score, ts), max(risk_score)
+			groupBitOr(client_flags), count(), min(ts), max(ts), sumMap(map(toString(action), toUInt64(1))), argMax(risk_score, ts), max(risk_score)
 		FROM requests WHERE `+where).
-		Scan(&d.IP, &d.UserAgent, &d.TLSHash, &d.HeaderShape, &d.Requests, &d.FirstSeen, &d.LastSeen, &d.ByAction, &risk, &peak)
+		Scan(&d.IP, &d.UserAgent, &d.TLSHash, &d.HeaderShape, &flags, &d.Requests, &d.FirstSeen, &d.LastSeen, &d.ByAction, &risk, &peak)
 	if err != nil {
 		return nil, fmt.Errorf("client summary: %w", err)
 	}
@@ -279,6 +290,9 @@ func (c *ClickHouse) Client(ctx context.Context, tenantID, clientID string, limi
 		return nil, ErrNoData
 	}
 	d.RiskScore, d.PeakRisk = float64(risk), float64(peak)
+	if names := fingerprint.Flags(flags).Names(); names != nil {
+		d.Contradictions = names
+	}
 
 	rows, err := c.conn.Query(ctx, `SELECT ts, method, path, action, rule, status, risk_score, rate_per_minute, duration_ms, bytes_out
 		FROM requests WHERE `+where+` ORDER BY ts DESC LIMIT `+strconv.Itoa(limit))
