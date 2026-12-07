@@ -44,11 +44,17 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 		return nil
 	}
 
-	// Errors and redirects carry no data worth protecting, and faking
-	// them would look odd, so they go back as they are.
-	if resp.StatusCode != http.StatusOK {
+	// Errors, redirects and empty answers carry no data worth protecting,
+	// and faking them would look odd, so they go back as they are. Any
+	// other success, such as 206 Partial Content, may hold real data we
+	// cannot rewrite, so it is withheld.
+	switch {
+	case resp.StatusCode < 200 || resp.StatusCode >= 300 || resp.StatusCode == http.StatusNoContent:
 		p.cfg.Metrics.deceived.WithLabelValues("passthrough_status").Inc()
 		return nil
+	case resp.StatusCode != http.StatusOK:
+		p.cfg.Metrics.deceived.WithLabelValues("dropped_unsupported").Inc()
+		return errDropped
 	}
 	if !isJSON(resp.Header.Get("Content-Type")) || resp.Header.Get("Content-Encoding") != "" {
 		p.cfg.Metrics.deceived.WithLabelValues("dropped_unsupported").Inc()

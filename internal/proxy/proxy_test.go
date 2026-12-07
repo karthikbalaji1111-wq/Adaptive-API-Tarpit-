@@ -483,3 +483,57 @@ func TestTenantsAreRoutedAndIsolated(t *testing.T) {
 		t.Fatalf("events carry the wrong tenant: %+v", col.got[:2])
 	}
 }
+
+func TestConnectionHeaderCannotDropDecisionHeaders(t *testing.T) {
+	h := newHarness(t, state.NewMemory(), true)
+	// Headers named in Connection are removed by the reverse proxy. A
+	// client must not be able to use that to hide the decision.
+	rec := h.do("/products", "Mozilla/5.0", http.Header{"Connection": {"X-Tarpit-Decision, X-Tarpit-Client-Id"}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d", rec.Code)
+	}
+	got := <-h.seen
+	if got.Get(HeaderDecision) != "allow" || got.Get(HeaderClientID) == "" {
+		t.Fatalf("decision headers were dropped: %v", got)
+	}
+}
+
+func TestDeceiveNeverServesPartialContent(t *testing.T) {
+	// This upstream honours Range, so a 206 would carry real data.
+	px, _, _, _ := newDeceptionHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Range") != "" || r.Header.Get("If-None-Match") != "" {
+			w.WriteHeader(http.StatusPartialContent)
+		}
+		_, _ = io.WriteString(w, catalogJSON)
+	}, nil)
+
+	for _, hdr := range []http.Header{
+		{"Range": {"bytes=0-50"}},
+		{"Connection": {"Accept-Encoding"}, "If-None-Match": {`"abc"`}},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/fake/products", nil)
+		req.RemoteAddr = "198.51.100.4:999"
+		req.Header.Set("User-Agent", "Mozilla/5.0")
+		for k, v := range hdr {
+			req.Header[k] = v
+		}
+		rec := httptest.NewRecorder()
+		px.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "10.50") {
+			t.Fatalf("%v: got %d %s", hdr, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestDeceiveWithholdsOtherSuccessStatuses(t *testing.T) {
+	px, _, _, _ := newDeceptionHarness(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = io.WriteString(w, catalogJSON)
+	}, nil)
+	rec := serve(px, "/fake/products")
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "price") {
+		t.Fatalf("real data leaked: %d %s", rec.Code, rec.Body.String())
+	}
+}
