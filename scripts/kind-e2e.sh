@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Installs the Helm chart on a local Kubernetes cluster and checks that it
+# really works there: pods become ready under the restricted Pod Security
+# Standard, the proxies pick up configuration from the control plane, and
+# traffic through the proxy Service is treated the way the policy says.
+#
+# Needs docker, kind, kubectl and helm. Uses the current kind cluster named
+# by CLUSTER (default tarpit), creating it if it does not exist.
+#
+# Run it with: make kind-e2e
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+CLUSTER=${CLUSTER:-tarpit}
+NS=tarpit
+ADMIN_TOKEN=kind-admin-token-0123456789-0123456789
+pids=()
+
+step() { echo; echo "== $*"; }
+fail() {
+	echo "FAIL: $*" >&2
+	kubectl get pods -A -o wide >&2 || true
+	kubectl -n "$NS" get events --sort-by=.lastTimestamp >&2 | tail -30 || true
+	kubectl -n "$NS" logs -l app.kubernetes.io/component=control --tail=40 >&2 || true
+	kubectl -n "$NS" logs -l app.kubernetes.io/component=proxy --tail=40 >&2 || true
+	exit 1
+}
+cleanup() {
+	for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+}
+trap cleanup EXIT
+
+step "Cluster"
+if ! kind get clusters | grep -qx "$CLUSTER"; then
+	kind create cluster --name "$CLUSTER" --wait 120s
+fi
+kubectl config use-context "kind-$CLUSTER" >/dev/null
+
+step "Building images and loading them into the cluster"
+for svc in tarpit-proxy tarpit-control tarpit-scorer demo-api; do
+	name=$svc
+	[ "$svc" = demo-api ] && name=tarpit-demo-api
+	docker build -q --build-arg SERVICE="$svc" -t "local/$name:ci" . >/dev/null
+	kind load docker-image --name "$CLUSTER" "local/$name:ci" >/dev/null
+	echo "loaded local/$name:ci"
+done
+
+step "Starting dependencies"
+kubectl apply -f deploy/kind/deps.yaml >/dev/null
+kubectl -n deps wait --for=condition=Available deploy --all --timeout=300s >/dev/null ||
+	fail "dependencies did not start"
+echo "Redis, Redpanda, ClickHouse, Postgres and the demo API are up"
+
+step "Installing the chart"
+# The same namespace rules production uses: restricted pods only.
+kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted --overwrite >/dev/null
+helm upgrade --install tarpit deploy/helm/tarpit -n "$NS" -f deploy/kind/values.yaml \
+	--wait --timeout 10m || fail "helm install did not finish"
+kubectl -n "$NS" get pods
+echo "every pod is ready under the restricted Pod Security Standard"
+
+forward() {
+	kubectl -n "$NS" port-forward "svc/$1" "$2:$3" >/dev/null 2>&1 &
+	pids+=($!)
+}
+forward tarpit-control 18081 8081
+forward tarpit-proxy 18080 80
+forward tarpit-proxy-admin 19090 9090
+for _ in $(seq 1 30); do
+	curl -sf -o /dev/null localhost:18081/v1/auth/config && curl -sf -o /dev/null localhost:19090/healthz && break
+	sleep 1
+done
+
+step "Creating a tenant through the control plane"
+api() { curl -sS --fail -H "Authorization: Bearer $ADMIN_TOKEN" "$@"; }
+api -X POST localhost:18081/v1/tenants -H 'Content-Type: application/json' \
+	-d '{"id":"demo","name":"Demo shop","hosts":["*"],"upstream":"http://demo-api.deps.svc.cluster.local:8000","owner_email":"admin@example.com"}' >/dev/null ||
+	fail "could not create the tenant"
+api -X PUT localhost:18081/v1/tenants/demo/policy --data-binary @deploy/policies/default.json >/dev/null ||
+	fail "could not publish the policy"
+want=$(api localhost:18081/v1/bundle | grep -o '"version":[0-9]*' | head -1 | cut -d: -f2)
+on_config() { [ "$(curl -s localhost:19090/metrics | awk '$1 == "tarpit_config_version" {print $2}')" = "$want" ]; }
+for _ in $(seq 1 30); do on_config && break; sleep 1; done
+on_config || fail "proxy never reached configuration $want"
+echo "proxies are on configuration $want"
+
+step "Sending traffic through the proxy Service"
+browser=(-H "User-Agent: Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0" -H "Accept: application/json" -H "Accept-Language: en-US")
+code=$(curl -s -o /tmp/person.json -w '%{http_code}' "${browser[@]}" localhost:18080/api/products/7)
+[ "$code" = 200 ] || fail "a person got $code"
+# What the person got is the real record, since people pass untouched.
+real=$(cat /tmp/person.json)
+code=$(curl -s -o /tmp/scraper.json -w '%{http_code}' -H "User-Agent: python-requests/2.32" -H "Accept: */*" localhost:18080/api/products/7)
+[ "$code" = 200 ] || fail "the scraper got $code"
+[ "$(cat /tmp/scraper.json)" != "$real" ] || fail "the scraper got the real record"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "User-Agent: Mozilla/5.0" localhost:18080/api/products/7)
+[ "$code" = 403 ] || fail "a client without Accept got $code, expected 403"
+echo "people get real data, scrapers get fake data, and header-less scripts are blocked"
+
+step "Checking the cluster objects"
+kubectl -n "$NS" get pdb tarpit-proxy tarpit-control tarpit-scorer >/dev/null || fail "disruption budgets missing"
+kubectl -n "$NS" get networkpolicy tarpit-proxy tarpit-control tarpit-scorer >/dev/null || fail "network policies missing"
+echo "disruption budgets and network policies are in place"
+
+echo
+echo "Kubernetes test passed."

@@ -1,0 +1,32 @@
+# Values for installing the chart on a local kind cluster against the
+# dependencies in deps.yaml, with images loaded into the cluster.
+image:
+  registry: local
+  tag: ci
+  pullPolicy: Never
+redis:
+  addrs: [redis.deps.svc.cluster.local:6379]
+kafka:
+  brokers: [redpanda.deps.svc.cluster.local:9092]
+  partitions: 3
+  replicas: 1
+secrets:
+  values:
+    database-url: postgres://tarpit:tarpit@postgres.deps.svc.cluster.local:5432/tarpit?sslmode=disable
+    clickhouse-dsn: clickhouse://tarpit:tarpit@clickhouse.deps.svc.cluster.local:9000/tarpit
+    admin-token: kind-admin-token-0123456789-0123456789
+    read-token: kind-read-token-0123456789-0123456789
+    deception-secret: kind-deception-secret-0123456789-0123456789
+    bootstrap-admin-password: kind-bootstrap-password
+proxy:
+  autoscaling: { enabled: false }
+  replicas: 2
+  resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 512Mi } }
+control:
+  bootstrapAdminEmail: admin@example.com
+  # The test reaches the dashboard over plain HTTP through a port forward.
+  secureCookies: false
+  resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
+scorer:
+  interval: 5s
+  resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 512Mi } }

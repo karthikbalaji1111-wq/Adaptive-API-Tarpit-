@@ -2,7 +2,7 @@ COMPOSE := docker compose -f deploy/docker-compose.yml
 ADMIN_TOKEN ?= local-admin-token-change-me-0123456789
 TENANT ?= demo
 
-.PHONY: build test test-all lint bench up observe seed down logs push-policy e2e simulate loadtest chaos dashboard
+.PHONY: build test test-all lint bench up observe seed down logs push-policy e2e simulate loadtest chaos kind-e2e dashboard
 
 build:
 	go build -trimpath -o bin/ ./cmd/...
@@ -57,6 +57,11 @@ loadtest:
 # proxy in turn while traffic flows, and checks nothing reaches people.
 chaos:
 	./scripts/chaos.sh
+
+# Installs the Helm chart on a local kind cluster and sends traffic
+# through it. Needs kind, kubectl and helm.
+kind-e2e:
+	./scripts/kind-e2e.sh
 
 logs:
 	$(COMPOSE) logs -f proxy-a proxy-b control scorer
