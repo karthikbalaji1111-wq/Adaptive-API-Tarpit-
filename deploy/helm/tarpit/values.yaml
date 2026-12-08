@@ -112,6 +112,13 @@ proxy:
   # in Akamai's format, such as X-Akamai-H2-Fingerprint. Only read from
   # trustedProxies.
   h2Header: ""
+  # Serve HTTPS from the proxy itself, so it sees each client's TLS
+  # handshake and takes its JA4 fingerprint directly. Name a
+  # kubernetes.io/tls Secret, such as one cert-manager keeps renewed.
+  # Renewals are picked up within a minute without a restart. Set
+  # service.port to 443 as well.
+  tls:
+    secretName: ""
   # Answer gateways such as Envoy (ext_authz), ingress-nginx (auth-url)
   # and Traefik (ForwardAuth) on a separate port and Service. That port
   # trusts the gateway to describe the request, so only the peers listed

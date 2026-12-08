@@ -74,3 +74,10 @@ groups:
         annotations:
           summary: More than 5% of control plane API requests fail
           description: The dashboard and API are failing for people. Proxies keep their last configuration, so traffic is unaffected. Check the control plane logs, Postgres and ClickHouse.
+      - alert: TarpitTLSCertExpiring
+        expr: min by (pod, instance) (tarpit_tls_cert_expiry_timestamp_seconds) - time() < 14 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: The proxy's TLS certificate expires in under two weeks
+          description: Renewal has not happened. Proxies pick up a renewed certificate within a minute, so check the issuer, such as cert-manager, and the Secret the chart mounts.

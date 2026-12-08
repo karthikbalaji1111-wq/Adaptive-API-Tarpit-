@@ -279,6 +279,13 @@
         "h2Header": {
           "type": "string"
         },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "secretName": { "type": "string" }
+          }
+        },
         "gatewayAuth": {
           "type": "object",
           "additionalProperties": false,

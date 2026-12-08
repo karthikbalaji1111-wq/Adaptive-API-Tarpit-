@@ -74,6 +74,12 @@ Operations
 - The Terraform setup keeps a week of Valkey snapshots instead of one
   day, since the canary records that lookups depend on live there.
 - make fuzz runs every fuzz test, and CI runs them on each push.
+- A proxy that ends TLS itself loads a renewed certificate within a
+  minute, without a restart, and keeps the old one if the new files do
+  not load. It exports when its certificate expires, and a new alert,
+  TarpitTLSCertExpiring, fires two weeks ahead. The chart can mount a
+  certificate Secret, such as one from cert-manager, with
+  proxy.tls.secretName.
 - TARPIT_AUDIT_RETENTION_DAYS, or control.auditRetentionDays in the
   chart, keeps the audit log to a fixed number of days. Old entries are
   deleted hourly in small batches. The default still keeps everything.

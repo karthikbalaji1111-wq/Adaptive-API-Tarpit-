@@ -28,6 +28,16 @@ The values file in deploy/helm/tarpit explains every setting. Create the
 Secret yourself in production rather than passing credentials as values,
 and name it in secrets.existingSecret.
 
+Where TLS ends decides what the proxy can see. Behind a load balancer or
+CDN that ends TLS, the proxy only gets a client's JA4 fingerprint if
+the edge passes it on in a header (proxy.ja4Header). The alternative is
+to let the proxy end TLS itself: put a network load balancer in front
+that passes TCP through, set proxy.tls.secretName to a kubernetes.io/tls
+Secret, such as one cert-manager issues, and set proxy.service.port to
+443. Renewed certificates are loaded within a minute without a restart,
+and tarpit_tls_cert_expiry_timestamp_seconds says when the one being
+served runs out.
+
 ## Releases
 
 Pushing a tag such as v0.1.0 runs the release workflow. It refuses a tag
@@ -138,6 +148,13 @@ their last configuration, so traffic is not affected, but people cannot
 use the dashboard or change policies. tarpit_control_requests_total
 breaks requests down by route: errors only on analytics routes point at
 ClickHouse, errors everywhere at Postgres or the control plane itself.
+
+TarpitTLSCertExpiring means a proxy that serves HTTPS itself has a
+certificate with less than two weeks left. Issuers such as cert-manager
+renew a month ahead, so a renewal has failed. Proxies load a renewed
+certificate within a minute of the files changing, and keep serving the
+old one if the new files do not load, so check the issuer's status and
+the Secret named by proxy.tls.secretName.
 
 ## Routine jobs
 
