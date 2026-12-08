@@ -325,3 +325,29 @@ func TestSessionValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestMonitoredRulesOnlyRecord(t *testing.T) {
+	e := mustEngine(t, `{"rules": [
+		{"id": "try-block-curl", "monitor": true, "match": {"user_agent_regex": "curl"}, "action": "block"},
+		{"id": "try-any", "monitor": true, "match": {"path_prefix": "/api"}, "action": "deceive"},
+		{"id": "search", "match": {"path_prefix": "/api/search"}, "action": "throttle", "rate_limit_per_minute": 5}
+	]}`)
+	tests := []struct {
+		ua, path      string
+		want          Action
+		rule, monitor string
+	}{
+		// The first monitored match is recorded and the next real rule decides.
+		{"curl/8.0", "/api/search", ActionThrottle, "search", "try-block-curl"},
+		{"Mozilla/5.0", "/api/search", ActionThrottle, "search", "try-any"},
+		// With no real rule left, the default applies.
+		{"curl/8.0", "/other", ActionAllow, "", "try-block-curl"},
+		{"Mozilla/5.0", "/other", ActionAllow, "", ""},
+	}
+	for _, tc := range tests {
+		d := e.Evaluate(&Request{UserAgent: tc.ua, Path: tc.path, Method: http.MethodGet, Header: http.Header{}})
+		if d.Action != tc.want || d.RuleID != tc.rule || d.Monitored != tc.monitor {
+			t.Errorf("%s %s: got %s/%q/%q, want %s/%q/%q", tc.ua, tc.path, d.Action, d.RuleID, d.Monitored, tc.want, tc.rule, tc.monitor)
+		}
+	}
+}

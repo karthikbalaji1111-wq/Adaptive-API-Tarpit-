@@ -62,6 +62,10 @@ type Decision struct {
 
 	// Tarpit is set when the response should be slowed down.
 	Tarpit *Tarpit
+
+	// Monitored is the first monitored rule that matched, if any. It
+	// changes nothing about the request; it is only recorded.
+	Monitored string
 }
 
 // Engine is a compiled policy. It is read only after Compile returns, so
@@ -85,6 +89,7 @@ type SessionConfig struct {
 
 type compiledRule struct {
 	id          string
+	monitor     bool
 	action      Action
 	rateLimit   int
 	ipRateLimit int
@@ -128,6 +133,7 @@ func Compile(p *Policy) (*Engine, error) {
 	for _, r := range p.Rules {
 		cr := compiledRule{
 			id:          r.ID,
+			monitor:     r.Monitor,
 			action:      r.Action,
 			rateLimit:   r.RateLimit,
 			ipRateLimit: r.IPRateLimit,
@@ -206,16 +212,24 @@ func (e *Engine) NeedsIPRate() bool {
 // Evaluate returns the decision for a request. The first matching rule wins.
 // If nothing matches, the request is allowed under the default rate limit.
 func (e *Engine) Evaluate(req *Request) Decision {
+	monitored := ""
 	for i := range e.rules {
 		r := &e.rules[i]
-		if r.matches(req) {
-			return Decision{Action: r.action, RuleID: r.id, RateLimit: r.rateLimit, IPRateLimit: r.ipRateLimit, Tarpit: r.tarpit}
+		if !r.matches(req) {
+			continue
 		}
+		if r.monitor {
+			if monitored == "" {
+				monitored = r.id
+			}
+			continue
+		}
+		return Decision{Action: r.action, RuleID: r.id, RateLimit: r.rateLimit, IPRateLimit: r.ipRateLimit, Tarpit: r.tarpit, Monitored: monitored}
 	}
 	if e.defaultRateLimit > 0 || e.defaultIPRateLimit > 0 {
-		return Decision{Action: ActionThrottle, RateLimit: e.defaultRateLimit, IPRateLimit: e.defaultIPRateLimit}
+		return Decision{Action: ActionThrottle, RateLimit: e.defaultRateLimit, IPRateLimit: e.defaultIPRateLimit, Monitored: monitored}
 	}
-	return Decision{Action: ActionAllow}
+	return Decision{Action: ActionAllow, Monitored: monitored}
 }
 
 // OverLimit reports whether a throttle decision should refuse req: the

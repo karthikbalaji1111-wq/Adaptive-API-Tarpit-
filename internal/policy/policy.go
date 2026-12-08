@@ -145,6 +145,11 @@ type Rule struct {
 	// Tarpit sets how slow the response is. Required for tarpit, and
 	// optional for deceive, where it slows the fake answer down too.
 	Tarpit *Tarpit `json:"tarpit,omitempty"`
+
+	// Monitor tries a rule out on live traffic. A monitored rule that
+	// matches is only recorded with the request, and the rules after it
+	// decide what happens. Turn it off once the matches look right.
+	Monitor bool `json:"monitor,omitempty"`
 }
 
 // Tarpit controls how a slowed down response behaves.
