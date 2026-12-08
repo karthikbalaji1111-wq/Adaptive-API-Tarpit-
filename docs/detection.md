@@ -46,20 +46,23 @@ or AI agents get real data. Run it locally with make simulate.
 
 ## Latest results
 
-From the three minute run in CI for commit 6240b9f, on the web-app
-policy with session cookies turned on, including the first minute or two
-when the scorer has little history to go on:
+From the three minute run in CI for commit ee35f5a, on the web-app
+policy with session cookies and proof of work turned on, including the
+first minute or two when the scorer has little history to go on:
 
     kind          requests   refused   slowed   fake records   flagged
-    people           1,212        0%       0%             0%    0 of 20
-    scrapers        11,004        0%       0%           100%     3 of 3
+    people           1,212        0%       0%             0%    1 of 20
+    scrapers        10,960        0%       0%           100%     3 of 3
     stealth          2,256        0%       0%           100%     3 of 3
     botnet             157        0%       0%            66%   27 of 27
-    headless           471        0%       0%           100%     2 of 2
+    headless           470        0%       0%           100%     2 of 2
     impersonator       193        0%       0%            24%   36 of 44
     agents             710        0%       0%           100%     2 of 2
 
-People came through untouched and none was flagged. Declared scrapers
+People came through untouched: none was refused, slowed or fed a single
+fake record. The scorer did rate one of the twenty as a likely bot at
+some point in the run, which the CI check allows up to one in twenty,
+but the rating never reached a rule that acts on it. Declared scrapers
 were caught by rules on their first request and fed fake data throughout.
 So was every bot that claims a browser it cannot back up: stealth
 crawlers, headless browsers and AI agents. Nobody was refused, because
@@ -75,11 +78,20 @@ The session check is what moved the two rotating crawlers. On the default
 policy, without it, the botnet got fake data on 15% of its records and
 the impersonator on 3%, because an address was usually rated only after
 it had moved on. With it, any address that has been around for more than
-three seconds without sending back its cookie is fed fake data, so the
-botnet's share rose to 66% and the impersonator's to 24%. What it still
-gets for real is mostly each address's first few seconds, which the
-grace period leaves alone so that a browser always has time to return
-its cookie.
+three seconds without a session cookie is fed fake data, so the botnet's
+share rose to 66% and the impersonator's to 24%. What they still get for
+real is mostly each address's first few seconds, which the grace period
+leaves alone so that a browser always has time to get its cookie.
+
+The impersonator in the simulator keeps one cookie jar per address,
+which is what a careful crawler would do once it noticed the cookie. With
+cookies handed out freely, every one of its addresses then had a session
+and looked like a quiet visitor again: it got fake data on 2.8% of its
+records, in the CI run for commit 5cf806b. Requiring proof of work for
+the cookie brought that back to 24%, because the impersonator copies a
+browser's handshake but runs no script, so it never earns a cookie at
+all. Simulated people solve the challenge once when the page loads, as
+the session script does, and were not harmed in either run.
 
 ## Disguised browsers
 
@@ -165,12 +177,22 @@ grace period, three seconds by default, and still has not sent back the
 cookie it was given. The first request of every new client is never
 matched, so a browser always has its chance to return the cookie.
 
+A crawler can keep one cookie jar per address instead, so that every
+address keeps its cookie and no cookie links two of them. For that the
+session block can require proof of work: the cookie is no longer handed
+out on ordinary answers, and a browser earns it by running a small
+script the proxy serves, which solves a hash puzzle in a fraction of a
+second. A client that runs no script never earns one, and a crawler
+that does must solve it again for every jar. sessions.md covers how it
+works and how to turn it on.
+
 The web-app policy in deploy/policies is the default policy plus a
-session block and one rule that deceives clients claiming to be a
-browser while dropping the session. It is opt-in because an API used by
-programs, rather than by browsers, has no reason to expect cookies back.
-The simulator plays it: people keep their cookies as browsers do, and
-every bot kind drops them.
+session block with proof of work at 16 bits, and one rule that deceives
+clients claiming to be a browser without a session. It is opt-in because
+an API used by programs, rather than by browsers, has no reason to
+expect cookies back. The simulator plays it: people run the script and
+keep their cookies as browsers do, the impersonator keeps a jar per
+address but runs no script, and the other bots drop cookies.
 
 ## What the simulator found
 
@@ -239,12 +261,13 @@ order from a large pool of addresses, with only a few requests from
 each, it leaves too little behind on any one address while it is
 there. The scorer does rate most of those addresses as bots, but usually
 after they have moved on, so on the default policy the impersonator
-still gets real data almost all of the time. The session check above
-catches it when it drops cookies, which rotation all but forces. A
-crawler that keeps one cookie jar per address, and never lets two
-addresses share one, still passes it, and so would need looking across
-addresses at once: many addresses with one exact fingerprint that
-together cover far more of the catalog than people do. HTTP/2 fingerprints (the SETTINGS and
+still gets real data almost all of the time. The session check with
+proof of work catches it a few seconds into each address. A crawler
+that runs a JavaScript engine, or solves the puzzle in its own code,
+and keeps a jar per address, still passes, paying a few milliseconds of
+work per address. Catching that one needs looking across addresses at
+once: many addresses with one exact fingerprint that together cover far
+more of the catalog than people do. HTTP/2 fingerprints (the SETTINGS and
 header order a client sends) would also help, but Go's HTTP server does
 not expose them, so it would need the edge to pass them on as it does
 JA4.
