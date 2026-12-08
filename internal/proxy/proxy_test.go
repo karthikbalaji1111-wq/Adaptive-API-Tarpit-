@@ -59,6 +59,9 @@ func (brokenStore) Hit(context.Context, string, string, time.Time) (state.Observ
 func (brokenStore) SetScores(context.Context, map[string]float64, time.Duration) error {
 	return errors.New("connection refused")
 }
+func (brokenStore) Claim(context.Context, string, time.Duration) (bool, error) {
+	return false, errors.New("connection refused")
+}
 func (brokenStore) Ping(context.Context) error { return errors.New("down") }
 
 func newHarness(t *testing.T, store state.Store, failOpen bool) *harness {

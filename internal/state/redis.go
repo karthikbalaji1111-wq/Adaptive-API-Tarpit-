@@ -148,6 +148,15 @@ func (r *Redis) scoreKey(clientID string) string {
 	return r.prefix + "score:{" + clientID + "}"
 }
 
+// Claim implements Store.
+func (r *Redis) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	ok, err := r.client.SetNX(ctx, r.prefix+"claim:"+key, 1, ttl).Result()
+	if err != nil {
+		return false, fmt.Errorf("redis claim: %w", err)
+	}
+	return ok, nil
+}
+
 // Ping implements Store.
 func (r *Redis) Ping(ctx context.Context) error {
 	return r.client.Ping(ctx).Err()

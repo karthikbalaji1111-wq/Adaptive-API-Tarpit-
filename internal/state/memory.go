@@ -19,6 +19,7 @@ type memoryShard struct {
 	mu      sync.Mutex
 	clients map[string]*counter
 	scores  map[string]score
+	claims  map[string]time.Time // key -> when the claim runs out
 }
 
 type score struct {
@@ -39,6 +40,7 @@ func NewMemory() *Memory {
 	for i := range m.shards {
 		m.shards[i].clients = make(map[string]*counter)
 		m.shards[i].scores = make(map[string]score)
+		m.shards[i].claims = make(map[string]time.Time)
 	}
 	return m
 }
@@ -97,6 +99,19 @@ func (m *Memory) SetScores(_ context.Context, scores map[string]float64, ttl tim
 	return nil
 }
 
+// Claim implements Store.
+func (m *Memory) Claim(_ context.Context, key string, ttl time.Duration) (bool, error) {
+	now := time.Now()
+	s := m.shard(key)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if until, ok := s.claims[key]; ok && now.Before(until) {
+		return false, nil
+	}
+	s.claims[key] = now.Add(ttl)
+	return true, nil
+}
+
 // Ping implements Store. Memory is always reachable.
 func (m *Memory) Ping(context.Context) error { return nil }
 
@@ -115,6 +130,11 @@ func (m *Memory) Sweep(now time.Time) {
 		for id, sc := range s.scores {
 			if !now.Before(sc.expires) {
 				delete(s.scores, id)
+			}
+		}
+		for key, until := range s.claims {
+			if !now.Before(until) {
+				delete(s.claims, key)
 			}
 		}
 		s.mu.Unlock()

@@ -43,6 +43,11 @@ type Store interface {
 	// after ttl, so a client the scorer stops seeing goes back to zero.
 	SetScores(ctx context.Context, scores map[string]float64, ttl time.Duration) error
 
+	// Claim reports whether this is the first claim of key within ttl.
+	// It makes one-time tokens, such as a solved challenge, single use
+	// across every proxy.
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
+
 	// Ping checks that the store can be reached.
 	Ping(ctx context.Context) error
 }

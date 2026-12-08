@@ -145,6 +145,19 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 		}
 	})
 
+	t.Run("a key can be claimed once", func(t *testing.T) {
+		s := newStore(t)
+		for i, want := range []bool{true, false, false} {
+			got, err := s.Claim(ctx, "challenge-1", time.Minute)
+			if err != nil || got != want {
+				t.Fatalf("claim %d = %v, %v; want %v", i, got, err, want)
+			}
+		}
+		if got, _ := s.Claim(ctx, "challenge-2", time.Minute); !got {
+			t.Fatal("another key should be free")
+		}
+	})
+
 	t.Run("ping", func(t *testing.T) {
 		if err := newStore(t).Ping(ctx); err != nil {
 			t.Fatal(err)
