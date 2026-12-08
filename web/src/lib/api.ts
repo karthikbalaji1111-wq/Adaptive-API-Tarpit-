@@ -256,6 +256,7 @@ export interface PolicyTest {
     risk_score?: number;
     has_session?: boolean;
     client_age_seconds?: number;
+    follows_canary?: boolean;
   };
 }
 

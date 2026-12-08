@@ -17,6 +17,7 @@ export function PolicyTester({ tenant, draft }: { tenant: string; draft: string 
   const [rate, setRate] = useState("10");
   const [risk, setRisk] = useState("0");
   const [session, setSession] = useState(true);
+  const [canary, setCanary] = useState(false);
   const [result, setResult] = useState<{ r: PolicyTestResult; draft: boolean }>();
   const [error, setError] = useState<string>();
 
@@ -41,6 +42,7 @@ export function PolicyTester({ tenant, draft }: { tenant: string; draft: string 
           risk_score: Number(risk) || 0,
           has_session: session,
           client_age_seconds: 60,
+          follows_canary: canary,
         },
       });
       setResult({ r, draft: policy !== undefined });
@@ -92,6 +94,9 @@ export function PolicyTester({ tenant, draft }: { tenant: string; draft: string 
         </label>
         <label>
           <input type="checkbox" checked={session} onChange={(e) => setSession(e.target.checked)} /> Has a session cookie
+        </label>
+        <label>
+          <input type="checkbox" checked={canary} onChange={(e) => setCanary(e.target.checked)} /> Asked for a canary record
         </label>
       </div>
       <div className="row">
