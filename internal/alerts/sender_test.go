@@ -42,6 +42,21 @@ func TestSendSignsAndDelivers(t *testing.T) {
 	}
 }
 
+func TestSendAddsTheDashboardLink(t *testing.T) {
+	var got Message
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+	}))
+	defer srv.Close()
+	s := NewSender(SenderConfig{AllowPrivate: true, DashboardURL: "https://tarpit.example.com"})
+	if res := s.Send(context.Background(), Webhook{URL: srv.URL}, Message{Type: EventPing, Tenant: "shop"}); !res.OK() {
+		t.Fatalf("result: %+v", res)
+	}
+	if got.URL != "https://tarpit.example.com/t/shop/alerts" {
+		t.Errorf("url = %q", got.URL)
+	}
+}
+
 func TestSendSignsWithTheOldSecretToo(t *testing.T) {
 	var header string
 	var body []byte

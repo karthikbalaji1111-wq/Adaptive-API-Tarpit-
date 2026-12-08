@@ -47,3 +47,38 @@ func TestRender(t *testing.T) {
 		t.Error("ValidFormat")
 	}
 }
+
+func TestLink(t *testing.T) {
+	const base = "https://tarpit.example.com/"
+	cases := []struct {
+		msg  Message
+		want string
+	}{
+		{Message{Tenant: "shop", Data: analytics.ClientSummary{ClientID: "abc"}}, "https://tarpit.example.com/t/shop/clients/abc"},
+		{Message{Tenant: "shop", Data: analytics.ChainSummary{ChainID: "c9"}}, "https://tarpit.example.com/t/shop/clients"},
+		{Message{Tenant: "shop", Data: CanaryFollow{Canary: "734218650"}}, "https://tarpit.example.com/t/shop/canaries?token=734218650"},
+		{Message{Tenant: "shop", Type: EventPing}, "https://tarpit.example.com/t/shop/alerts"},
+		{Message{Tenant: "a b", Data: analytics.ClientSummary{ClientID: "x/y"}}, "https://tarpit.example.com/t/a%20b/clients/x%2Fy"},
+	}
+	for _, c := range cases {
+		if got := Link(base, c.msg); got != c.want {
+			t.Errorf("Link(%+v) = %s, want %s", c.msg.Data, got, c.want)
+		}
+	}
+	if got := Link("", cases[0].msg); got != "" {
+		t.Errorf("no base gave %q", got)
+	}
+
+	// Slack gets the link in its own syntax, JSON as a field.
+	msg := cases[0].msg
+	msg.URL = cases[0].want
+	body, _ := render(FormatSlack, msg)
+	if !strings.Contains(string(body), "<https://tarpit.example.com/t/shop/clients/abc|Open in the dashboard>") {
+		t.Errorf("slack body %s", body)
+	}
+	body, _ = render(FormatJSON, msg)
+	var got Message
+	if err := json.Unmarshal(body, &got); err != nil || got.URL != cases[0].want {
+		t.Errorf("json url %q, %v", got.URL, err)
+	}
+}

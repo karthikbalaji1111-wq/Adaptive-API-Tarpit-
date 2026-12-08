@@ -22,6 +22,9 @@ type Message struct {
 	Tenant string    `json:"tenant"`
 	At     time.Time `json:"at"`
 	Data   any       `json:"data"`
+	// URL opens the matching dashboard page. It is set when the sender
+	// knows where the dashboard lives.
+	URL string `json:"url,omitempty"`
 }
 
 // Result says how one delivery went.
@@ -54,6 +57,10 @@ type SenderConfig struct {
 	AllowPrivate bool
 	// UserAgent is sent with every delivery.
 	UserAgent string
+	// DashboardURL is where people open the dashboard, such as
+	// https://tarpit.example.com. When set, each message links to the
+	// page about what it reports.
+	DashboardURL string
 }
 
 // Sender posts messages to webhooks.
@@ -122,6 +129,9 @@ var sharedSpace = netip.MustParsePrefix("100.64.0.0/10")
 // ctx ends.
 func (s *Sender) Send(ctx context.Context, h Webhook, msg Message) Result {
 	start := time.Now()
+	if msg.URL == "" {
+		msg.URL = Link(s.cfg.DashboardURL, msg)
+	}
 	body, err := render(h.Format, msg)
 	if err != nil {
 		return Result{Err: err.Error()}
