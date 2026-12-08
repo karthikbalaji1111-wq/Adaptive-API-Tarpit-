@@ -80,6 +80,38 @@ two in constant time, and refuse a t more than five minutes from its own
 clock, so a captured delivery cannot be replayed later. The Go package
 internal/alerts has a Verify function that does all of this.
 
+The same check in Python, given the raw body as bytes:
+
+    import hashlib, hmac, time
+
+    def verify(secret: bytes, header: str, body: bytes, tolerance=300) -> bool:
+        pairs = [p.strip().split("=", 1) for p in header.split(",") if "=" in p]
+        ts = next((v for k, v in pairs if k == "t"), "")
+        if not ts.isdigit() or abs(time.time() - int(ts)) > tolerance:
+            return False
+        want = hmac.new(secret, ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+        return any(hmac.compare_digest(want, v) for k, v in pairs if k == "v1")
+
+And in Node, given the raw body as a Buffer. Read it before any JSON
+parsing, because parsing and printing it again changes the bytes:
+
+    const crypto = require("node:crypto");
+
+    function verify(secret, header, body, toleranceSeconds = 300) {
+      const pairs = header.split(",").map((p) => p.trim().split("=", 2));
+      const ts = (pairs.find(([k]) => k === "t") || [])[1] || "";
+      if (!/^\d+$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > toleranceSeconds) return false;
+      const want = crypto.createHmac("sha256", secret).update(ts + ".").update(body).digest();
+      return pairs.some(([k, v]) => {
+        if (k !== "v1" || !/^[0-9a-f]{64}$/.test(v)) return false;
+        return crypto.timingSafeEqual(want, Buffer.from(v, "hex"));
+      });
+    }
+
+Both accept any of the v1 values, which matters while a secret is being
+replaced, as described below. They were checked against headers made by
+the Go sender, including one carrying two signatures.
+
 The secret is shown once, when the webhook is created. Making a new one
 from the alerts page or the API does not break the receiver: for a day
 after, each delivery carries two v1 values, one from each secret, so a
