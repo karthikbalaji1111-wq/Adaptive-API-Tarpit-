@@ -202,12 +202,15 @@ draft given as policy:
         "ip_requests_per_minute": 40,
         "risk_score": 72,
         "has_session": false,
-        "client_age_seconds": 60
+        "client_age_seconds": 60,
+        "follows_canary": false
       }
     }
 
-Every field of request is optional. Rates, score, session and age stand
-in for what the proxy would know about the client from live traffic.
+Every field of request is optional. Rates, score, session, age and
+follows_canary stand in for what the proxy would know about the client
+from live traffic; follows_canary says the client asked for a canary
+record, and shows up among the contradictions.
 The answer gives the action, the rule that decided (empty for the
 default), a monitored rule that matched, whether a throttle would answer
 429, and the browser contradictions the proxy would see. A draft that
