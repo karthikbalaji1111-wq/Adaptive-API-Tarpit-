@@ -289,3 +289,59 @@ func TestOldModelsGainNewWeights(t *testing.T) {
 		t.Fatalf("model = %+v", m)
 	}
 }
+
+// A client whose headers contradict its claimed browser is suspicious on
+// its own, even when it otherwise behaves like a person, and even after
+// the model has learned from caught bots that never pretend to be
+// browsers.
+func TestContradictionsCountWhateverTheModelLearned(t *testing.T) {
+	s := NewScorer(nil)
+	for i := uint64(0); i < 10; i++ {
+		s.Score(population(i, 300, 60, 0.8))
+	}
+
+	r := rand.New(rand.NewPCG(7, 3))
+	disguised := human(r, "disguised")
+	disguised.QuietAllows = false
+	disguised.FlaggedRatio = 1
+	res := scoreOf(t, s.Score(append(population(43, 300, 0, 0), disguised)), "disguised")
+	if res.Score < 70 {
+		t.Fatalf("disguised client scored %.1f, want at least 70", res.Score)
+	}
+	if !strings.Contains(strings.Join(res.Reasons, ";"), "contradict") {
+		t.Fatalf("reasons %v should name the contradiction", res.Reasons)
+	}
+}
+
+// Disguised bots must not be able to make contradictions look normal by
+// outnumbering people, as they could with a crowd-relative feature.
+func TestCrowdOfDisguisedBotsStaysSuspicious(t *testing.T) {
+	r := rand.New(rand.NewPCG(8, 4))
+	var batch []Client
+	for i := range 20 {
+		batch = append(batch, human(r, fmt.Sprintf("h%d", i)))
+	}
+	for i := range 60 {
+		c := human(r, fmt.Sprintf("d%d", i))
+		c.FlaggedRatio = 1
+		batch = append(batch, c)
+	}
+	results := NewScorer(nil).Score(batch)
+	for _, res := range results {
+		isBot := strings.HasPrefix(res.ClientID, "d")
+		if isBot && res.Score < 70 || !isBot && res.Score >= 50 {
+			t.Fatalf("%s scored %.1f", res.ClientID, res.Score)
+		}
+	}
+}
+
+func scoreOf(t *testing.T, results []Result, id string) Result {
+	t.Helper()
+	for _, r := range results {
+		if r.ClientID == id {
+			return r
+		}
+	}
+	t.Fatalf("no result for %s", id)
+	return Result{}
+}

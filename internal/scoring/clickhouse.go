@@ -68,6 +68,7 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 			user_agent      String,
 			tls_hash        LowCardinality(String),
 			header_shape    LowCardinality(String),
+			client_flags    UInt16,
 			has_referer     Bool,
 			action          LowCardinality(String),
 			rule            LowCardinality(String),
@@ -99,35 +100,75 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 		TTL toDateTime(ts) + INTERVAL 14 DAY`,
 	}
 
-	if len(cfg.KafkaBrokers) > 0 {
-		if cfg.KafkaGroup == "" {
-			cfg.KafkaGroup = "tarpit-clickhouse"
-		}
-		protocol := "plaintext"
-		if cfg.KafkaTLS {
-			protocol = "ssl"
-		}
-		stmts = append(stmts,
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests_queue AS requests
-			ENGINE = Kafka
-			SETTINGS kafka_broker_list = %s,
-			         kafka_topic_list = %s,
-			         kafka_group_name = %s,
-			         kafka_format = 'JSONEachRow',
-			         kafka_security_protocol = %s,
-			         kafka_skip_broken_messages = 1000,
-			         kafka_num_consumers = 1`,
-				quote(strings.Join(cfg.KafkaBrokers, ",")), quote(cfg.KafkaTopic), quote(cfg.KafkaGroup), quote(protocol)),
-			`CREATE MATERIALIZED VIEW IF NOT EXISTS requests_ingest TO requests AS SELECT * FROM requests_queue`,
-		)
+	// Columns added after the first release. New installs already have
+	// them from CREATE TABLE above.
+	stmts = append(stmts,
+		`ALTER TABLE requests ADD COLUMN IF NOT EXISTS client_flags UInt16 DEFAULT 0 AFTER header_shape`,
+	)
+
+	if err := w.exec(ctx, stmts); err != nil {
+		return err
+	}
+	if len(cfg.KafkaBrokers) == 0 {
+		return nil
 	}
 
+	if cfg.KafkaGroup == "" {
+		cfg.KafkaGroup = "tarpit-clickhouse"
+	}
+	protocol := "plaintext"
+	if cfg.KafkaTLS {
+		protocol = "ssl"
+	}
+	// A Kafka engine table cannot be altered. If the queue was made before
+	// a column was added to requests, drop it and its view so they are
+	// made again with every column. Read positions live in the consumer
+	// group, so nothing is lost or read twice.
+	var queue []string
+	stale, err := w.queueIsStale(ctx)
+	if err != nil {
+		return err
+	}
+	if stale {
+		queue = append(queue, `DROP VIEW IF EXISTS requests_ingest`, `DROP TABLE IF EXISTS requests_queue`)
+	}
+	queue = append(queue,
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests_queue AS requests
+		ENGINE = Kafka
+		SETTINGS kafka_broker_list = %s,
+		         kafka_topic_list = %s,
+		         kafka_group_name = %s,
+		         kafka_format = 'JSONEachRow',
+		         kafka_security_protocol = %s,
+		         kafka_skip_broken_messages = 1000,
+		         kafka_num_consumers = 1`,
+			quote(strings.Join(cfg.KafkaBrokers, ",")), quote(cfg.KafkaTopic), quote(cfg.KafkaGroup), quote(protocol)),
+		`CREATE MATERIALIZED VIEW IF NOT EXISTS requests_ingest TO requests AS SELECT * FROM requests_queue`,
+	)
+	return w.exec(ctx, queue)
+}
+
+func (w *Warehouse) exec(ctx context.Context, stmts []string) error {
 	for _, s := range stmts {
 		if err := w.conn.Exec(ctx, s); err != nil {
 			return fmt.Errorf("clickhouse migrate: %w", err)
 		}
 	}
 	return nil
+}
+
+// queueIsStale reports whether the Kafka queue table exists but lacks a
+// column that requests has.
+func (w *Warehouse) queueIsStale(ctx context.Context) (bool, error) {
+	var missing uint64
+	err := w.conn.QueryRow(ctx, `SELECT count() FROM system.columns
+		WHERE database = currentDatabase() AND table = 'requests'
+		AND name NOT IN (SELECT name FROM system.columns WHERE database = currentDatabase() AND table = 'requests_queue')
+		AND (SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'requests_queue') > 0`).Scan(&missing)
+	if err != nil {
+		return false, fmt.Errorf("clickhouse migrate: %w", err)
+	}
+	return missing > 0, nil
 }
 
 // browserFamily groups user agents by browser engine, so a TLS handshake
@@ -145,7 +186,7 @@ const browserFamily = `multiIf(
 var featureQuery = `
 WITH
 recent AS (
-	SELECT tenant_id, client_id, ts, path, status, has_referer, header_shape, tls_hash, user_agent, action, rule, risk_score
+	SELECT tenant_id, client_id, ts, path, status, has_referer, header_shape, client_flags, tls_hash, user_agent, action, rule, risk_score
 	FROM requests
 	WHERE ts >= now64(3) - toIntervalSecond({window:UInt32})
 ),
@@ -168,6 +209,7 @@ per_client AS (
 		uniqExact(path) / count() AS distinct_paths,
 		countIf(status >= 400) / count() AS error_ratio,
 		avg(has_referer) AS referer_ratio,
+		avg(client_flags != 0) AS flagged_ratio,
 		arraySort(x -> x.1, groupArray(2000)((toUnixTimestamp64Milli(ts), path))) AS ordered,
 		arrayPopFront(arrayDifference(arrayMap(x -> x.1, ordered))) AS gaps,
 		if(length(gaps) >= 2 AND arrayAvg(gaps) > 0,
@@ -198,7 +240,7 @@ per_client AS (
 )
 SELECT
 	p.tenant_id, p.client_id, p.requests, p.rpm, p.distinct_paths, p.error_ratio, p.referer_ratio,
-	p.gap_cv, p.sequential,
+	p.gap_cv, p.sequential, p.flagged_ratio,
 	s.clients / t.clients AS header_share,
 	if(p.tls_hash = '', -1, tls.share) AS tls_share,
 	p.rule_hits, p.quiet,
@@ -234,7 +276,7 @@ func (w *Warehouse) RecentClients(ctx context.Context, window time.Duration, min
 		)
 		if err := rows.Scan(
 			&c.TenantID, &c.ID, &c.Requests, &c.RatePerMinute, &c.DistinctPaths, &c.ErrorRatio, &c.RefererRatio,
-			&c.GapCV, &c.SequentialRatio, &c.HeaderShare, &c.TLSShare, &c.RuleHits, &c.QuietAllows,
+			&c.GapCV, &c.SequentialRatio, &c.FlaggedRatio, &c.HeaderShare, &c.TLSShare, &c.RuleHits, &c.QuietAllows,
 			&startIDs, &endIDs, &startTimes, &endTimes,
 		); err != nil {
 			return nil, fmt.Errorf("feature row: %w", err)

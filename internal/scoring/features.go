@@ -25,6 +25,7 @@ const (
 	FeatHeaderRarity
 	FeatTLSMismatch
 	FeatHandoff
+	FeatInconsistent
 	numFeatures
 )
 
@@ -44,6 +45,7 @@ var featureInfo = [numFeatures]struct {
 	FeatHeaderRarity: {"header_rarity", "sends a header set that few other clients use"},
 	FeatTLSMismatch:  {"tls_mismatch", "TLS handshake does not match its claimed browser"},
 	FeatHandoff:      {"handoff", "picks up a crawl where other addresses left off, like a botnet rotating exits"},
+	FeatInconsistent: {"inconsistent", "headers or TLS handshake contradict the browser it claims to be"},
 }
 
 // FeatureNames lists the features in vector order.
@@ -73,6 +75,7 @@ type Client struct {
 	SequentialRatio float64 // share of requests for the id right after the last
 	HeaderShare     float64 // share of the tenant's clients using the same header set
 	TLSShare        float64 // share of same-browser clients with this TLS hash; -1 if unknown
+	FlaggedRatio    float64 // share of requests that contradict the claimed browser
 
 	// Runs are the stretches where the client asked for ids one after
 	// another (n, n+1, n+2...). They let the scorer see one crawl being
@@ -102,6 +105,7 @@ func (c *Client) Vector() Vector {
 	if c.TLSShare >= 0 {
 		v[FeatTLSMismatch] = 1 - c.TLSShare
 	}
+	v[FeatInconsistent] = c.FlaggedRatio
 	return v
 }
 

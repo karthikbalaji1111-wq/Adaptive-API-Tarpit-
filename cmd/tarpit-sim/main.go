@@ -1,7 +1,7 @@
 // Command tarpit-sim drives traffic at a protected API.
 //
-// "tarpit-sim mix" plays people, scrapers, stealth crawlers and a botnet at
-// once and reports how each was treated. "tarpit-sim load" sends one kind
+// "tarpit-sim mix" plays people and several kinds of bot at once and
+// reports how each was treated. "tarpit-sim load" sends one kind
 // of request as fast as it can and reports throughput and latency.
 package main
 
@@ -72,7 +72,11 @@ func runMix(ctx context.Context, args []string, out io.Writer) error {
 		scrapers = fs.Int("scrapers", 3, "scrapers that admit what they are")
 		stealth  = fs.Int("stealth", 3, "crawlers that pretend to be browsers")
 		botnets  = fs.Int("botnets", 1, "botnets, each one crawl spread over many addresses")
-		size     = fs.Int("botnet-size", 200, "addresses per botnet")
+		size     = fs.Int("botnet-size", 200, "addresses per botnet or impersonator")
+		headless = fs.Int("headless", 2, "headless browsers clicking through pages")
+		imperson = fs.Int("impersonators", 1, "crawlers that copy Chrome exactly and rotate addresses")
+		agents   = fs.Int("agents", 2, "AI agents fetching pages for a language model")
+		ja4      = fs.String("ja4-header", "", "send each client's TLS fingerprint in this header, as a TLS-terminating edge would")
 		seed     = fs.Uint64("seed", 1, "random seed, for repeatable runs")
 		asJSON   = fs.Bool("json", false, "print the report as JSON")
 		control  = fs.String("control", "", "control plane URL; when set, also report how many addresses the scorer flagged")
@@ -99,12 +103,16 @@ func runMix(ctx context.Context, args []string, out io.Writer) error {
 		Host:     *host,
 		Duration: *duration,
 		Counts: map[sim.Kind]int{
-			sim.Human:   *humans,
-			sim.Scraper: *scrapers,
-			sim.Stealth: *stealth,
-			sim.Botnet:  *botnets,
+			sim.Human:        *humans,
+			sim.Scraper:      *scrapers,
+			sim.Stealth:      *stealth,
+			sim.Botnet:       *botnets,
+			sim.Headless:     *headless,
+			sim.Impersonator: *imperson,
+			sim.Agent:        *agents,
 		},
 		BotnetSize: *size,
+		JA4Header:  *ja4,
 		Seed:       *seed,
 	}, t)
 	if *control != "" {

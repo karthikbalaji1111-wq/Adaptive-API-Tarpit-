@@ -31,6 +31,7 @@ var minSpread = Vector{
 	FeatHeaderRarity: 0.05,
 	FeatTLSMismatch:  0.05,
 	FeatHandoff:      0.05,
+	FeatInconsistent: 0.05,
 }
 
 // logScale puts request rate on a log scale before it is compared.
@@ -69,7 +70,28 @@ func NewBaseline(vs []Vector) Baseline {
 		b.Median[f] = med
 		b.Spread[f] = math.Max(1.4826*median(col), minSpread[f])
 	}
+	for _, f := range absoluteFeatures {
+		b.Median[f], b.Spread[f] = 0, minSpread[f]
+	}
 	return b
+}
+
+// absoluteFeatures are measured against zero instead of the crowd. A
+// real browser never contradicts itself, so the right baseline is none at
+// all, and a crowd of disguised bots must not be able to make
+// contradictions look normal by outnumbering people.
+var absoluteFeatures = []int{FeatInconsistent}
+
+// evidenceFloor is the lowest probability a client gets from features
+// that are evidence on their own, whatever the trained model says. The
+// model learns from bots the rules caught, which mostly do not pretend
+// to be browsers, so it would otherwise learn to ignore contradictions.
+func evidenceFloor(z Vector) float64 {
+	sum := 0.0
+	for _, f := range absoluteFeatures {
+		sum += anomalyWeights[f] * z[f]
+	}
+	return sigmoid(sum - anomalyOffset)
 }
 
 // Z returns how many spreads above normal each feature is. Values below
@@ -97,6 +119,7 @@ var anomalyWeights = Vector{
 	FeatHeaderRarity: 0.5,
 	FeatTLSMismatch:  1.0,
 	FeatHandoff:      1.0,
+	FeatInconsistent: 0.8,
 }
 
 // anomalyOffset sets how unusual a client must be before its score climbs.

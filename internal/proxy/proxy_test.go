@@ -407,6 +407,22 @@ func TestEventsDescribeEachRequest(t *testing.T) {
 	}
 }
 
+func TestEventsCarryBrowserContradictions(t *testing.T) {
+	h := newHarness(t, state.NewMemory(), true)
+	col := &eventCollector{}
+	h.proxy.cfg.Events = col
+
+	// A Chrome user agent with none of the other headers Chrome sends.
+	h.do("/products", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", nil)
+	<-h.seen
+	if len(col.got) != 1 {
+		t.Fatalf("got %d events", len(col.got))
+	}
+	if f := fingerprint.Flags(col.got[0].ClientFlags); f&fingerprint.FlagNoLanguage == 0 {
+		t.Fatalf("flags = %v, want no_accept_language", f.Names())
+	}
+}
+
 func TestRiskScoreDrivesDecision(t *testing.T) {
 	store := state.NewMemory()
 	h := newHarness(t, store, true)

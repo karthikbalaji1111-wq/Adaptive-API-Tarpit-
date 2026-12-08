@@ -13,6 +13,8 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 )
 
 // Action is what the proxy does with a request.
@@ -132,6 +134,12 @@ type Match struct {
 	CIDRs          []string `json:"cidrs,omitempty"`
 	MissingHeaders []string `json:"missing_headers,omitempty"`
 
+	// Contradictions matches requests that contradict the browser their
+	// user agent claims in any of the listed ways, such as "headless" or
+	// "tls_mismatch". "any" stands for every kind. The proxy sees these on
+	// the first request, so they catch a client before it has a score.
+	Contradictions []string `json:"contradictions,omitempty"`
+
 	// MinRequestsPerMinute matches clients that are already sending at
 	// least this many requests per minute.
 	MinRequestsPerMinute int `json:"min_requests_per_minute,omitempty"`
@@ -154,6 +162,14 @@ const (
 )
 
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// contradictionBits turns a contradiction name into its flag bits.
+func contradictionBits(name string) (fingerprint.Flags, bool) {
+	if name == "any" {
+		return ^fingerprint.Flags(0), true
+	}
+	return fingerprint.FlagByName(name)
+}
 
 // Parse decodes a policy from JSON and checks it. Unknown fields are
 // rejected so that typos in a policy file do not pass silently.
@@ -259,6 +275,11 @@ func (r *Rule) validate() []error {
 	for _, h := range m.MissingHeaders {
 		if strings.TrimSpace(h) == "" {
 			errs = append(errs, errors.New("missing_headers must not contain empty names"))
+		}
+	}
+	for _, c := range m.Contradictions {
+		if _, ok := contradictionBits(c); !ok {
+			errs = append(errs, fmt.Errorf("unknown contradiction %q", c))
 		}
 	}
 	if m.MinRequestsPerMinute < 0 {

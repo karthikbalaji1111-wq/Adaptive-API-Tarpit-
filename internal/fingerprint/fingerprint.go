@@ -18,24 +18,46 @@ type Fingerprint struct {
 	IP        netip.Addr
 	UserAgent string
 
-	// TLS is the handshake fingerprint, empty for plain HTTP.
+	// TLS is the JA4 fingerprint of the handshake. It is empty when the
+	// handshake is not known: plain HTTP, or TLS ended at an edge that does
+	// not pass the fingerprint on.
 	TLS string
 
 	// Headers is a hash of which headers were sent. Real browsers send a
 	// fairly fixed set, while scripts often send only a few.
 	Headers string
+
+	// Flags lists ways the request contradicts the browser it claims to be.
+	Flags Flags
 }
 
 // Builder makes fingerprints from requests.
 type Builder struct {
-	ips *IPResolver
-	tls *TLSRecorder
+	ips     *IPResolver
+	tls     *TLSRecorder
+	edgeJA4 string
+}
+
+// Option changes how a Builder works.
+type Option func(*Builder)
+
+// WithEdgeJA4 reads the JA4 fingerprint from the named header when TLS
+// ends at an edge in front of the proxy, such as a CDN or load balancer
+// set up to pass it on. The header is only believed when the request came
+// from a trusted proxy, the same ones trusted for X-Forwarded-For, so a
+// client cannot claim a browser's fingerprint by sending it itself.
+func WithEdgeJA4(header string) Option {
+	return func(b *Builder) { b.edgeJA4 = http.CanonicalHeaderKey(header) }
 }
 
 // NewBuilder returns a Builder. The TLS recorder may be nil when the proxy
 // does not terminate TLS itself.
-func NewBuilder(ips *IPResolver, tls *TLSRecorder) *Builder {
-	return &Builder{ips: ips, tls: tls}
+func NewBuilder(ips *IPResolver, tls *TLSRecorder, opts ...Option) *Builder {
+	b := &Builder{ips: ips, tls: tls}
+	for _, o := range opts {
+		o(b)
+	}
+	return b
 }
 
 // Build fingerprints a request.
@@ -43,11 +65,19 @@ func (b *Builder) Build(r *http.Request) Fingerprint {
 	fp := Fingerprint{
 		IP:        b.ips.ClientIP(r),
 		UserAgent: r.UserAgent(),
-		Headers:   headerShape(r.Header),
+		Headers:   headerShape(r.Header, b.edgeJA4),
 	}
-	if b.tls != nil {
+	fromTrusted := b.ips.isTrusted(peerAddr(r.RemoteAddr))
+	switch {
+	case r.TLS != nil && b.tls != nil:
 		fp.TLS = b.tls.Lookup(r)
+	case b.edgeJA4 != "" && fromTrusted:
+		if v := strings.TrimSpace(r.Header.Get(b.edgeJA4)); validJA4(v) {
+			fp.TLS = v
+		}
 	}
+	secure := r.TLS != nil || fromTrusted && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	fp.Flags = CheckConsistency(r.Header, fp.UserAgent, secure, fp.TLS)
 
 	sum := sha256.New()
 	sum.Write([]byte(fp.IP.String()))
@@ -61,12 +91,29 @@ func (b *Builder) Build(r *http.Request) Fingerprint {
 	return fp
 }
 
+// validJA4 accepts only values shaped exactly like a JA4, so a broken or
+// hostile edge cannot fill the warehouse with junk.
+func validJA4(s string) bool {
+	if len(s) != 36 || s[10] != '_' || s[23] != '_' {
+		return false
+	}
+	if _, ok := ParseJA4(s); !ok {
+		return false
+	}
+	for _, c := range s[11:23] + s[24:] {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // headerShape hashes the names of the headers that were sent, ignoring
 // their values and ones that change per request or are added by proxies.
-func headerShape(h http.Header) string {
+func headerShape(h http.Header, edgeHeader string) string {
 	names := make([]string, 0, len(h))
 	for name := range h {
-		if _, skip := volatileHeaders[name]; skip {
+		if _, skip := volatileHeaders[name]; skip || name == edgeHeader {
 			continue
 		}
 		names = append(names, strings.ToLower(name))

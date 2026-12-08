@@ -73,12 +73,13 @@ person() {
 	done
 }
 
-# The stealth bot: browser user agent and an Accept header, so no rule
-# catches it, but it walks every id in order at a steady pace.
+# The stealth bot: browser user agent and the headers a browser sends over
+# plain HTTP, so no rule catches it, but it walks every id in order at a
+# steady pace. Only the scorer can catch it.
 stealth() {
 	for i in $(seq 1 150); do
 		curl -s -o /dev/null "localhost:8080/api/products/$i" \
-			-H "User-Agent: Mozilla/5.0 (Stealth) Chrome/120.0" -H "Accept: application/json"
+			-H "User-Agent: Mozilla/5.0 (Stealth) Chrome/120.0" -H "Accept: application/json" -H "Accept-Language: en-US"
 		sleep 0.1
 	done
 }
@@ -140,7 +141,7 @@ echo "analytics list the stealth bot among the riskiest clients"
 
 step "Checking that the stealth bot is now handled by the risk rules"
 marker=$(date +%s%N)
-curl -s -o /dev/null "localhost:8080/api/products/1?probe=$marker" -H "User-Agent: Mozilla/5.0 (Stealth) Chrome/120.0" -H "Accept: application/json"
+curl -s -o /dev/null "localhost:8080/api/products/1?probe=$marker" -H "User-Agent: Mozilla/5.0 (Stealth) Chrome/120.0" -H "Accept: application/json" -H "Accept-Language: en-US"
 # Events reach ClickHouse in small batches, so give it a moment.
 for _ in $(seq 1 20); do
 	action=$(ch "SELECT action FROM requests WHERE user_agent LIKE '%Stealth%' ORDER BY ts DESC LIMIT 1")
@@ -159,7 +160,7 @@ for _ in $(seq 1 30); do
 	curl -s -o /dev/null localhost:10000/healthz && break
 	sleep 1
 done
-browser=(-H "User-Agent: Mozilla/5.0 (Gateway) Chrome/120.0" -H "Accept: application/json")
+browser=(-H "User-Agent: Mozilla/5.0 (Gateway) Chrome/120.0" -H "Accept: application/json" -H "Accept-Language: en-US")
 code=$(curl -s -o /dev/null -w '%{http_code}' "${browser[@]}" localhost:10000/api/products/3)
 [ "$code" = 200 ] || fail "a person through Envoy got $code"
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "User-Agent: Mozilla/5.0" -H "Accept:" localhost:10000/api/products/3)

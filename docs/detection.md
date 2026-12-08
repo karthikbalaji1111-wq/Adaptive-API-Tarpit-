@@ -5,52 +5,144 @@ from the clients' side, and the two scoring flaws the measurement found.
 
 ## How it is measured
 
-tarpit-sim mix plays four kinds of client through the full stack at once.
+tarpit-sim mix plays seven kinds of client through the full stack at once.
 Twenty people browse with pauses to read, follow links and send a
-Referer. Three declared scrapers crawl the catalog and say what they are
-in their user agent. Three stealth crawlers crawl the same way but send a
-browser's headers, so no plain rule can catch them. One botnet crawls from
+Referer, each on a real browser profile: Chrome on Windows or macOS,
+Firefox or Safari, with the headers and TLS fingerprint that browser
+sends. Three declared scrapers crawl the catalog and say what they are
+in their user agent. Three stealth crawlers crawl the same way with a
+browser's user agent and a few copied headers. One botnet crawls from
 two hundred addresses, sending only a few requests from each, the way a
 residential proxy network rotates exits.
+
+Three newer kinds copy what scraping looks like today. Two headless
+browsers click through list pages and the products on them, in a random
+order, with the list page as Referer; their user agent is patched, as a
+stealth plugin does, but their client hints still name HeadlessChrome.
+One impersonator copies Chrome exactly, handshake, client hints and
+fetch metadata included, the way TLS impersonation libraries such as
+curl_cffi do, and crawls in a random order from its own pool of two
+hundred rotating addresses. Two AI agents fetch list pages, searches and
+products for a language model, faster than a person reads, using Node's
+built-in fetch with a browser user agent.
+
+The simulator talks plain HTTP to the proxy, so it plays the TLS edge as
+well: it passes each client's JA4 fingerprint in the X-JA4 header and
+says the client used HTTPS, the way CloudFront or another edge would.
 
 The proxy never tells a client what it decided, so the simulator measures
 what a client can see: how often it was refused, how often an answer took
 more than two seconds, and how much of the data it got back was fake.
 Real data is read straight from the upstream before the run, so every
 record can be checked. After the run it waits for the scorer's last round
-and asks the control plane which addresses were rated as bots, so it can
-also report what was spotted, not only what was served.
+and asks the control plane which addresses were rated 50 or more, so it
+can also report what was spotted, not only what was served.
 
 CI runs it for three minutes against the Docker stack on every push. It
 fails if any person is refused, slowed or fed fake data, if more than one
-person in twenty is flagged, if a declared scraper gets real data, or if
-fewer than four in five botnet addresses are flagged. Run it locally with
-make simulate.
+person in twenty is flagged, if fewer than four in five botnet addresses
+are flagged, or if declared scrapers, stealth crawlers, headless browsers
+or AI agents get real data. Run it locally with make simulate.
 
 ## Latest results
 
-From a three minute run in CI, including the first minute or two when the
-scorer has little history to go on:
+From a four minute run of make simulate on four cores, including the
+first minute or two when the scorer has little history to go on:
 
-    kind      requests   refused   slowed   fake records   flagged
-    people       1,211        0%       0%             0%   0 of 20
-    scrapers    10,920        0%       0%           100%    3 of 3
-    stealth        441        0%     2.0%            46%    3 of 3
-    botnet         208        0%       0%            11%  37 of 37
+    kind          requests   refused   slowed   fake records   flagged
+    people           1,606        0%       0%             0%    0 of 20
+    scrapers        14,521        0%       0%           100%     3 of 3
+    stealth          3,003        0%       0%           100%     3 of 3
+    botnet             109        0%       0%            15%   18 of 19
+    headless           629        0%       0%           100%     2 of 2
+    impersonator       235        0%     2.1%             3%   43 of 52
+    agents             950        0%       0%           100%     2 of 2
 
 People came through untouched and none was flagged. Declared scrapers
 were caught by rules on their first request and fed fake data throughout.
-Stealth crawlers and the botnet can only be caught by the scorer, which
-needs a few rounds of history before it can judge them, so a short run
-understates how much of their traffic is caught once the scorer has
-settled. Nobody was refused, because the default policy prefers to waste a
-bot's time and poison its data rather than tell it to switch addresses.
+So was every bot that claims a browser it cannot back up: stealth
+crawlers, headless browsers and AI agents. Nobody was refused, because
+the default policy prefers to waste a bot's time and poison its data
+rather than tell it to switch addresses.
 
-Every botnet address was spotted, but only 11% of the botnet's records
-were fake. That gap is the nature of a rotating botnet: an address is
-usually rated after it has moved on, and the rating only bites when it
-comes back. Scores last for fifteen minutes, so in a longer crawl the share
-of poisoned data rises as addresses return.
+The botnet's addresses leave out Chrome's client hints, so each of its
+requests is held for a second and a half. It made 109 requests in four
+minutes against 303 before, so its crawl moved at about a third of the
+speed, and nearly every address was spotted. Only 15% of its records were
+fake, which is the nature of a rotating botnet: an address is usually
+rated after it has moved on, and the rating only bites when it comes
+back. Scores last for fifteen minutes, so in a longer crawl the share of
+poisoned data rises as addresses return.
+
+The impersonator is the one that mostly gets through. Most of its
+addresses were spotted after the fact, but it got real data 97% of the
+time; see Known limits.
+
+## Disguised browsers
+
+Most scrapers that pretend to be a browser change the user agent and
+little else. Real browsers are very consistent, so a request can be
+checked against the browser it claims to be:
+
+- Chrome and other Chromium browsers send client hints (Sec-CH-UA and
+  friends) on every HTTPS request, and the version, platform and mobile
+  flag in them match the user agent. Firefox and Safari send none.
+- Every modern browser sends Sec-Fetch-Mode on HTTPS requests, and a real
+  Accept-Language list, never a bare star.
+- Every modern browser offers TLS 1.3 and lists h2 first in ALPN, so a
+  JA4 fingerprint that starts with anything other than t13 and ends its
+  first part in h2 cannot be one. Python's requests offers only
+  http/1.1, for example.
+- Headless Chrome names itself, if not in the user agent then in the
+  client hints.
+
+The proxy runs these checks on every request in under half a
+microsecond, and old
+browser versions and anything that does not claim to be a browser are
+left alone. The result travels with the request event as client_flags, a
+policy can match on it with contradictions, and the scorer uses the share
+of a client's requests that were marked as its tenth feature. That
+feature is measured against zero rather than against the crowd, since a
+real browser never contradicts itself and a crowd of disguised bots must
+not be able to make contradictions look normal. It also sets a floor
+under the score that the trained model cannot lower, because the model
+learns from bots the rules caught, and those mostly do not pretend to be
+browsers at all.
+
+The sample policy deceives clients whose handshake or client hints
+belong to something else, or that are headless, since a real browser
+cannot do any of that. Clients that only leave out headers are slowed
+down instead, and keep getting real data, in case a person's corporate
+proxy stripped them.
+
+The TLS fingerprint is now the standard JA4 rather than a home grown
+hash, so the values in the dashboard can be compared with what CDNs,
+threat feeds and other tools record. Behind an edge that ends TLS,
+TARPIT_JA4_HEADER names the header the edge passes it in, and the value
+is only believed from trusted proxies.
+
+Before these changes, measured with the same simulator against the
+previous release:
+
+    kind          requests   refused   slowed   fake records   flagged
+    people           1,606        0%       0%             0%    0 of 20
+    scrapers        14,502        0%       0%           100%     3 of 3
+    stealth            492        0%       3%            60%     3 of 3
+    botnet             303        0%       0%             9%   52 of 52
+    headless           464        0%     3.9%            28%     2 of 2
+    impersonator       234        0%       0%             6%   40 of 52
+    agents             774      8.3%     5.6%             0%     2 of 2
+
+The scorer did notice the headless browsers and the agents, but only
+after a minute or two of history, and their scores rarely reached the
+level where the sample policy deceives. The agents were only ever slowed
+or refused by the search limit, and never fed fake data.
+
+Adding the new kinds also turned up a bug in the simulator itself. Each
+client's random stream was keyed by the length of its kind's name, so
+scrapers and stealth crawlers, both seven letters, were given the same
+addresses, and a stealth crawler counted as flagged whenever the scraper
+on its address was. Each kind now gets its own block of addresses.
 
 ## What the simulator found
 
@@ -108,6 +200,19 @@ three or more ids fixed both: 37 of 37 addresses flagged, and no person.
 A scraper that changes its user agent on every request is a new client to
 the scorer each time. The proxy's per address limits, described in
 security.md, are the answer to that, not the scorer.
+
+A bot that copies a browser perfectly, as TLS impersonation libraries
+now do, passes every consistency check. If it also crawls in a random
+order from a large pool of addresses, with only a few requests from
+each, it leaves too little behind on any one address while it is
+there. The scorer does rate most of those addresses as bots, but usually
+after they have moved on, so the impersonator still got real data 97% of
+the time. Catching it while it crawls needs looking across addresses at
+once: many addresses with one exact fingerprint that together cover far more of the catalog than people do.
+That is the next thing to build. HTTP/2 fingerprints (the SETTINGS and
+header order a client sends) would also help, but Go's HTTP server does
+not expose them, so it would need the edge to pass them on as it does
+JA4.
 
 A botnet that sends a single request from each address leaves too little
 per address for any per-client feature, including chains, since clients

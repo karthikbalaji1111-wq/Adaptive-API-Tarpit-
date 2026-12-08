@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 )
@@ -94,18 +95,6 @@ func TestGREASE(t *testing.T) {
 	}
 }
 
-func TestHashClientHelloIgnoresOrderAndGREASE(t *testing.T) {
-	a := &tls.ClientHelloInfo{CipherSuites: []uint16{0x1301, 0x1302, 0x0a0a}, SupportedProtos: []string{"h2"}}
-	b := &tls.ClientHelloInfo{CipherSuites: []uint16{0x1302, 0x2a2a, 0x1301}, SupportedProtos: []string{"h2"}}
-	c := &tls.ClientHelloInfo{CipherSuites: []uint16{0x1301}, SupportedProtos: []string{"h2"}}
-	if HashClientHello(a) != HashClientHello(b) {
-		t.Fatal("order and GREASE should not matter")
-	}
-	if HashClientHello(a) == HashClientHello(c) {
-		t.Fatal("different suites should differ")
-	}
-}
-
 // TestTLSRecorderEndToEnd runs a real TLS server and checks that the handler
 // can see the handshake fingerprint, and that closing the connection cleans up.
 func TestTLSRecorderEndToEnd(t *testing.T) {
@@ -133,8 +122,9 @@ func TestTLSRecorderEndToEnd(t *testing.T) {
 	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 
-	if fp := <-seen; len(fp) != 16 {
-		t.Fatalf("expected a 16 char fingerprint, got %q", fp)
+	// Go's client offers TLS 1.3 and, with HTTP/2 off here, no ALPN.
+	if fp := <-seen; !validJA4(fp) || !strings.HasPrefix(fp, "t13i") {
+		t.Fatalf("expected a JA4 fingerprint, got %q", fp)
 	}
 	client.CloseIdleConnections()
 	deadline := time.Now().Add(2 * time.Second)

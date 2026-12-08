@@ -21,6 +21,8 @@ x-proxy: &proxy
     TARPIT_AUTH_ADDR: ":8083"
     # Trust X-Forwarded-For only from these networks. make simulate sets it.
     TARPIT_TRUSTED_PROXIES: ${TARPIT_TRUSTED_PROXIES:-}
+    # Header a TLS-terminating edge passes JA4 in. make simulate sets it.
+    TARPIT_JA4_HEADER: ${TARPIT_JA4_HEADER:-}
     # Tracing is off unless an OTLP endpoint is given; make observe sets it.
     OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_traceidratio}

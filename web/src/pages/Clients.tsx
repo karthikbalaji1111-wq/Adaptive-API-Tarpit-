@@ -102,7 +102,7 @@ export function ClientView() {
             <Tile label="Last IP" value={<span className="mono" style={{ fontSize: 18 }}>{c.ip}</span>} sub={`seen ${ago(c.last_seen)}`} />
             <Tile
               label="Fingerprint"
-              value={<span className="mono" style={{ fontSize: 14 }}>{c.tls_hash || "no TLS hash"}</span>}
+              value={<span className="mono" style={{ fontSize: 14 }}>{c.tls_hash || "no JA4"}</span>}
               sub={<span className="mono">headers {c.header_shape || "unknown"}</span>}
             />
           </div>
@@ -120,6 +120,11 @@ export function ClientView() {
             <div className="muted" style={{ marginTop: 8 }}>
               User agent: {c.user_agent || "none"}
             </div>
+            {c.contradictions.length > 0 && (
+              <div className="muted" style={{ marginTop: 4 }}>
+                Does not match that browser: <span className="mono">{c.contradictions.join(", ")}</span>
+              </div>
+            )}
           </div>
           <div className="card">
             <h2>Risk score over time</h2>

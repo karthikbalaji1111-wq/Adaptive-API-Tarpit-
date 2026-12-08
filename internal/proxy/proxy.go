@@ -224,6 +224,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		UserAgent:     fp.UserAgent,
 		TLSHash:       fp.TLS,
 		HeaderShape:   fp.Headers,
+		ClientFlags:   uint16(fp.Flags),
 		Referer:       r.Header.Get("Referer") != "",
 		PolicyVersion: engine.Version(),
 	}
@@ -373,6 +374,8 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 		UserAgent: fp.UserAgent,
 		Header:    r.Header,
 		ClientIP:  fp.IP,
+
+		Contradictions: fp.Flags,
 	}
 
 	// Only touch the shared store when the policy uses rates or scores.
