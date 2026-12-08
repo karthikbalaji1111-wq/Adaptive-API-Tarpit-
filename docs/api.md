@@ -118,6 +118,7 @@ send a password, and it is only used when the email belongs to nobody yet;
 otherwise the person keeps their own. A key can have any role up to admin, never stronger than the
 person who makes it, and expires_in is a duration such as 720h. The key
 itself is shown once, in the answer to POST, and only its hash is kept.
+A tenant can hold at most 50 keys that are neither revoked nor expired.
 
 Audit and canaries:
 

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -289,6 +290,24 @@ func TestAccounts(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 	if _, err := db.AuthenticateAPIKey(ctx, short); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expired key: %v", err)
+	}
+
+	// Live keys are capped; revoked and expired ones do not count.
+	for i := 0; ; i++ {
+		_, _, err := db.CreateAPIKey(ctx, "shop", fmt.Sprintf("bulk %d", i), RoleViewer, 0, "alice")
+		if errors.As(err, new(*InvalidError)) {
+			// The first key was revoked and the short one expired.
+			if i != maxAPIKeys {
+				t.Fatalf("cap hit after %d more keys, want %d", i, maxAPIKeys)
+			}
+			break
+		}
+		if err != nil || i > maxAPIKeys {
+			t.Fatalf("bulk key %d: %v", i, err)
+		}
+	}
+	if _, _, err := db.CreateAPIKey(ctx, "nope", "x", RoleViewer, 0, "alice"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("key for a missing tenant: %v", err)
 	}
 
 	// Sessions.

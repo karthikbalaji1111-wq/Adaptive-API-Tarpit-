@@ -393,6 +393,10 @@ type APIKey struct {
 
 const keyColumns = `id::text, tenant_id, name, prefix, role, created_by, created_at, expires_at, last_used_at, revoked_at`
 
+// maxAPIKeys caps the keys a tenant can have that are neither revoked
+// nor expired, so a runaway script cannot fill the table.
+const maxAPIKeys = 50
+
 // CreateAPIKey makes a new key and returns it in full. This is the only
 // time the full key is available.
 func (db *DB) CreateAPIKey(ctx context.Context, tenantID, name string, role Role, ttl time.Duration, actor string) (string, APIKey, error) {
@@ -415,6 +419,18 @@ func (db *DB) CreateAPIKey(ctx context.Context, tenantID, name string, role Role
 	}
 	var k APIKey
 	err = pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		// The tenant row lock keeps two creates from both passing the cap.
+		var live int
+		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_keys WHERE tenant_id = t.id AND revoked_at IS NULL
+			AND (expires_at IS NULL OR expires_at > now())) FROM tenants t WHERE t.id = $1 FOR UPDATE`, tenantID).Scan(&live); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if live >= maxAPIKeys {
+			return invalid(fmt.Errorf("a tenant can have at most %d live API keys; revoke one first", maxAPIKeys))
+		}
 		err := tx.QueryRow(ctx, `INSERT INTO api_keys (tenant_id, name, prefix, hash, role, created_by, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+keyColumns,
 			tenantID, name, secret[:len(APIKeyPrefix)+6], hashToken(secret), role, actor, expires).
@@ -425,7 +441,7 @@ func (db *DB) CreateAPIKey(ctx context.Context, tenantID, name string, role Role
 		return audit(ctx, tx, tenantID, actor, "key.create", k.ID, map[string]any{"name": name, "role": role, "prefix": k.Prefix})
 	})
 	if err != nil {
-		return "", APIKey{}, fmt.Errorf("create key: %w", err)
+		return "", APIKey{}, wrapStoreErr("create key", err)
 	}
 	return secret, k, nil
 }
