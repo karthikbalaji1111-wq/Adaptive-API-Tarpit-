@@ -66,3 +66,11 @@ groups:
         annotations:
           summary: Most alert webhook deliveries are failing
           description: Teams are not hearing about new bots. The alerts page shows each webhook's latest answers.
+
+      - alert: TarpitControlPlaneErrors
+        expr: sum(rate(tarpit_control_requests_total{code=~"5.."}[10m])) / clamp_min(sum(rate(tarpit_control_requests_total[10m])), 0.1) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: More than 5% of control plane API requests fail
+          description: The dashboard and API are failing for people. Proxies keep their last configuration, so traffic is unaffected. Check the control plane logs, Postgres and ClickHouse.

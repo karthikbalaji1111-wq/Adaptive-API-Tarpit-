@@ -131,6 +131,13 @@ or no longer accepts the signature, and connection errors mean it is
 down or unreachable from the cluster. Alerts that failed are sent again
 once the receiver answers.
 
+TarpitControlPlaneErrors means more than 5% of control plane API requests
+have answered with a 5xx for ten minutes. Proxies keep serving with
+their last configuration, so traffic is not affected, but people cannot
+use the dashboard or change policies. tarpit_control_requests_total
+breaks requests down by route: errors only on analytics routes point at
+ClickHouse, errors everywhere at Postgres or the control plane itself.
+
 ## Routine jobs
 
 Upgrading is a rolling update. Proxies never drop below their full count
