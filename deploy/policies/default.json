@@ -22,8 +22,8 @@
     },
     {
       "id": "fake-browsers",
-      "description": "Claims to be a browser, but its TLS handshake or client hints belong to something else, or it is headless Chrome. Real browsers never do this.",
-      "match": {"contradictions": ["headless", "tls_mismatch", "client_hints_mismatch"]},
+      "description": "Claims to be a browser, but its TLS handshake, HTTP/2 header order or client hints belong to something else, or it is headless Chrome. Real browsers never do this.",
+      "match": {"contradictions": ["headless", "tls_mismatch", "h2_mismatch", "client_hints_mismatch"]},
       "action": "deceive"
     },
     {
