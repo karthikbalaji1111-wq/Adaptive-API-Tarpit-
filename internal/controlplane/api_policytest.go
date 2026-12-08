@@ -28,9 +28,11 @@ type testRequest struct {
 	Path    string            `json:"path"`
 	Headers map[string]string `json:"headers"`
 	IP      string            `json:"ip"`
-	// HTTPS and JA4 feed the browser consistency checks.
+	// HTTPS, JA4 and H2 (Akamai's HTTP/2 format) feed the browser
+	// consistency checks.
 	HTTPS bool   `json:"https"`
 	JA4   string `json:"ja4"`
+	H2    string `json:"h2"`
 
 	RequestsPerMinute   float64 `json:"requests_per_minute"`
 	IPRequestsPerMinute float64 `json:"ip_requests_per_minute"`
@@ -133,7 +135,7 @@ func (t *testRequest) toPolicyRequest() (*policy.Request, error) {
 		}
 		req.ClientIP = ip.Unmap()
 	}
-	req.Contradictions = fingerprint.CheckConsistency(h, req.UserAgent, t.HTTPS, t.JA4)
+	req.Contradictions = fingerprint.CheckConsistency(h, req.UserAgent, t.HTTPS, t.JA4) | fingerprint.CheckH2(req.UserAgent, t.H2)
 	return req, nil
 }
 
