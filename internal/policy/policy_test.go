@@ -383,3 +383,26 @@ func TestMonitoredRulesOnlyRecord(t *testing.T) {
 		}
 	}
 }
+
+// FuzzParse checks that no input makes Parse panic, and that a policy
+// Parse accepts also compiles and can judge a request. Policies come from
+// people over the API, so a crash here would take a control plane down.
+func FuzzParse(f *testing.F) {
+	f.Add([]byte(samplePolicy))
+	f.Add([]byte(`{"rules": [{"id": "x", "match": {"follows_canary": true, "contradictions": ["any"]}, "action": "tarpit", "tarpit": {"delay_ms": 10, "max_seconds": 1}}]}`))
+	f.Add([]byte(`{"session": {"cookie": "s", "max_age_seconds": 60, "proof_of_work_bits": 8}, "rules": []}`))
+	f.Add([]byte(`{"rules": [{"id": "r", "match": {"user_agent_regex": "(", "cidrs": ["::/0"]}, "action": "block"}]}`))
+	req := &Request{Method: http.MethodGet, Path: "/api/x", UserAgent: "Mozilla/5.0", Header: http.Header{},
+		ClientIP: netip.MustParseAddr("192.0.2.1"), RequestsPerMinute: 50, RiskScore: 90}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		p, err := Parse(data)
+		if err != nil {
+			return
+		}
+		e, err := Compile(p)
+		if err != nil {
+			t.Fatalf("Parse accepted a policy Compile refused: %v", err)
+		}
+		_ = e.Evaluate(req)
+	})
+}
