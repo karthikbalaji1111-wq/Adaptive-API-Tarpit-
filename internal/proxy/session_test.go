@@ -38,6 +38,15 @@ func TestSessionCookiesAreSignedPerTenant(t *testing.T) {
 	if _, ok := s.verify("blog", value); ok {
 		t.Fatal("a cookie from one tenant must not work on another")
 	}
+	// The id's last character has spare bits. Changing them must not give
+	// a second valid spelling, or one cookie would make many sessions.
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	for i := range len(alphabet) {
+		v := value[:len(id)-1] + alphabet[i:i+1] + value[len(id):]
+		if got, ok := s.verify("shop", v); ok && v != value {
+			t.Fatalf("a respelled cookie %q verified as %q", v, got)
+		}
+	}
 	other, _ := testSessions(t).mint("shop")
 	idPart, _, _ := strings.Cut(other, ".")
 	_, mac, _ := strings.Cut(value, ".")
@@ -227,4 +236,30 @@ func TestSessionSecretsCanBeRotated(t *testing.T) {
 	if _, err := NewSessions(newSecret, []byte("short")); err == nil {
 		t.Fatal("a short previous secret should be refused")
 	}
+}
+
+// FuzzSessionCookie checks that no cookie value makes verify panic, and
+// that an accepted value has only one spelling, so it is one session.
+func FuzzSessionCookie(f *testing.F) {
+	s, err := NewSessions([]byte(strings.Repeat("s", 32)))
+	if err != nil {
+		f.Fatal(err)
+	}
+	minted, _ := s.mint("shop")
+	f.Add(minted)
+	f.Add("")
+	f.Add(".")
+	f.Add("AAAAAAAAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA")
+	f.Fuzz(func(t *testing.T, value string) {
+		id, ok := s.verify("shop", value)
+		if !ok {
+			return
+		}
+		idPart, macPart, _ := strings.Cut(value, ".")
+		raw, _ := b64.DecodeString(idPart)
+		mac, _ := b64.DecodeString(macPart)
+		if id != idPart || value != b64.EncodeToString(raw)+"."+b64.EncodeToString(mac) {
+			t.Fatalf("verify accepted %q as %q, which is not its only spelling", value, id)
+		}
+	})
 }

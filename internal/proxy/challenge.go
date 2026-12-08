@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"net/http"
@@ -60,8 +59,7 @@ func (s *Sessions) newChallenge(tenant string, bits int, now time.Time) string {
 	_, _ = rand.Read(payload[:challengeIDBytes])                                                 // never fails on supported platforms
 	binary.BigEndian.PutUint64(payload[challengeIDBytes:], uint64(now.Add(challengeTTL).Unix())) //nolint:gosec // a current time is positive
 	payload[len(payload)-1] = byte(min(max(bits, 0), 255))
-	enc := base64.RawURLEncoding
-	return enc.EncodeToString(payload) + "." + enc.EncodeToString(s.challengeMAC(s.keys[0].challenge, tenant, payload))
+	return b64.EncodeToString(payload) + "." + b64.EncodeToString(s.challengeMAC(s.keys[0].challenge, tenant, payload))
 }
 
 // checkChallenge returns the id and difficulty of a challenge signed for
@@ -71,12 +69,11 @@ func (s *Sessions) checkChallenge(tenant, value string, now time.Time) (id strin
 	if !found {
 		return "", 0, false
 	}
-	enc := base64.RawURLEncoding
-	payload, err := enc.DecodeString(payloadPart)
+	payload, err := b64.DecodeString(payloadPart)
 	if err != nil || len(payload) != challengeIDBytes+9 {
 		return "", 0, false
 	}
-	mac, err := enc.DecodeString(macPart)
+	mac, err := b64.DecodeString(macPart)
 	if err != nil || !s.anyChallengeKey(mac, tenant, payload) {
 		return "", 0, false
 	}
@@ -84,7 +81,7 @@ func (s *Sessions) checkChallenge(tenant, value string, now time.Time) (id strin
 	if now.Unix() > expires {
 		return "", 0, false
 	}
-	return enc.EncodeToString(payload[:challengeIDBytes]), int(payload[len(payload)-1]), true
+	return b64.EncodeToString(payload[:challengeIDBytes]), int(payload[len(payload)-1]), true
 }
 
 func (s *Sessions) anyChallengeKey(mac []byte, tenant string, payload []byte) bool {

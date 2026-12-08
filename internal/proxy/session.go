@@ -60,12 +60,16 @@ func labelKey(secret []byte, label string) []byte {
 	return m.Sum(nil)
 }
 
+// b64 encodes cookies and challenges. It is strict, so each value has
+// exactly one spelling: a loose decoder would let a client vary the unused
+// bits at the end and turn one cookie into many distinct sessions.
+var b64 = base64.RawURLEncoding.Strict()
+
 // mint returns a new cookie value for tenant and the session id in it.
 func (s *Sessions) mint(tenant string) (value, id string) {
 	raw := make([]byte, sessionIDBytes)
 	_, _ = rand.Read(raw) // never fails on supported platforms
-	enc := base64.RawURLEncoding
-	return enc.EncodeToString(raw) + "." + enc.EncodeToString(s.mac(s.keys[0].cookie, tenant, raw)), enc.EncodeToString(raw)
+	return b64.EncodeToString(raw) + "." + b64.EncodeToString(s.mac(s.keys[0].cookie, tenant, raw)), b64.EncodeToString(raw)
 }
 
 // verify returns the session id in value when value was signed for tenant.
@@ -75,12 +79,11 @@ func (s *Sessions) verify(tenant, value string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	enc := base64.RawURLEncoding
-	raw, err := enc.DecodeString(idPart)
+	raw, err := b64.DecodeString(idPart)
 	if err != nil || len(raw) != sessionIDBytes {
 		return "", false
 	}
-	mac, err := enc.DecodeString(macPart)
+	mac, err := b64.DecodeString(macPart)
 	if err != nil {
 		return "", false
 	}
