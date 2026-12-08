@@ -49,7 +49,7 @@ func (w *WebhookInfo) fields() []any {
 }
 
 // liveOldSecret is the replaced secret while it still signs, else NULL.
-const liveOldSecret = `CASE WHEN old_secret_until > now() THEN old_secret END`
+const liveOldSecret = `CASE WHEN old_secret_until > now() THEN old_secret END` //nolint:gosec // a SQL expression, not a credential
 
 // WebhookInput is what can be set on a webhook. Nil fields keep their
 // current value on update.
