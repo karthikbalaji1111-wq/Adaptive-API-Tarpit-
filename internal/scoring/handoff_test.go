@@ -40,13 +40,16 @@ func TestHandoffChains(t *testing.T) {
 
 	got := handoffChains(clients)
 	for i := range bots {
-		if want := float64(bots-1) / 9; got[i] != want {
-			t.Fatalf("bot%d chain = %v, want %v for a chain of six", i, got[i], want)
+		if got[i] != (Chain{ID: "bot0", Size: bots}) {
+			t.Fatalf("bot%d chain = %+v, want bot0 with six members", i, got[i])
+		}
+		if want := float64(bots-1) / 9; got[i].Strength() != want {
+			t.Fatalf("bot%d strength = %v, want %v", i, got[i].Strength(), want)
 		}
 	}
 	for i, id := range []string{"person", "late", "other", "short"} {
-		if v := got[bots+i]; v != 0 {
-			t.Fatalf("%s chain = %v, want 0", id, v)
+		if c := got[bots+i]; c != (Chain{Size: 1}) || c.Strength() != 0 {
+			t.Fatalf("%s chain = %+v, want none", id, c)
 		}
 	}
 }
@@ -58,9 +61,9 @@ func TestLongChainsSaturate(t *testing.T) {
 		ms := int64(i) * 3000
 		clients = append(clients, Client{TenantID: "shop", ID: fmt.Sprintf("bot%d", i), Runs: []Run{run(first, first+4, ms, ms+2500)}})
 	}
-	for i, v := range handoffChains(clients) {
-		if v != 1 {
-			t.Fatalf("bot%d chain = %v, want 1 for a chain of twelve", i, v)
+	for i, c := range handoffChains(clients) {
+		if c.Strength() != 1 || c.Size != 12 {
+			t.Fatalf("bot%d chain = %+v, want full strength for a chain of twelve", i, c)
 		}
 	}
 }
@@ -71,7 +74,7 @@ func TestShortChainsScoreLow(t *testing.T) {
 		{TenantID: "shop", ID: "b", Runs: []Run{run(21, 30, 2000, 3000)}},
 	}
 	got := handoffChains(two)
-	if got[0] != got[1] || got[0] > 0.12 {
-		t.Fatalf("a chance pair should barely count, got %v", got)
+	if got[0] != got[1] || got[0].ID != "a" || got[0].Strength() > 0.12 {
+		t.Fatalf("a chance pair should barely count, got %+v", got)
 	}
 }

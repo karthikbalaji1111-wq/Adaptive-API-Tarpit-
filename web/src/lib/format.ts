@@ -61,3 +61,12 @@ export function niceMax(v: number): number {
   for (const m of [1, 2, 5, 10]) if (m * p >= v) return m * p;
   return 10 * p;
 }
+
+// addresses names a chain's members briefly: the first few distinct
+// addresses, then how many more there are.
+export function addresses(ips: string[], show = 4): string {
+  const seen = [...new Set(ips.filter((ip) => ip !== ""))];
+  if (seen.length === 0) return "no address recorded";
+  const head = seen.slice(0, show).join(", ");
+  return seen.length > show ? `${head} and ${seen.length - show} more` : head;
+}

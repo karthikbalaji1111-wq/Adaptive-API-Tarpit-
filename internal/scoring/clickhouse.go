@@ -93,7 +93,9 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 			anomaly   Float32,
 			model     Float32,
 			reasons   Array(String),
-			features  Array(Float32)
+			features  Array(Float32),
+			chain_id   String DEFAULT '',
+			chain_size UInt32 DEFAULT 0
 		) ENGINE = MergeTree
 		PARTITION BY toDate(ts)
 		ORDER BY (tenant_id, client_id, ts)
@@ -104,6 +106,8 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 	// them from CREATE TABLE above.
 	stmts = append(stmts,
 		`ALTER TABLE requests ADD COLUMN IF NOT EXISTS client_flags UInt16 DEFAULT 0 AFTER header_shape`,
+		`ALTER TABLE client_scores ADD COLUMN IF NOT EXISTS chain_id String DEFAULT ''`,
+		`ALTER TABLE client_scores ADD COLUMN IF NOT EXISTS chain_size UInt32 DEFAULT 0`,
 	)
 
 	if err := w.exec(ctx, stmts); err != nil {
@@ -294,7 +298,7 @@ func (w *Warehouse) SaveScores(ctx context.Context, at time.Time, results []Resu
 	if len(results) == 0 {
 		return nil
 	}
-	batch, err := w.conn.PrepareBatch(ctx, "INSERT INTO client_scores")
+	batch, err := w.conn.PrepareBatch(ctx, "INSERT INTO client_scores (ts, tenant_id, client_id, score, anomaly, model, reasons, features, chain_id, chain_size)")
 	if err != nil {
 		return fmt.Errorf("prepare scores: %w", err)
 	}
@@ -307,7 +311,12 @@ func (w *Warehouse) SaveScores(ctx context.Context, at time.Time, results []Resu
 		if reasons == nil {
 			reasons = []string{}
 		}
-		if err := batch.Append(at, r.TenantID, r.ClientID, float32(r.Score), float32(r.Anomaly), float32(r.Model), reasons, feats); err != nil {
+		var chainSize uint32
+		if r.Chain.ID != "" {
+			chainSize = uint32(r.Chain.Size) //nolint:gosec // a chain is never larger than the batch
+		}
+		if err := batch.Append(at, r.TenantID, r.ClientID, float32(r.Score), float32(r.Anomaly), float32(r.Model), reasons, feats,
+			r.Chain.ID, chainSize); err != nil {
 			_ = batch.Abort()
 			return fmt.Errorf("append score: %w", err)
 		}

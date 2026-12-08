@@ -52,6 +52,10 @@ func (fakeAnalytics) Client(_ context.Context, _, client string, _ int) (*analyt
 	return &analytics.ClientDetail{ClientSummary: analytics.ClientSummary{ClientID: "c1"}}, nil
 }
 
+func (fakeAnalytics) Chains(_ context.Context, tenant string, _ time.Duration, limit int) ([]analytics.ChainSummary, error) {
+	return []analytics.ChainSummary{{ChainID: "c1", Clients: uint64(limit), Members: []analytics.ChainMember{{ClientID: tenant}}}}, nil
+}
+
 func (fakeAnalytics) Ping(context.Context) error { return nil }
 
 type env struct {
@@ -480,6 +484,13 @@ func TestCanariesAndAnalytics(t *testing.T) {
 	admin.do("GET", "/v1/tenants/shop/analytics/clients?limit=5", nil, http.StatusOK, nil)
 	admin.do("GET", "/v1/tenants/shop/analytics/clients/c1", nil, http.StatusOK, nil)
 	admin.do("GET", "/v1/tenants/shop/analytics/clients/zz", nil, http.StatusNotFound, nil)
+
+	var chains []analytics.ChainSummary
+	admin.do("GET", "/v1/tenants/shop/analytics/chains?limit=7", nil, http.StatusOK, &chains)
+	if len(chains) != 1 || chains[0].Clients != 7 || chains[0].Members[0].ClientID != "shop" {
+		t.Fatalf("chains = %+v", chains)
+	}
+	admin.do("GET", "/v1/tenants/shop/analytics/chains?limit=0", nil, http.StatusBadRequest, nil)
 }
 
 func TestNewAPIChecksTokens(t *testing.T) {

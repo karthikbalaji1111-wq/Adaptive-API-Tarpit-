@@ -76,7 +76,12 @@ func TestQueries(t *testing.T) {
 	if err := batch.Send(); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.SaveScores(ctx, time.Now(), []scoring.Result{{TenantID: "shop", ClientID: "bot1", Score: 88, Reasons: []string{"walks through ids in order"}}}); err != nil {
+	chain := scoring.Chain{ID: "bot1", Size: 2}
+	if err := w.SaveScores(ctx, time.Now(), []scoring.Result{
+		{TenantID: "shop", ClientID: "bot1", Score: 88, Reasons: []string{"walks through ids in order"}, Chain: chain},
+		{TenantID: "shop", ClientID: "bot9", Score: 61, Chain: chain},
+		{TenantID: "other", ClientID: "bot1", Score: 99, Chain: chain},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -115,5 +120,18 @@ func TestQueries(t *testing.T) {
 	}
 	if _, err := a.Client(ctx, "shop", "nobody", 5); !errors.Is(err, ErrNoData) {
 		t.Fatalf("unknown client: %v", err)
+	}
+
+	chains, err := a.Chains(ctx, "shop", time.Hour, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chains) != 1 || chains[0].ChainID != "bot1" || chains[0].Clients != 2 || chains[0].PeakRisk != 88 {
+		t.Fatalf("chains = %+v", chains)
+	}
+	// Members come riskiest first, with the address each was last seen on.
+	m := chains[0].Members
+	if len(m) != 2 || m[0].ClientID != "bot1" || m[0].IP != "203.0.113.9" || m[1].ClientID != "bot9" || m[1].IP != "" {
+		t.Fatalf("members = %+v", m)
 	}
 }

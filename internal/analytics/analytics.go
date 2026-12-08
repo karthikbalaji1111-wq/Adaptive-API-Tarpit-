@@ -29,6 +29,7 @@ type Source interface {
 	Overview(ctx context.Context, tenantID string, window time.Duration) (*Overview, error)
 	Clients(ctx context.Context, tenantID string, window time.Duration, limit int) ([]ClientSummary, error)
 	Client(ctx context.Context, tenantID, clientID string, limit int) (*ClientDetail, error)
+	Chains(ctx context.Context, tenantID string, window time.Duration, limit int) ([]ChainSummary, error)
 	Ping(ctx context.Context) error
 }
 
@@ -74,6 +75,26 @@ type ClientSummary struct {
 	PeakRisk  float64           `json:"peak_risk"`
 	Reasons   []string          `json:"reasons"`
 }
+
+// ChainSummary is a group of clients the scorer found handing one crawl
+// on from address to address, as a rotating botnet does.
+type ChainSummary struct {
+	ChainID  string        `json:"chain_id"`
+	Clients  uint64        `json:"clients"`
+	PeakRisk float64       `json:"peak_risk"`
+	LastSeen time.Time     `json:"last_seen"`
+	Members  []ChainMember `json:"members"`
+}
+
+// ChainMember is one client in a chain.
+type ChainMember struct {
+	ClientID  string  `json:"client_id"`
+	IP        string  `json:"ip"`
+	RiskScore float64 `json:"risk_score"`
+}
+
+// maxChainMembers caps how many members are listed per chain.
+const maxChainMembers = 50
 
 // Event is one request as stored.
 type Event struct {
@@ -366,4 +387,62 @@ func finite(f float64) float64 {
 		return 0
 	}
 	return f
+}
+
+// Chains lists the hand-off chains seen in the window, largest first. A
+// client counts toward the chain its latest score put it in.
+func (c *ClickHouse) Chains(ctx context.Context, tenantID string, window time.Duration, limit int) ([]ChainSummary, error) {
+	ctx = params(ctx, map[string]string{"tenant": tenantID, "window": secs(window)})
+	// LIMIT and the member cap are ints, so formatting them in is safe.
+	rows, err := c.conn.Query(ctx, `
+WITH latest AS (
+	SELECT client_id, argMax(chain_id, ts) AS chain, argMax(score, ts) AS score, max(ts) AS last
+	FROM client_scores
+	WHERE tenant_id = {tenant:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})
+	GROUP BY client_id
+	HAVING chain != ''
+),
+addresses AS (
+	SELECT client_id, argMax(ip, ts) AS ip
+	FROM requests
+	WHERE tenant_id = {tenant:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})
+		AND client_id IN (SELECT client_id FROM latest)
+	GROUP BY client_id
+)
+SELECT chain, clients, peak, last_seen,
+	arrayMap(m -> m.1, members), arrayMap(m -> m.2, members), arrayMap(m -> m.3, members)
+FROM (
+	SELECT chain, count() AS clients, max(score) AS peak, max(last) AS last_seen,
+		groupArray(`+strconv.Itoa(maxChainMembers)+`)((l.client_id, a.ip, score)) AS members
+	FROM latest AS l
+	LEFT JOIN addresses AS a ON a.client_id = l.client_id
+	GROUP BY chain
+)
+ORDER BY clients DESC, last_seen DESC
+LIMIT `+strconv.Itoa(limit))
+	if err != nil {
+		return nil, fmt.Errorf("chains: %w", err)
+	}
+	defer rows.Close()
+
+	out := []ChainSummary{}
+	for rows.Next() {
+		var (
+			s      ChainSummary
+			peak   float32
+			ids    []string
+			ips    []string
+			scores []float32
+		)
+		if err := rows.Scan(&s.ChainID, &s.Clients, &peak, &s.LastSeen, &ids, &ips, &scores); err != nil {
+			return nil, fmt.Errorf("chains: %w", err)
+		}
+		s.PeakRisk = float64(peak)
+		for i := range ids {
+			s.Members = append(s.Members, ChainMember{ClientID: ids[i], IP: ips[i], RiskScore: float64(scores[i])})
+		}
+		sort.Slice(s.Members, func(i, j int) bool { return s.Members[i].RiskScore > s.Members[j].RiskScore })
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }

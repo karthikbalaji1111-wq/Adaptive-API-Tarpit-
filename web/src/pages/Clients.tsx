@@ -3,8 +3,8 @@ import { Link, useNavigate, useParams } from "react-router";
 
 import { ACTIONS, ActionPill, RiskBar, ScoreLine } from "../components/charts";
 import { Empty, ErrorBanner, Loading, PageHead, Segmented, Tile, WINDOWS, type WindowValue } from "../components/ui";
-import { api } from "../lib/api";
-import { ago, bytes, clock, count, dateTime, ms } from "../lib/format";
+import { api, type Chain } from "../lib/api";
+import { addresses, ago, bytes, clock, count, dateTime, ms } from "../lib/format";
 import { useLoad } from "../lib/hooks";
 
 // Clients lists the riskiest and busiest clients.
@@ -14,6 +14,7 @@ export function Clients() {
   const [win, setWin] = useState<WindowValue>("1h");
   const [filter, setFilter] = useState("");
   const list = useLoad(`clients:${tenant}:${win}`, () => api.clients(tenant, win), 15_000);
+  const chains = useLoad(`chains:${tenant}:${win}`, () => api.chains(tenant, win), 15_000);
 
   const q = filter.trim().toLowerCase();
   const rows = (list.data ?? []).filter(
@@ -26,7 +27,8 @@ export function Clients() {
         <input placeholder="Filter by id, IP or user agent" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <Segmented label="Time range" options={WINDOWS} value={win} onChange={setWin} />
       </PageHead>
-      <ErrorBanner error={list.error} />
+      <ErrorBanner error={list.error ?? chains.error} />
+      {chains.data && chains.data.length > 0 && <LinkedCrawls tenant={tenant} chains={chains.data} />}
       {!list.data && list.loading && <Loading />}
       {list.data && (
         <div className="card">
@@ -78,6 +80,53 @@ export function Clients() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+// LinkedCrawls shows groups of addresses that passed one crawl between
+// them. Each address looks quiet alone; together they are one bot.
+function LinkedCrawls({ tenant, chains }: { tenant: string; chains: Chain[] }) {
+  return (
+    <div className="card">
+      <h2>Linked crawls</h2>
+      <div className="muted" style={{ marginBottom: 8 }}>
+        Addresses that picked up a crawl exactly where another address stopped, the way a rotating botnet works.
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Peak risk</th>
+            <th className="num">Addresses</th>
+            <th>Seen from</th>
+            <th>Riskiest members</th>
+            <th className="num">Last seen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {chains.map((ch) => (
+            <tr key={ch.chain_id}>
+              <td style={{ width: 150 }}>
+                <RiskBar score={ch.peak_risk} />
+              </td>
+              <td className="num">{count(ch.clients)}</td>
+              <td className="mono muted" style={{ maxWidth: 280 }}>
+                {addresses(ch.members.map((m) => m.ip))}
+              </td>
+              <td>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  {ch.members.slice(0, 5).map((m) => (
+                    <Link key={m.client_id} to={`/t/${tenant}/clients/${m.client_id}`} className="mono">
+                      {m.client_id.slice(0, 8)}
+                    </Link>
+                  ))}
+                </div>
+              </td>
+              <td className="num">{ago(ch.last_seen)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

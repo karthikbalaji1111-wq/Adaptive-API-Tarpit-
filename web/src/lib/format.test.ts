@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { ago, bytes, count, ms, niceMax, percent } from "./format";
+import { addresses, ago, bytes, count, ms, niceMax, percent } from "./format";
 
 describe("format", () => {
+  it("names a chain's addresses briefly", () => {
+    expect(addresses([])).toBe("no address recorded");
+    expect(addresses(["", ""])).toBe("no address recorded");
+    expect(addresses(["1.1.1.1", "1.1.1.1", "2.2.2.2"])).toBe("1.1.1.1, 2.2.2.2");
+    expect(addresses(["a", "b", "c", "d", "e", "f"], 4)).toBe("a, b, c, d and 2 more");
+  });
+
   it("counts", () => {
     expect(count(950)).toBe("950");
     expect(count(9_999)).toBe("9,999");

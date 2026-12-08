@@ -220,4 +220,8 @@ func TestWarehouseFeatures(t *testing.T) {
 	if err := w.conn.QueryRow(ctx, "SELECT count() FROM client_scores").Scan(&n); err != nil || n != 14 {
 		t.Fatalf("saved %d scores, %v", n, err)
 	}
+	// The three bots handed the crawl on, so they are saved as one chain.
+	if err := w.conn.QueryRow(ctx, "SELECT count() FROM client_scores WHERE chain_id = 'bot0' AND chain_size = 3").Scan(&n); err != nil || n != 3 {
+		t.Fatalf("saved %d chain members, %v", n, err)
+	}
 }

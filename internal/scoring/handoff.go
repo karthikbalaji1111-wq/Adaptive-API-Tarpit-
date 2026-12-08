@@ -20,11 +20,28 @@ const (
 	maxRuns = 64
 )
 
+// Chain is the hand-off chain a client belongs to. Size counts every
+// client in it, this one included. ID names the chain by the smallest
+// client id in it, so all members report the same id. A client in no
+// chain has Size 1 and no ID.
+type Chain struct {
+	ID   string
+	Size int
+}
+
+// Strength turns the chain's size into a feature, from 0 for no chain to
+// 1 for ten or more clients.
+func (c Chain) Strength() float64 {
+	if c.Size < 2 {
+		return 0
+	}
+	return min(float64(c.Size-1)/9, 1)
+}
+
 // handoffChains links two clients of the same tenant when a run of one
 // starts on the id right after a run of the other ended, within
-// handoffGap. It returns for each client how long the chain it belongs to
-// is, from 0 for none to 1 for ten or more clients.
-func handoffChains(clients []Client) []float64 {
+// handoffGap, and returns the chain each client belongs to.
+func handoffChains(clients []Client) []Chain {
 	parent := make([]int, len(clients))
 	for i := range parent {
 		parent[i] = i
@@ -70,12 +87,21 @@ func handoffChains(clients []Client) []float64 {
 	}
 
 	size := map[int]int{}
+	name := map[int]string{}
 	for i := range clients {
-		size[find(i)]++
+		root := find(i)
+		size[root]++
+		if n, ok := name[root]; !ok || clients[i].ID < n {
+			name[root] = clients[i].ID
+		}
 	}
-	out := make([]float64, len(clients))
+	out := make([]Chain, len(clients))
 	for i := range clients {
-		out[i] = min(float64(size[find(i)]-1)/9, 1)
+		root := find(i)
+		out[i] = Chain{Size: size[root]}
+		if size[root] > 1 {
+			out[i].ID = name[root]
+		}
 	}
 	return out
 }

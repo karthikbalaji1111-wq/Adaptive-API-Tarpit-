@@ -195,6 +195,10 @@ also once joined a person to the chain who happened to open the next id
 at the wrong moment, and that person was fed fake data. Linking runs of
 three or more ids fixed both: 37 of 37 addresses flagged, and no person.
 
+Each score is saved with the chain it belongs to, and the dashboard's
+client page lists these linked crawls with their addresses, so an
+operator sees one botnet rather than dozens of unrelated quiet visitors.
+
 ## Known limits
 
 A scraper that changes its user agent on every request is a new client to

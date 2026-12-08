@@ -11,6 +11,7 @@ type Result struct {
 	Model    float64 // 0 to 1, what the trained model thinks
 	Reasons  []string
 	Features Vector
+	Chain    Chain // the hand-off chain the client is part of, if any
 }
 
 // minTenantClients is how many clients a tenant needs before it gets a
@@ -51,7 +52,7 @@ func (s *Scorer) Score(clients []Client) []Result {
 	chains := handoffChains(clients)
 	for i := range clients {
 		vs[i] = clients[i].Vector()
-		vs[i][FeatHandoff] = chains[i]
+		vs[i][FeatHandoff] = chains[i].Strength()
 	}
 	global := NewBaseline(reference(clients, vs, func(*Client) bool { return true }))
 	// Each API has its own idea of normal: a search API sees far more
@@ -78,7 +79,7 @@ func (s *Scorer) Score(clients []Client) []Result {
 		anomaly, aContrib := anomalyProbability(z)
 		model, mContrib := s.model.Predict(z)
 
-		r := Result{TenantID: c.TenantID, ClientID: c.ID, Anomaly: anomaly, Model: model, Features: vs[i]}
+		r := Result{TenantID: c.TenantID, ClientID: c.ID, Anomaly: anomaly, Model: model, Features: vs[i], Chain: chains[i]}
 		prob, contrib := anomaly, aContrib
 		if s.model.Trained > 0 {
 			prob = (anomaly + model) / 2

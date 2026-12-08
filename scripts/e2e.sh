@@ -137,6 +137,8 @@ clients=$(api "$CONTROL/v1/tenants/demo/analytics/clients?window=1h&limit=5")
 echo "$clients" | grep -q 'Stealth' || fail "stealth bot is not among the riskiest clients: $clients"
 overview=$(api "$CONTROL/v1/tenants/demo/analytics/overview?window=1h")
 echo "$overview" | grep -q '"deceive"' || fail "overview has no deceive count: $overview"
+chains=$(api "$CONTROL/v1/tenants/demo/analytics/chains?window=1h")
+[ "${chains:0:1}" = "[" ] || fail "chains is not a list: $chains"
 echo "analytics list the stealth bot among the riskiest clients"
 
 step "Checking that the stealth bot is now handled by the risk rules"

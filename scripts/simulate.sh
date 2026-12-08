@@ -71,3 +71,11 @@ jq -e '
 	($s.fake_records + $s.canaries) >= 0.9 * $s.records
 ' "$OUT/report.json" >/dev/null || { echo "FAIL: people were harmed, bots got real data, or the botnet went unseen" >&2; exit 1; }
 echo "people came through untouched, scrapers and disguised bots were fed fake data, and the botnet was spotted"
+
+# The botnet's addresses should show up together as one linked crawl in
+# the dashboard, not only one by one.
+if [ "$(jq '.kinds.botnet.addresses' "$OUT/report.json")" -gt 0 ]; then
+	largest=$(curl -sS --fail -H "Authorization: Bearer $TOKEN" "$CONTROL/v1/tenants/demo/analytics/chains?window=1h" | jq '[.[].clients] | max // 0')
+	[ "$largest" -ge 5 ] || { echo "FAIL: the largest linked crawl has only $largest addresses" >&2; exit 1; }
+	echo "the dashboard shows the botnet as one linked crawl of $largest addresses"
+fi

@@ -108,6 +108,16 @@ export interface ClientSummary {
   reasons: string[];
 }
 
+// A chain is a group of addresses that handed one crawl on between them,
+// the way a rotating botnet does.
+export interface Chain {
+  chain_id: string;
+  clients: number;
+  peak_risk: number;
+  last_seen: string;
+  members: { client_id: string; ip: string; risk_score: number }[];
+}
+
 export interface ClientDetail extends ClientSummary {
   tls_hash: string;
   header_shape: string;
@@ -252,6 +262,7 @@ export const api = {
   clients: (id: string, window: string) => get<ClientSummary[]>(`${t(id)}/analytics/clients?window=${window}&limit=100`),
   client: (id: string, client: string) =>
     get<ClientDetail>(`${t(id)}/analytics/clients/${encodeURIComponent(client)}?limit=200`),
+  chains: (id: string, window: string) => get<Chain[]>(`${t(id)}/analytics/chains?window=${window}&limit=20`),
 
   users: () => get<User[]>("/v1/users"),
   updateUser: (id: string, body: { name?: string; disabled?: boolean; superadmin?: boolean; password?: string }) =>
