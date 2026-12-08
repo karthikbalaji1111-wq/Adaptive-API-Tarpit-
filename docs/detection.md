@@ -270,8 +270,14 @@ engine makes, at most three a request, and asks the state store whether
 any of them was handed out as a canary. The question rides in the same
 Redis round trip as the rate counters, so it adds no extra trip. A hit
 sets the follows_canary flag on the request, which a rule can match, the
-event records, and the scorer counts like any other giveaway. The sample
-policies hold such a request for five seconds. In the simulator, the
+event records, and the scorer counts like any other giveaway. The client then
+stays marked for an hour, so the same rules keep matching its ordinary
+requests too, rather than waiting up to a minute for the scorer. The
+mark sits next to the client's rate counters in Redis and is read by the
+same script, so it costs nothing on requests that never trip it. Only
+the request that asked for the canary carries the flag in its event, so
+canary hits on the dashboard and in alerts stay exact. The sample
+policies hold such requests for five seconds. In the simulator, the
 headless crawlers now click through the links on the pages they are
 served, and CI checks that the proxies catch them asking for a canary.
 
