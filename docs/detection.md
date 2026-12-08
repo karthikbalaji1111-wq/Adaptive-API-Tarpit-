@@ -110,6 +110,13 @@ checked against the browser it claims to be:
   http/1.1, for example.
 - Headless Chrome names itself, if not in the user agent then in the
   client hints.
+- Each browser engine sends the HTTP/2 pseudo-headers in its own fixed
+  order: Chrome :method, :authority, :scheme, :path; Firefox :method,
+  :path, :authority, :scheme; Safari :method and :scheme first. A client
+  that copies Chrome's TLS handshake but sends another order is not
+  Chrome. Go's HTTP server does not expose this, so it needs an edge
+  that passes the client's HTTP/2 fingerprint on in Akamai's format;
+  TARPIT_H2_HEADER names the header, believed only from trusted proxies.
 
 The proxy runs these checks on every request in under half a
 microsecond, and old
@@ -267,10 +274,10 @@ that runs a JavaScript engine, or solves the puzzle in its own code,
 and keeps a jar per address, still passes, paying a few milliseconds of
 work per address. Catching that one needs looking across addresses at
 once: many addresses with one exact fingerprint that together cover far
-more of the catalog than people do. HTTP/2 fingerprints (the SETTINGS and
-header order a client sends) would also help, but Go's HTTP server does
-not expose them, so it would need the edge to pass them on as it does
-JA4.
+more of the catalog than people do. The HTTP/2 order check helps against
+libraries that copy the handshake but not the HTTP/2 layer, but only
+behind an edge that passes the fingerprint on, and the better
+impersonation libraries copy that layer too.
 
 A botnet that sends a single request from each address leaves too little
 per address for any per-client feature, including chains, since clients

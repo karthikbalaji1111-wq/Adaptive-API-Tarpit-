@@ -165,6 +165,7 @@ draft given as policy:
         "ip": "203.0.113.7",
         "https": true,
         "ja4": "t13d1516h2_8daaf6152771_02713d6af862",
+        "h2": "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p",
         "requests_per_minute": 40,
         "ip_requests_per_minute": 40,
         "risk_score": 72,

@@ -11,6 +11,10 @@ Detection
   client hints, fetch metadata, Accept-Language, TLS version and ALPN.
   Policies can act on contradictions from the first request, and the
   scorer uses them as a tenth feature with a floor the model cannot lower.
+- Checks the order of HTTP/2 pseudo-headers against the claimed browser,
+  for edges that pass the client's HTTP/2 fingerprint in a header named
+  by TARPIT_H2_HEADER. The sample policies treat a mismatch like a TLS
+  mismatch.
 - Links rotating botnet addresses into chains by runs of sequential ids,
   and shows each chain in the dashboard as one linked crawl.
 - Hands out signed per-tenant session cookies when a policy asks for
@@ -51,6 +55,8 @@ Operations
 - Fixed: on installs upgraded from 0.1.0, recreating the Kafka queue
   failed and events stopped reaching ClickHouse. The queue now lists its
   own columns and ignores fields it does not know.
+- The Helm chart validates its values against a schema, so a typo or a
+  short secret fails at install time.
 - Each release is installed into a fresh kind cluster from GHCR and its
   image signatures are verified before it counts as published.
 - New metric tarpit_session_challenges_total, with a Grafana panel.

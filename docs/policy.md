@@ -58,7 +58,7 @@ empty match matches everything.
 - contradictions: the request contradicts the browser its user agent
   claims in one of these ways: headless, no_client_hints,
   client_hints_mismatch, no_fetch_metadata, no_accept_language,
-  tls_mismatch, or any for all of them. These are known on the very
+  tls_mismatch, h2_mismatch, or any for all of them. These are known on the very
   first request. detection.md explains each one.
 - min_requests_per_minute: the client already sends at least this many
   requests a minute.
