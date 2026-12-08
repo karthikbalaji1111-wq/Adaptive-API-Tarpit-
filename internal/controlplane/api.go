@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/alerts"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/analytics"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
@@ -84,6 +86,9 @@ type APIConfig struct {
 	// Dashboard serves the web app on every path the API does not use.
 	// Optional.
 	Dashboard http.Handler
+
+	// Registry receives the API's request metrics. Optional.
+	Registry prometheus.Registerer
 }
 
 // API serves the control plane HTTP endpoints.
@@ -94,6 +99,7 @@ type API struct {
 	limiter *windowLimiter
 	pings   *windowLimiter
 	queries *windowLimiter
+	metrics *httpMetrics
 }
 
 // NewAPI checks the config and builds the API.
@@ -123,7 +129,8 @@ func NewAPI(cfg APIConfig) (*API, error) {
 		}
 	}
 	return &API{cfg: cfg, db: cfg.DB, log: cfg.Logger, limiter: newWindowLimiter(10, 15*time.Minute),
-		pings: newWindowLimiter(pingsPerMinute, time.Minute), queries: newWindowLimiter(analyticsPerMinute, time.Minute)}, nil
+		pings: newWindowLimiter(pingsPerMinute, time.Minute), queries: newWindowLimiter(analyticsPerMinute, time.Minute),
+		metrics: newHTTPMetrics(cfg.Registry)}, nil
 }
 
 // Refresh reloads the bundle from Postgres and wakes any watching proxies.
@@ -213,7 +220,7 @@ func (a *API) Handler() http.Handler {
 	if a.cfg.Dashboard != nil {
 		mux.Handle("/", a.cfg.Dashboard)
 	}
-	return securityHeaders(mux)
+	return a.metrics.wrap(securityHeaders(mux))
 }
 
 // securityHeaders adds headers that make the API and dashboard harder to

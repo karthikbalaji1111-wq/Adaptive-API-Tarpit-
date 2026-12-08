@@ -169,6 +169,7 @@ func run() error {
 		SecureCookies: !cfg.insecureCookie,
 		ClientIP:      func(r *http.Request) string { return resolver.ClientIP(r).String() },
 		WebhookRules:  controlplane.WebhookRules{AllowInsecure: cfg.alertsHTTP},
+		Registry:      reg,
 	}
 	if cfg.insecureCookie {
 		log.Warn("session cookies are not marked secure; use this only for local development")
