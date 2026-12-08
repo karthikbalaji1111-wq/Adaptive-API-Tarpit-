@@ -2,7 +2,7 @@ COMPOSE := docker compose -f deploy/docker-compose.yml
 ADMIN_TOKEN ?= local-admin-token-change-me-0123456789
 TENANT ?= demo
 
-.PHONY: build test test-all lint bench up observe seed down logs push-policy e2e simulate loadtest chaos kind-e2e dashboard
+.PHONY: build test test-all lint bench fuzz up observe seed down logs push-policy e2e simulate loadtest chaos kind-e2e dashboard
 
 build:
 	go build -trimpath -o bin/ ./cmd/...
@@ -23,6 +23,10 @@ lint:
 
 bench:
 	go test -run '^$$' -bench . -benchmem ./internal/...
+
+# Runs each fuzz test for FUZZTIME (default 30s).
+fuzz:
+	scripts/fuzz.sh
 
 up:
 	$(COMPOSE) up -d --build
