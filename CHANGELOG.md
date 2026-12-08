@@ -55,7 +55,9 @@ Operations
   image signatures are verified before it counts as published.
 - New metric tarpit_session_challenges_total, with a Grafana panel.
 - New optional secret TARPIT_SESSION_SECRET, session-secret in the Helm
-  chart.
+  chart, and TARPIT_SESSION_SECRET_PREVIOUS to rotate it without
+  dropping sessions.
+- CI cancels a run when a newer push to the same branch supersedes it.
 
 Simulator
 
