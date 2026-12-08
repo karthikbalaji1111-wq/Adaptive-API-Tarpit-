@@ -42,8 +42,8 @@ jobs:
           --health-interval 3s
           --health-retries 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Test
@@ -57,11 +57,11 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
 
@@ -70,8 +70,8 @@ jobs:
   fuzz:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: scripts/fuzz.sh
@@ -80,7 +80,7 @@ jobs:
       # A failing input is saved under testdata/fuzz; keep it so it can be
       # added to the repository as a regression case.
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-failures
           path: "**/testdata/fuzz/**"
@@ -92,8 +92,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -106,7 +106,7 @@ jobs:
   deploy-config:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check Prometheus config and alert rules
         run: >-
           docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro"
@@ -120,10 +120,10 @@ jobs:
           openapi-spec-validator internal/controlplane/openapi.yaml
       - name: Check the compose file
         run: docker compose -f deploy/docker-compose.yml --profile observability config -q
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
         with:
           version: v3.22.1
       - name: Check the Helm chart
@@ -142,7 +142,7 @@ jobs:
             echo "chart rendered without redis.addrs or secrets" >&2
             exit 1
           fi
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.17.3
       - name: Check the Terraform
@@ -158,7 +158,7 @@ jobs:
       matrix:
         service: [tarpit-proxy, tarpit-control, tarpit-scorer, demo-api]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build image
         run: docker build --build-arg SERVICE=${{ matrix.service }} -t ${{ matrix.service }}:ci .
 
@@ -166,7 +166,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [test]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Run the full stack end to end
         run: ./scripts/e2e.sh
 
@@ -174,8 +174,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [test]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Play a mix of people and bots through the stack
@@ -187,7 +187,7 @@ jobs:
         run: |
           [ -f sim-report/report.txt ] || exit 0
           { echo '### Traffic simulation'; echo; echo '```'; cat sim-report/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: sim-report
@@ -201,8 +201,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [test]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Break each dependency in turn while traffic flows
@@ -212,8 +212,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [test]
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
         with:
           version: v3.22.1
       - uses: helm/kind-action@v1

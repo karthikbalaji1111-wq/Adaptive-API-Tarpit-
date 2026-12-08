@@ -23,7 +23,7 @@ jobs:
   install:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: sigstore/cosign-installer@v4.1.4
       # Refuse to go on unless every image was signed by this repository's
       # release workflow.
@@ -38,7 +38,7 @@ jobs:
               --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
             echo "${svc}:${VERSION} is signed by the release workflow"
           done
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
         with:
           version: v3.22.1
       - uses: helm/kind-action@v1
