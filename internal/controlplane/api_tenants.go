@@ -2,7 +2,9 @@ package controlplane
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -429,6 +431,35 @@ func (a *API) auditLog(w http.ResponseWriter, r *http.Request, _ *principal, id 
 		es = []AuditEntry{}
 	}
 	writeJSON(w, http.StatusOK, es)
+}
+
+// exportAudit streams a tenant's audit log as JSON Lines, oldest first,
+// for archiving before entries age out. ?since= limits it to entries at
+// or after an RFC 3339 time. The export is itself recorded first.
+func (a *API) exportAudit(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+	var since time.Time
+	if raw := r.URL.Query().Get("since"); raw != "" {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "since must be an RFC 3339 time, such as 2026-01-31T00:00:00Z")
+			return
+		}
+		since = t
+	}
+	if err := a.db.Audit(r.Context(), id, p.actor, "audit.export", "", map[string]any{"since": since}); err != nil {
+		a.internalError(w, "audit export", err)
+		return
+	}
+	name := fmt.Sprintf("audit-%s-%s.jsonl", id, time.Now().UTC().Format("20060102"))
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	enc := json.NewEncoder(w)
+	err := a.db.EachAudit(r.Context(), id, since, func(e AuditEntry) error { return enc.Encode(e) })
+	// Headers are gone by now, so a failure can only cut the stream short.
+	// A reader sees a last line that does not parse.
+	if err != nil && r.Context().Err() == nil {
+		a.log.Error("audit export", "tenant", id, "err", err)
+	}
 }
 
 // lookupCanary says which client received a canary value that turned up

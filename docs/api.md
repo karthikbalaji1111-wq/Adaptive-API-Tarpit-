@@ -122,12 +122,16 @@ itself is shown once, in the answer to POST, and only its hash is kept.
 Audit and canaries:
 
     GET    /v1/tenants/{t}/audit?limit=100&before=ID    analyst
+    GET    /v1/tenants/{t}/audit/export?since=TIME      admin
     GET    /v1/tenants/{t}/canaries/{token}             analyst
 
 The audit log lists every change with who made it and when, newest first;
 page backwards with before. A canary lookup says which client received a
 planted record, from which address and when. Each lookup is itself
-written to the audit log.
+written to the audit log. The export streams the whole log as JSON
+Lines, oldest first, for archiving before entries age out under
+TARPIT_AUDIT_RETENTION_DAYS. since takes an RFC 3339 time, and each
+export is recorded in the log before it starts.
 
 Traffic, when ClickHouse is configured:
 

@@ -205,6 +205,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /v1/tenants/{tenant}/webhooks/{webhook}/deliveries", a.tenant(RoleAdmin, a.webhookDeliveries))
 
 	mux.Handle("GET /v1/tenants/{tenant}/audit", a.tenant(RoleAnalyst, a.auditLog))
+	mux.Handle("GET /v1/tenants/{tenant}/audit/export", a.tenant(RoleAdmin, a.exportAudit))
 	mux.Handle("GET /v1/tenants/{tenant}/canaries/{token}", a.tenant(RoleAnalyst, a.lookupCanary))
 
 	mux.Handle("GET /v1/tenants/{tenant}/analytics/overview", a.tenant(RoleViewer, a.metered(a.analyticsOverview)))

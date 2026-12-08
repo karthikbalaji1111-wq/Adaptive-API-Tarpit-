@@ -188,7 +188,9 @@ The audit log is kept forever by default. To keep it to a fixed window,
 set TARPIT_AUDIT_RETENTION_DAYS, or control.auditRetentionDays in the
 chart, to 7 or more. The control plane then deletes older entries once
 an hour, a few thousand rows at a time so the table is never locked for
-long. Export the log first if your auditors need more than that window.
+long. If your auditors need more than that window, archive the log
+first through the export endpoint described in docs/api.md, which
+returns it as JSON Lines.
 Expired dashboard sessions and week old webhook deliveries are cleared
 on the same hourly pass whatever the setting.
 

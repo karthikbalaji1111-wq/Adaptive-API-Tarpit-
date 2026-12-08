@@ -407,6 +407,32 @@ func TestRolesAndKeys(t *testing.T) {
 		t.Fatalf("audit = %+v", audit)
 	}
 
+	// The export streams the same entries oldest first, plus its own.
+	viewer.do("GET", "/v1/tenants/shop/audit/export", nil, http.StatusForbidden, nil)
+	owner.do("GET", "/v1/tenants/shop/audit/export?since=yesterday", nil, http.StatusBadRequest, nil)
+	exp := owner.do("GET", "/v1/tenants/shop/audit/export", nil, http.StatusOK, nil)
+	if ct := exp.header.Get("Content-Type"); ct != "application/x-ndjson" {
+		t.Fatalf("export content type = %q", ct)
+	}
+	if cd := exp.header.Get("Content-Disposition"); !strings.HasPrefix(cd, `attachment; filename="audit-shop-`) {
+		t.Fatalf("export disposition = %q", cd)
+	}
+	lines := strings.Split(strings.TrimSpace(string(exp.body)), "\n")
+	if len(lines) != len(audit)+1 {
+		t.Fatalf("export has %d lines, want %d", len(lines), len(audit)+1)
+	}
+	var firstLine, lastLine AuditEntry
+	if err := json.Unmarshal([]byte(lines[0]), &firstLine); err != nil || firstLine.ID != audit[len(audit)-1].ID {
+		t.Fatalf("first exported = %+v, %v", firstLine, err)
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &lastLine); err != nil || lastLine.Action != "audit.export" {
+		t.Fatalf("last exported = %+v, %v", lastLine, err)
+	}
+	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	if r := owner.do("GET", "/v1/tenants/shop/audit/export?since="+future, nil, http.StatusOK, nil); len(r.body) != 0 {
+		t.Fatalf("future export = %q", r.body)
+	}
+
 	// Patch changes only what is sent.
 	var ti TenantInfo
 	owner.do("PATCH", "/v1/tenants/shop", map[string]any{"name": "Shop EU"}, http.StatusOK, &ti)

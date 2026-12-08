@@ -492,6 +492,17 @@ paths:
       summary: Changes to the tenant, newest first (analyst)
       responses:
         "200": { description: "Entries", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/AuditEntry" } } } } }
+  /v1/tenants/{tenant}/audit/export:
+    parameters:
+      - { $ref: "#/components/parameters/Tenant" }
+      - { name: since, in: query, schema: { type: string, format: date-time }, description: "Only entries at or after this time." }
+    get:
+      tags: [audit]
+      summary: The whole audit log as JSON Lines, oldest first, for archiving (admin)
+      description: The export itself is recorded as an audit.export entry before the stream starts.
+      responses:
+        "200": { description: "One AuditEntry per line", content: { application/x-ndjson: { schema: { $ref: "#/components/schemas/AuditEntry" } } } }
+        "400": { $ref: "#/components/responses/Error" }
   /v1/tenants/{tenant}/canaries/{token}:
     parameters:
       - { $ref: "#/components/parameters/Tenant" }

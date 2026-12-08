@@ -61,6 +61,25 @@ func (db *DB) AuditLog(ctx context.Context, tenantID string, before int64, limit
 	return out, nil
 }
 
+// EachAudit calls fn for every entry of a tenant since the given time,
+// oldest first. Rows are read as they arrive, so a large log is never
+// held in memory.
+func (db *DB) EachAudit(ctx context.Context, tenantID string, since time.Time, fn func(AuditEntry) error) error {
+	rows, err := db.pool.Query(ctx, `SELECT id, at, tenant_id, actor, action, target, details FROM audit_log
+		WHERE tenant_id = $1 AND at >= $2 ORDER BY id`, tenantID, since)
+	if err != nil {
+		return fmt.Errorf("audit export: %w", err)
+	}
+	var e AuditEntry
+	_, err = pgx.ForEachRow(rows, []any{&e.ID, &e.At, &e.TenantID, &e.Actor, &e.Action, &e.Target, &e.Details}, func() error {
+		return fn(e)
+	})
+	if err != nil {
+		return fmt.Errorf("audit export: %w", err)
+	}
+	return nil
+}
+
 // pruneBatch caps how many audit rows one delete removes, so a first
 // prune of a large log never holds a long lock.
 const pruneBatch = 5000
