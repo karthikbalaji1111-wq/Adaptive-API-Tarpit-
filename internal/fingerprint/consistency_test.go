@@ -177,3 +177,20 @@ func TestEdgeH2IsOnlyBelievedFromTrustedProxies(t *testing.T) {
 		t.Fatal("the edge header must not change the header shape")
 	}
 }
+
+// FuzzChecks checks that no user agent, header, JA4 or HTTP/2 string
+// makes the browser checks panic. All of them come from the client.
+func FuzzChecks(f *testing.F) {
+	f.Add(chromeWin, "en-GB,en;q=0.9", "cors", jaChrome, "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p", true)
+	f.Add(safari, "", "", jaPython, "|||", false)
+	f.Add("", ";;", "\x00", "t", "1:x;;|a|b|", true)
+	f.Fuzz(func(t *testing.T, ua, lang, mode, ja4, h2 string, secure bool) {
+		h := http.Header{"Accept-Language": {lang}, "Sec-Fetch-Mode": {mode}, "Sec-Ch-Ua": {ua}}
+		flags := CheckConsistency(h, ua, secure, ja4) | CheckH2(ua, h2)
+		for _, n := range flags.Names() {
+			if _, ok := FlagByName(n); !ok {
+				t.Fatalf("flag %q has no name", n)
+			}
+		}
+	})
+}
