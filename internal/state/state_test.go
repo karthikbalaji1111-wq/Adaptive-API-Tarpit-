@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -335,4 +337,37 @@ func BenchmarkMemoryHit(b *testing.B) {
 			i++
 		}
 	})
+}
+
+// BenchmarkRedisHit measures one Hit against a real Redis, with and
+// without the address count and a canary lookup. It needs a server, so it
+// runs only when TARPIT_BENCH_REDIS names one, for example localhost:6379.
+func BenchmarkRedisHit(b *testing.B) {
+	addr := os.Getenv("TARPIT_BENCH_REDIS")
+	if addr == "" {
+		b.Skip("set TARPIT_BENCH_REDIS to run against a real Redis")
+	}
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	b.Cleanup(func() { _ = client.Close() })
+	s := NewRedis(client, "bench:")
+	ctx := context.Background()
+	cases := []struct {
+		name     string
+		addr     string
+		canaries []string
+	}{
+		{"client", "", nil},
+		{"client+address", "acme:192.0.2.1", nil},
+		{"client+address+canary", "acme:192.0.2.1", []string{"123456789"}},
+	}
+	for _, c := range cases {
+		b.Run(c.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; b.Loop(); i++ {
+				if _, err := s.Hit(ctx, "c"+strconv.Itoa(i%1024), c.addr, time.Now(), c.canaries...); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }

@@ -217,3 +217,21 @@ has been around, which the drops_session rule needs. Behind Redis that
 lookup is the one round trip the proxy already makes for rate limits.
 Challenges stay off the request path: a browser asks for one and redeems
 it once a day, and both are cheaper than a proxied request.
+
+## Canary lookups
+
+A request whose path holds something shaped like a canary id (nine
+digits, a version 4 UUID or a long hex string) also asks the state store
+whether that id was ever handed out. At most three path segments are
+checked. BenchmarkRedisHit in internal/state times one state lookup
+against a real Redis on the same machine, on 4 cores, three runs each:
+
+    client counters only                 45 to 48 us
+    plus the per address counter         53 to 63 us
+    plus one canary lookup               56 to 60 us
+
+The canary lookup rides in the same pipeline as the address counter, so
+it adds no round trip, and its cost sits inside the run to run noise of
+a few microseconds. Paths with no id shaped segment skip it entirely.
+Run it with TARPIT_BENCH_REDIS set to a Redis address and go test with
+the bench flag; it skips itself without one.
