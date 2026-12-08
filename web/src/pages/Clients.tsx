@@ -3,8 +3,8 @@ import { Link, useNavigate, useParams } from "react-router";
 
 import { ACTIONS, ActionPill, RiskBar, ScoreLine } from "../components/charts";
 import { Empty, ErrorBanner, Loading, PageHead, Segmented, Tile, WINDOWS, type WindowValue } from "../components/ui";
-import { api, type Chain } from "../lib/api";
-import { addresses, ago, bytes, clock, count, dateTime, ms } from "../lib/format";
+import { api, type Chain, type Cohort } from "../lib/api";
+import { addresses, ago, bytes, clock, count, dateTime, ms, percent } from "../lib/format";
 import { useLoad } from "../lib/hooks";
 
 // Clients lists the riskiest and busiest clients.
@@ -15,6 +15,7 @@ export function Clients() {
   const [filter, setFilter] = useState("");
   const list = useLoad(`clients:${tenant}:${win}`, () => api.clients(tenant, win), 15_000);
   const chains = useLoad(`chains:${tenant}:${win}`, () => api.chains(tenant, win), 15_000);
+  const cohorts = useLoad(`cohorts:${tenant}:${win}`, () => api.cohorts(tenant, win), 30_000);
 
   const q = filter.trim().toLowerCase();
   const rows = (list.data ?? []).filter(
@@ -27,8 +28,9 @@ export function Clients() {
         <input placeholder="Filter by id, IP or user agent" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <Segmented label="Time range" options={WINDOWS} value={win} onChange={setWin} />
       </PageHead>
-      <ErrorBanner error={list.error ?? chains.error} />
+      <ErrorBanner error={list.error ?? chains.error ?? cohorts.error} />
       {chains.data && chains.data.length > 0 && <LinkedCrawls tenant={tenant} chains={chains.data} />}
+      {cohorts.data && cohorts.data.length > 0 && <SharedFingerprints cohorts={cohorts.data} />}
       {!list.data && list.loading && <Loading />}
       {list.data && (
         <div className="card">
@@ -123,6 +125,56 @@ function LinkedCrawls({ tenant, chains }: { tenant: string; chains: Chain[] }) {
                 </div>
               </td>
               <td className="num">{ago(ch.last_seen)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// SharedFingerprints lists the exact fingerprints seen from the most
+// addresses. A popular browser version shows up here too, so the numbers
+// to compare are requests per address and how much was not just allowed.
+function SharedFingerprints({ cohorts }: { cohorts: Cohort[] }) {
+  return (
+    <div className="card">
+      <h2>Shared fingerprints</h2>
+      <div className="muted" style={{ marginBottom: 8 }}>
+        Clients with the same TLS handshake, headers and user agent. Real browsers of one version share a fingerprint
+        too; a crawl through a proxy pool shows as many addresses with only a few requests each.
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Peak risk</th>
+            <th>Fingerprint</th>
+            <th className="num">Addresses</th>
+            <th className="num">Requests per address</th>
+            <th className="num">Pages</th>
+            <th className="num">Not allowed</th>
+            <th className="num">Last seen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {cohorts.map((co) => (
+            <tr key={`${co.tls_hash}|${co.header_shape}|${co.user_agent}`}>
+              <td style={{ width: 150 }}>
+                <RiskBar score={co.peak_risk} />
+              </td>
+              <td>
+                <div style={{ maxWidth: 300, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {co.user_agent || "no user agent"}
+                </div>
+                <div className="muted mono">
+                  {co.tls_hash || "no TLS fingerprint"} · {co.header_shape}
+                </div>
+              </td>
+              <td className="num">{count(co.addresses)}</td>
+              <td className="num">{(co.requests / Math.max(co.addresses, 1)).toFixed(1)}</td>
+              <td className="num">{count(co.paths)}</td>
+              <td className="num">{percent(co.acted_share * co.requests, co.requests)}</td>
+              <td className="num">{ago(co.last_seen)}</td>
             </tr>
           ))}
         </tbody>

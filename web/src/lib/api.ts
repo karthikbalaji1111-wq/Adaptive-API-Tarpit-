@@ -119,6 +119,21 @@ export interface Chain {
   members: { client_id: string; ip: string; risk_score: number }[];
 }
 
+// A cohort is every client sharing one exact fingerprint. Many addresses
+// with few requests each is how a crawl through a proxy pool looks.
+export interface Cohort {
+  tls_hash: string;
+  header_shape: string;
+  user_agent: string;
+  clients: number;
+  addresses: number;
+  requests: number;
+  paths: number;
+  peak_risk: number;
+  acted_share: number;
+  last_seen: string;
+}
+
 export interface ClientDetail extends ClientSummary {
   tls_hash: string;
   header_shape: string;
@@ -295,6 +310,7 @@ export const api = {
   client: (id: string, client: string) =>
     get<ClientDetail>(`${t(id)}/analytics/clients/${encodeURIComponent(client)}?limit=200`),
   chains: (id: string, window: string) => get<Chain[]>(`${t(id)}/analytics/chains?window=${window}&limit=20`),
+  cohorts: (id: string, window: string) => get<Cohort[]>(`${t(id)}/analytics/cohorts?window=${window}&limit=10`),
 
   users: () => get<User[]>("/v1/users"),
   updateUser: (id: string, body: { name?: string; disabled?: boolean; superadmin?: boolean; password?: string }) =>
