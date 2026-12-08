@@ -432,7 +432,12 @@ func newStores(ctx context.Context, cfg *settings, log *slog.Logger) (state.Stor
 				}
 			}
 		}()
-		return mem, deception.NewMemoryRegistry(), cancel, nil
+		reg := deception.NewMemoryRegistry()
+		mem.CheckCanaries(func(token string) bool {
+			_, err := reg.Lookup(context.Background(), token)
+			return err == nil
+		})
+		return mem, reg, cancel, nil
 	}
 
 	client := redis.NewUniversalClient(&redis.UniversalOptions{

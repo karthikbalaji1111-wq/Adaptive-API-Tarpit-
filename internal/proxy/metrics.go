@@ -22,6 +22,7 @@ type Metrics struct {
 	deceived       *prometheus.CounterVec
 	challenges     *prometheus.CounterVec
 	monitored      *prometheus.CounterVec
+	canaryHits     *prometheus.CounterVec
 	reg            prometheus.Registerer
 }
 
@@ -70,8 +71,13 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		Name:      "monitored_matches_total",
 		Help:      "Requests a monitor-mode rule matched without acting, by tenant and rule.",
 	}, []string{"tenant", "rule"})
+	m.canaryHits = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "tarpit",
+		Name:      "canary_hits_total",
+		Help:      "Requests for a record that exists only in fake data the proxy served, by tenant.",
+	}, []string{"tenant"})
 	m.reg = reg
-	reg.MustRegister(m.requests, m.decisionTime, m.storeErrors, m.upstreamErrors, m.tarpitOverflow, m.deceived, m.challenges, m.monitored)
+	reg.MustRegister(m.requests, m.decisionTime, m.storeErrors, m.upstreamErrors, m.tarpitOverflow, m.deceived, m.challenges, m.monitored, m.canaryHits)
 	return m
 }
 

@@ -406,7 +406,7 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 		if engine.NeedsIPRate() && fp.IP.IsValid() {
 			addrKey = route.TenantID + ":" + fp.IP.String()
 		}
-		obs, err := p.hit(r.Context(), stateKey, addrKey, start)
+		obs, err := p.hit(r.Context(), stateKey, addrKey, start, canaryCandidates(r.URL.Path)...)
 		if err != nil {
 			p.cfg.Metrics.storeErrors.Inc()
 			if !errors.Is(err, state.ErrSkipped) {
@@ -425,6 +425,12 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 		req.IPRequestsPerMinute = obs.IPRate
 		req.RiskScore = obs.RiskScore
 		req.ClientAge = obs.Age
+		if obs.Canary != "" {
+			req.Contradictions |= fingerprint.FlagFollowsCanary
+			ev.ClientFlags |= uint16(fingerprint.FlagFollowsCanary)
+			p.cfg.Metrics.canaryHits.WithLabelValues(route.TenantID).Inc()
+			p.cfg.Logger.Info("request follows a canary", "tenant", route.TenantID, "client", fp.ClientID, "ip", ev.IP, "canary", obs.Canary)
+		}
 	}
 	ev.RatePerMinute = req.RequestsPerMinute
 	ev.RiskScore = req.RiskScore
@@ -454,10 +460,29 @@ func (p *Proxy) tooManyRequests(w http.ResponseWriter, now time.Time) {
 	writeJSONError(w, http.StatusTooManyRequests, "too many requests")
 }
 
-func (p *Proxy) hit(ctx context.Context, clientID, addrKey string, now time.Time) (state.Observation, error) {
+func (p *Proxy) hit(ctx context.Context, clientID, addrKey string, now time.Time, canaries ...string) (state.Observation, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.StoreTimeout)
 	defer cancel()
-	return p.cfg.Store.Hit(ctx, clientID, addrKey, now)
+	return p.cfg.Store.Hit(ctx, clientID, addrKey, now, canaries...)
+}
+
+// maxCanaryChecks caps how many ids one request has checked.
+const maxCanaryChecks = 3
+
+// canaryCandidates picks the path segments that could be canary ids. A
+// crawler that reads a list of records usually asks for each record next,
+// by id, so a canary from a fake list turns up here.
+func canaryCandidates(path string) []string {
+	var out []string
+	for seg := range strings.SplitSeq(path, "/") {
+		if deception.LooksLikeCanary(seg) {
+			out = append(out, seg)
+			if len(out) == maxCanaryChecks {
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (p *Proxy) finish(start time.Time, tenant, action, rule string) {
