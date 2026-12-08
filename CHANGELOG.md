@@ -9,6 +9,10 @@ Detection
   the follows_canary flag, which rules can match with follows_canary and
   the scorer counts. The check rides in the same Redis round trip as the
   rate counters. The sample policies hold such requests for five seconds.
+- A client that follows a canary stays marked for an hour, so
+  follows_canary rules keep catching its later requests before the
+  scorer has caught up. The mark is read in the same Redis script as the
+  rate counters.
 - The policy tester can mark a request as following a canary, so a rule
   on follows_canary can be tried before it goes live.
 
