@@ -1,0 +1,30 @@
+name: Bug report
+description: Something does not work as the docs say it should.
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release or commit, as shown by tarpit_build_info or the image tag.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options: [proxy, control plane, scorer, dashboard, Helm chart, Terraform, other]
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant log lines. Remove secrets, tokens and client addresses first.
+      render: text
