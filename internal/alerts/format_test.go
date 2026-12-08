@@ -82,3 +82,28 @@ func TestLink(t *testing.T) {
 		t.Errorf("json url %q, %v", got.URL, err)
 	}
 }
+
+// A bot picks the path it asks for, so it must not be able to write Slack
+// markup into the channel.
+func TestSlackEscapesBotText(t *testing.T) {
+	msg := Message{Type: EventCanaryFollow, Tenant: "shop", URL: "https://tarpit.example.com/t/shop/canaries?token=1",
+		Data: CanaryFollow{CanaryHit: analytics.CanaryHit{ClientID: "c1", IP: "203.0.113.9", Path: "/items/<!channel> & <https://evil.example|login>"}}}
+	raw, err := render(FormatSlack, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slack map[string]string
+	if err := json.Unmarshal(raw, &slack); err != nil {
+		t.Fatal(err)
+	}
+	text := slack["text"]
+	if strings.Contains(text, "<!channel>") || strings.Contains(text, "<https://evil") {
+		t.Fatalf("bot markup reached Slack: %s", text)
+	}
+	if !strings.Contains(text, "/items/&lt;!channel&gt; &amp; &lt;https://evil.example|login&gt;") {
+		t.Fatalf("path not escaped as expected: %s", text)
+	}
+	if !strings.HasSuffix(text, " <https://tarpit.example.com/t/shop/canaries?token=1|Open in the dashboard>") {
+		t.Fatalf("our own link was escaped too: %s", text)
+	}
+}

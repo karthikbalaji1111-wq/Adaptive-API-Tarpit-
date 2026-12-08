@@ -26,10 +26,16 @@ var Formats = []string{FormatJSON, FormatSlack}
 // ValidFormat reports whether f is a known format. Empty means JSON.
 func ValidFormat(f string) bool { return f == "" || slices.Contains(Formats, f) }
 
+// slackEscaper escapes the three characters Slack gives meaning to in
+// message text.
+var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
 // render turns msg into the body for a format.
 func render(format string, msg Message) ([]byte, error) {
 	if format == FormatSlack {
-		text := Summary(msg)
+		// Paths and ids come from the bots themselves. Escaped, a path such
+		// as /items/<!channel> cannot ping a channel or hide a link.
+		text := slackEscaper.Replace(Summary(msg))
 		if msg.URL != "" {
 			// Slack's own link syntax shows a short clickable label.
 			text += " <" + msg.URL + "|Open in the dashboard>"

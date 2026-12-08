@@ -38,7 +38,9 @@ body is then one line of text in the shape Slack incoming webhooks
 expect, which Mattermost and Rocket.Chat accept too, such as "Tarpit
 [shop]: linked crawl 3f9a across 37 addresses, peak risk 98." Point the
 webhook at the chat tool's incoming webhook URL and pick Slack message
-on the alerts page, or send format slack through the API.
+on the alerts page, or send format slack through the API. Paths and ids
+in the text come from the bots, so the characters Slack treats as markup
+are escaped, and a crafted path cannot mention a channel or add a link.
 
 ## How it works
 
