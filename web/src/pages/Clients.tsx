@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 
 import { ACTIONS, ActionPill, RiskBar, ScoreLine } from "../components/charts";
 import { Empty, ErrorBanner, Loading, PageHead, Segmented, Tile, WINDOWS, type WindowValue } from "../components/ui";
-import { api, type Chain, type Cohort } from "../lib/api";
+import { api, type CanaryHit, type Chain, type Cohort } from "../lib/api";
 import { addresses, ago, bytes, clock, count, dateTime, ms, percent } from "../lib/format";
 import { useLoad } from "../lib/hooks";
 
@@ -16,6 +16,7 @@ export function Clients() {
   const list = useLoad(`clients:${tenant}:${win}`, () => api.clients(tenant, win), 15_000);
   const chains = useLoad(`chains:${tenant}:${win}`, () => api.chains(tenant, win), 15_000);
   const cohorts = useLoad(`cohorts:${tenant}:${win}`, () => api.cohorts(tenant, win), 30_000);
+  const canaries = useLoad(`canaries:${tenant}:${win}`, () => api.canaryHits(tenant, win), 30_000);
 
   const q = filter.trim().toLowerCase();
   const rows = (list.data ?? []).filter(
@@ -28,7 +29,8 @@ export function Clients() {
         <input placeholder="Filter by id, IP or user agent" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <Segmented label="Time range" options={WINDOWS} value={win} onChange={setWin} />
       </PageHead>
-      <ErrorBanner error={list.error ?? chains.error ?? cohorts.error} />
+      <ErrorBanner error={list.error ?? chains.error ?? cohorts.error ?? canaries.error} />
+      {canaries.data && canaries.data.length > 0 && <CanaryHits tenant={tenant} hits={canaries.data} />}
       {chains.data && chains.data.length > 0 && <LinkedCrawls tenant={tenant} chains={chains.data} />}
       {cohorts.data && cohorts.data.length > 0 && <SharedFingerprints cohorts={cohorts.data} />}
       {!list.data && list.loading && <Loading />}
@@ -125,6 +127,48 @@ function LinkedCrawls({ tenant, chains }: { tenant: string; chains: Chain[] }) {
                 </div>
               </td>
               <td className="num">{ago(ch.last_seen)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// CanaryHits lists requests for records that exist only in fake data. No
+// person is ever served one, so every row here is a crawler following
+// what it took. The canary lookup page says who it was first served to.
+function CanaryHits({ tenant, hits }: { tenant: string; hits: CanaryHit[] }) {
+  return (
+    <div className="card">
+      <h2>Canary hits</h2>
+      <div className="muted" style={{ marginBottom: 8 }}>
+        Requests for a record that only exists in fake data this API served. Look up the id on the{" "}
+        <Link to={`/t/${tenant}/canaries`}>canary page</Link> to see who it was first served to.
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>When</th>
+            <th>Client</th>
+            <th>Asked for</th>
+            <th>Handled as</th>
+          </tr>
+        </thead>
+        <tbody>
+          {hits.map((h) => (
+            <tr key={`${h.ts}|${h.client_id}|${h.path}`}>
+              <td title={dateTime(h.ts)}>{ago(h.ts)}</td>
+              <td>
+                <Link to={`/t/${tenant}/clients/${h.client_id}`} className="mono">
+                  {h.client_id.slice(0, 12)}
+                </Link>
+                <div className="muted">{h.ip}</div>
+              </td>
+              <td className="mono">{h.path}</td>
+              <td>
+                <ActionPill action={h.action} />
+              </td>
             </tr>
           ))}
         </tbody>

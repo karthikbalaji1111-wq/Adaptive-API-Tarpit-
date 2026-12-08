@@ -66,7 +66,7 @@ export interface ApiKey {
   revoked_at: string | null;
 }
 
-export type AlertEvent = "client.flagged" | "chain.detected";
+export type AlertEvent = "client.flagged" | "chain.detected" | "canary.followed";
 export type AlertFormat = "json" | "slack";
 
 export interface Webhook {
@@ -106,6 +106,15 @@ export interface PingResult {
   attempts: number;
   error: string;
   duration_ms: number;
+}
+
+export interface CanaryHit {
+  ts: string;
+  client_id: string;
+  ip: string;
+  user_agent: string;
+  path: string;
+  action: string;
 }
 
 export interface AuditEntry {
@@ -367,6 +376,7 @@ export const api = {
     get<ClientDetail>(`${t(id)}/analytics/clients/${encodeURIComponent(client)}?limit=200`),
   chains: (id: string, window: string) => get<Chain[]>(`${t(id)}/analytics/chains?window=${window}&limit=20`),
   cohorts: (id: string, window: string) => get<Cohort[]>(`${t(id)}/analytics/cohorts?window=${window}&limit=10`),
+  canaryHits: (id: string, window: string) => get<CanaryHit[]>(`${t(id)}/analytics/canaries?window=${window}&limit=20`),
 
   users: () => get<User[]>("/v1/users"),
   updateUser: (id: string, body: { name?: string; disabled?: boolean; superadmin?: boolean; password?: string }) =>

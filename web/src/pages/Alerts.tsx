@@ -9,6 +9,7 @@ import { useAction, useLoad } from "../lib/hooks";
 const EVENTS: { id: AlertEvent; label: string; help: string }[] = [
   { id: "client.flagged", label: "Flagged clients", help: "a client's risk score reaches the threshold" },
   { id: "chain.detected", label: "Linked crawls", help: "the scorer links rotating addresses into one crawl" },
+  { id: "canary.followed", label: "Canary hits", help: "a client asks for a record that exists only in fake data" },
 ];
 
 // Alerts manages the webhooks that hear about new bots. Each secret is
