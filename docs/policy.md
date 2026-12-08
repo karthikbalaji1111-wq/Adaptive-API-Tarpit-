@@ -136,3 +136,7 @@ Every save creates a new version, and the API refuses a save based on
 an old version, so two people cannot overwrite each other. Any earlier
 version can be restored with POST /v1/tenants/{t}/policy/rollback. Each
 change is written to the audit log with who made it.
+
+On the policy page, Review changes shows the draft against the live
+policy as a line diff before it is published, and viewing an old version
+shows what rolling back to it would change.
