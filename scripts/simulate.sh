@@ -128,3 +128,14 @@ if [ "$(jq '.kinds.botnet.addresses' "$OUT/report.json")" -gt 0 ]; then
 	fi
 	echo "a signed alert for the linked crawl reached the webhook"
 fi
+
+# Rotating the secret must not break the receiver: a delivery right after
+# carries signatures from both the old and the new secret.
+new_secret=$(curl -sS --fail -X POST -H "Authorization: Bearer $TOKEN" "$CONTROL/v1/tenants/demo/webhooks/$hook_id/rotate" | jq -r .secret)
+: >"$OUT/webhooks.jsonl"
+curl -sS --fail -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" "$CONTROL/v1/tenants/demo/webhooks/$hook_id/test"
+for secret in "$hook_secret" "$new_secret"; do
+	python3 scripts/webhook-receiver.py check "$OUT/webhooks.jsonl" "$secret" ping ||
+		{ echo "FAIL: a delivery after rotating the secret did not verify with both secrets" >&2; exit 1; }
+done
+echo "after a secret rotation, deliveries verify with the old and the new secret"
