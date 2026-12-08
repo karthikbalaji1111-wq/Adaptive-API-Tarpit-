@@ -18,8 +18,11 @@ proxy:
   trustedProxies: [10.0.0.0/16]
   gatewayAuth:
     enabled: true
+  tls:
+    secretName: proxy-tls
   service:
     type: LoadBalancer
+    port: 443
     externalTrafficPolicy: Local
 control:
   bootstrapAdminEmail: admin@example.com
