@@ -56,6 +56,16 @@ variable "redis_shards" {
   default     = 2
 }
 
+variable "redis_snapshot_days" {
+  description = "Days of daily Valkey snapshots to keep. Canary records live there for 180 days and are the evidence for canary lookups."
+  type        = number
+  default     = 7
+  validation {
+    condition     = var.redis_snapshot_days >= 1 && var.redis_snapshot_days <= 35
+    error_message = "ElastiCache keeps between 1 and 35 daily snapshots."
+  }
+}
+
 variable "msk_instance_type" {
   description = "MSK broker instance type."
   type        = string

@@ -164,8 +164,17 @@ simply earn a new cookie and start a fresh history.
 
 Backups: RDS keeps 14 days of automated backups and snapshots on delete.
 ClickHouse holds traffic, which is useful but can be lost; back it up if
-you rely on it for investigations. Redis holds only short lived counters
-and scores and needs no backup.
+you rely on it for investigations. Redis holds short lived counters and
+scores, which rebuild on their own, but also the canary records, kept
+for 180 days, which are what a canary lookup reads. Losing them means a
+leaked canary can no longer be traced, so keep Redis snapshots: the
+Terraform setup keeps seven days of daily ones, set by
+redis_snapshot_days.
+
+Webhook secrets can be rotated from the alerts page at any time. The old
+secret keeps signing beside the new one for a day, so receivers can be
+updated without missing an alert. If a secret has leaked, rotate it
+through the API with keep_old_secret_seconds set to zero instead.
 
 ## Local tools
 

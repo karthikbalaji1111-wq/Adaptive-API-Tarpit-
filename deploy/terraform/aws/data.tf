@@ -38,7 +38,7 @@ resource "aws_elasticache_subnet_group" "redis" {
 
 resource "aws_elasticache_replication_group" "redis" {
   replication_group_id = "${var.name}-state"
-  description          = "Tarpit rate counters and risk scores"
+  description          = "Tarpit rate counters, risk scores and canary records"
   engine               = "valkey"
   engine_version       = "8.0"
   node_type            = var.redis_node_type
@@ -57,7 +57,9 @@ resource "aws_elasticache_replication_group" "redis" {
   transit_encryption_enabled = true
   auth_token                 = random_password.redis.result
 
-  snapshot_retention_limit = 1
+  # Snapshots matter for the canary records; counters and scores rebuild
+  # on their own.
+  snapshot_retention_limit = var.redis_snapshot_days
   apply_immediately        = false
 }
 
