@@ -317,6 +317,8 @@ func TestSessionValidation(t *testing.T) {
 		`{"session": {"cookie": "bad name"}, "rules": []}`:                              "session.cookie",
 		`{"session": {"max_age_hours": 100000}, "rules": []}`:                           "session.max_age_hours",
 		`{"session": {"grace_seconds": -1}, "rules": []}`:                               "session.grace_seconds",
+		`{"session": {"proof_of_work_bits": 4}, "rules": []}`:                           "session.proof_of_work_bits",
+		`{"session": {"proof_of_work_bits": 30}, "rules": []}`:                          "session.proof_of_work_bits",
 	} {
 		if _, err := Parse([]byte(raw)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want %q", raw, err, want)

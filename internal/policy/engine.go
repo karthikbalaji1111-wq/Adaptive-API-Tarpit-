@@ -79,6 +79,8 @@ type SessionConfig struct {
 	Cookie string
 	MaxAge time.Duration
 	Grace  time.Duration
+	// ProofOfWorkBits is zero when the cookie is handed out freely.
+	ProofOfWorkBits int
 }
 
 type compiledRule struct {
@@ -118,6 +120,8 @@ func Compile(p *Policy) (*Engine, error) {
 			Cookie: cmp.Or(p.Session.Cookie, DefaultSessionCookie),
 			MaxAge: time.Duration(cmp.Or(p.Session.MaxAgeHours, defaultSessionHours)) * time.Hour,
 			Grace:  time.Duration(cmp.Or(p.Session.GraceSeconds, defaultSessionGrace)) * time.Second,
+
+			ProofOfWorkBits: p.Session.ProofOfWorkBits,
 		}
 		e.session = sc
 	}

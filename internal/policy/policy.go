@@ -86,6 +86,13 @@ type Session struct {
 	// requests at once before the first answer, and so before it has the
 	// cookie. Defaults to 3.
 	GraceSeconds int `json:"grace_seconds,omitempty"`
+
+	// ProofOfWorkBits, when set, stops handing the cookie out on ordinary
+	// responses. A client must instead fetch a challenge and find a hash
+	// with this many leading zero bits, which the proxy's session.js does
+	// in the browser. Each extra bit doubles the work; 16 takes a browser
+	// a fraction of a second. Zero turns it off.
+	ProofOfWorkBits int `json:"proof_of_work_bits,omitempty"`
 }
 
 // Session defaults and limits.
@@ -95,6 +102,8 @@ const (
 	defaultSessionGrace  = 3
 	maxSessionHours      = 24 * 30
 	maxSessionGrace      = 600
+	minProofOfWorkBits   = 8
+	maxProofOfWorkBits   = 24
 )
 
 var cookieNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -109,6 +118,9 @@ func (s *Session) validate() []error {
 	}
 	if s.GraceSeconds < 0 || s.GraceSeconds > maxSessionGrace {
 		errs = append(errs, fmt.Errorf("session.grace_seconds must be between 0 and %d", maxSessionGrace))
+	}
+	if b := s.ProofOfWorkBits; b != 0 && (b < minProofOfWorkBits || b > maxProofOfWorkBits) {
+		errs = append(errs, fmt.Errorf("session.proof_of_work_bits must be 0, or between %d and %d", minProofOfWorkBits, maxProofOfWorkBits))
 	}
 	return errs
 }
