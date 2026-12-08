@@ -146,6 +146,12 @@ error; everything else in the control plane keeps working.
 If Postgres or the control plane is down, proxies keep the last bundle
 and keep serving. Nobody can change configuration until it returns.
 
+If a webhook receiver is down, its alert is released and tried again
+next round, and the rest of that round's alerts to it wait too, so it is
+not flooded when it returns. If the replica sending alerts dies, its
+Postgres session ends, the lock is freed, and another replica takes over
+within a round.
+
 scripts/chaos.sh tests each of these while traffic flows, and CI runs it
 on every push. In the latest run, every phase served every request with a
 200, and the 99th percentile stayed between 3.7 and 7.1 ms through each
