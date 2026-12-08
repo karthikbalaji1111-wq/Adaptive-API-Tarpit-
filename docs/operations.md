@@ -80,7 +80,8 @@ Operator. deploy/grafana has a dashboard with one row per concern and a
 tenant selector. The numbers that matter most are the decision latency
 histogram, requests by action and rule, upstream errors, tarpit pool use,
 dropped events, the configuration version on each proxy, and scorer
-rounds.
+rounds. The control plane reports its own API requests by route and
+status in tarpit_control_requests_total, with answer times beside them.
 
 ## Alerts and what to do
 
