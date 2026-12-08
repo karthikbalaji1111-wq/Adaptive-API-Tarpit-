@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/chconn"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/chconn/chtest"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/scoring"
 )
@@ -36,21 +36,13 @@ func TestArrayParam(t *testing.T) {
 
 // This test needs a ClickHouse it may write to. CI provides one.
 func TestQueries(t *testing.T) {
-	dsn := os.Getenv("TARPIT_TEST_CLICKHOUSE_DSN")
-	if dsn == "" {
-		t.Skip("TARPIT_TEST_CLICKHOUSE_DSN is not set")
-	}
+	dsn := chtest.DSN(t, "analytics")
 	ctx := context.Background()
 	conn, err := chconn.Open(ctx, dsn, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	for _, tbl := range []string{"requests", "client_scores"} {
-		if err := conn.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
-			t.Fatal(err)
-		}
-	}
 	w, err := scoring.OpenWarehouse(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +84,7 @@ func TestQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Requests != 25 || o.Clients != 2 || o.ByAction["deceive"] != 20 || o.ByAction["allow"] != 5 || o.ByAction["block"] != 0 {
+	if o.Requests != 25 || o.Clients != 2 || o.CanaryHits != 0 || o.ByAction["deceive"] != 20 || o.ByAction["allow"] != 5 || o.ByAction["block"] != 0 {
 		t.Fatalf("overview = %+v", o)
 	}
 	if len(o.TopRules) != 1 || o.TopRules[0].Rule != "scraping-tools" || o.TopRules[0].Count != 20 {
@@ -143,6 +135,9 @@ func TestQueries(t *testing.T) {
 	hits, err := a.CanaryHits(ctx, "trip", time.Hour, 10)
 	if err != nil || len(hits) != 1 || hits[0].Path != "/api/products/123456789" || hits[0].ClientID != "crawler" || hits[0].Action != "tarpit" {
 		t.Fatalf("canary hits = %+v, %v", hits, err)
+	}
+	if o, err := a.Overview(ctx, "trip", time.Hour); err != nil || o.CanaryHits != 1 || o.Requests != 2 {
+		t.Fatalf("trip overview = %+v, %v", o, err)
 	}
 
 	clients, err := a.Clients(ctx, "shop", time.Hour, 10)

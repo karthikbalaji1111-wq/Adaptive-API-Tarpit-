@@ -46,6 +46,9 @@ type Overview struct {
 	TopRules []RuleCount       `json:"top_rules"`
 	// Monitored are rules in monitor mode and what they would have caught.
 	Monitored []MonitoredRule `json:"monitored_rules"`
+	// CanaryHits counts requests for a record that exists only in fake
+	// data. Each one is a crawler working through what it took.
+	CanaryHits uint64 `json:"canary_hits"`
 	// Latency of allowed requests through the proxy, in milliseconds.
 	LatencyP50 float64 `json:"latency_p50_ms"`
 	LatencyP95 float64 `json:"latency_p95_ms"`
@@ -203,15 +206,17 @@ func stepFor(window time.Duration) time.Duration {
 // Overview summarises a tenant's traffic over the last window.
 func (c *ClickHouse) Overview(ctx context.Context, tenantID string, window time.Duration) (*Overview, error) {
 	step := stepFor(window)
-	ctx = params(ctx, map[string]string{"tenant": tenantID, "window": secs(window), "step": secs(step)})
+	ctx = params(ctx, map[string]string{"tenant": tenantID, "window": secs(window), "step": secs(step),
+		"canary": strconv.Itoa(int(fingerprint.FlagFollowsCanary))})
 	const where = `tenant_id = {tenant:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})`
 
 	o := &Overview{Window: window.String(), Step: step.String(), ByAction: map[string]uint64{}, Series: []Point{}, TopRules: []RuleCount{}, Monitored: []MonitoredRule{}}
 
 	var qs []float64
 	err := c.conn.QueryRow(ctx, `SELECT count(), uniqExact(client_id),
+			countIf(bitAnd(client_flags, {canary:UInt16}) != 0),
 			quantilesIf(0.5, 0.95, 0.99)(toFloat64(duration_ms), action = 'allow')
-		FROM requests WHERE `+where).Scan(&o.Requests, &o.Clients, &qs)
+		FROM requests WHERE `+where).Scan(&o.Requests, &o.Clients, &o.CanaryHits, &qs)
 	if err != nil {
 		return nil, fmt.Errorf("overview totals: %w", err)
 	}
