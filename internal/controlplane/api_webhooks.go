@@ -1,7 +1,9 @@
 package controlplane
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
@@ -64,13 +66,38 @@ func (a *API) deleteWebhook(w http.ResponseWriter, r *http.Request, p *principal
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// defaultSecretGrace is how long a replaced secret keeps signing when the
+// caller does not say.
+const defaultSecretGrace = 24 * time.Hour
+
+// rotateWebhook returns the new signing secret once. The body is optional:
+// {"keep_old_secret_seconds": N} sets how long the old one keeps signing.
 func (a *API) rotateWebhook(w http.ResponseWriter, r *http.Request, p *principal, id string) {
-	secret, err := a.db.RotateWebhookSecret(r.Context(), id, r.PathValue("webhook"), p.actor)
+	body, ok := readBody(w, r)
+	if !ok {
+		return
+	}
+	in := struct {
+		KeepOldSecretSeconds *float64 `json:"keep_old_secret_seconds"`
+	}{}
+	if len(bytes.TrimSpace(body)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+			return
+		}
+	}
+	grace := defaultSecretGrace
+	if in.KeepOldSecretSeconds != nil {
+		grace = time.Duration(*in.KeepOldSecretSeconds * float64(time.Second))
+	}
+	secret, until, err := a.db.RotateWebhookSecret(r.Context(), id, r.PathValue("webhook"), grace, p.actor)
 	if err != nil {
 		a.storeError(w, "rotate webhook secret", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"secret": secret})
+	writeJSON(w, http.StatusOK, map[string]any{"secret": secret, "old_secret_until": until})
 }
 
 func (a *API) webhookDeliveries(w http.ResponseWriter, r *http.Request, _ *principal, id string) {

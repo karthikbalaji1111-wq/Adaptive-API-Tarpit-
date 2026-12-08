@@ -53,12 +53,27 @@ func TestWebhookAPI(t *testing.T) {
 		t.Fatalf("receiver could not verify the ping: %v", err)
 	}
 
-	var rotated struct{ Secret string }
-	admin.do("POST", path+"/rotate", nil, http.StatusOK, &rotated)
-	admin.do("POST", path+"/test", nil, http.StatusOK, nil)
-	if err := alerts.Verify([]byte(rotated.Secret), sig, got, time.Now(), alerts.DefaultTolerance); err != nil {
-		t.Fatalf("new secret: %v", err)
+	// By default the old secret keeps signing for a day beside the new one.
+	var rotated struct {
+		Secret         string
+		OldSecretUntil *time.Time `json:"old_secret_until"`
 	}
+	admin.do("POST", path+"/rotate", nil, http.StatusOK, &rotated)
+	if rotated.OldSecretUntil == nil || time.Until(*rotated.OldSecretUntil) < 23*time.Hour {
+		t.Fatalf("rotated = %+v", rotated)
+	}
+	admin.do("POST", path+"/test", nil, http.StatusOK, nil)
+	for _, s := range []string{rotated.Secret, created.Secret} {
+		if err := alerts.Verify([]byte(s), sig, got, time.Now(), alerts.DefaultTolerance); err != nil {
+			t.Fatalf("secret %s: %v", s[:10], err)
+		}
+	}
+	admin.do("POST", path+"/rotate", map[string]any{"keep_old_secret_seconds": 0}, http.StatusOK, &rotated)
+	if rotated.OldSecretUntil != nil {
+		t.Fatalf("rotate now = %+v", rotated)
+	}
+	admin.do("POST", path+"/rotate", map[string]any{"keep_old_secret_seconds": 30 * 86400}, http.StatusUnprocessableEntity, nil)
+	admin.do("POST", path+"/rotate", map[string]any{"keep": 1}, http.StatusBadRequest, nil)
 
 	var ds []DeliveryInfo
 	admin.do("GET", path+"/deliveries", nil, http.StatusOK, &ds)
