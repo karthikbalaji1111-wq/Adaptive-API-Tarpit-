@@ -57,6 +57,17 @@ API
 - The control plane serves an OpenAPI 3.1 description of itself at
   /v1/openapi.yaml. A test fails the build when a route is missing from
   it, and CI validates it.
+- Analytics endpoints answer at most 240 calls a minute per caller, so a
+  runaway script cannot load ClickHouse.
+
+Operations
+
+- The control plane exports its API requests by route and status, and
+  their answer times. A new alert, TarpitControlPlaneErrors, fires when
+  more than 5% fail, and the Grafana dashboard charts both.
+- The Terraform setup keeps a week of Valkey snapshots instead of one
+  day, since the canary records that lookups depend on live there.
+- make fuzz runs every fuzz test, and CI runs them on each push.
 
 ## 0.2.0
 
