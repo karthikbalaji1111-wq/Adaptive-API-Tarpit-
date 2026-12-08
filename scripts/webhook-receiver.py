@@ -30,11 +30,14 @@ def serve(port, path):
 
 
 def verified(line, secret):
-    parts = dict(p.split("=", 1) for p in line["signature"].split(",") if "=" in p)
-    ts = parts.get("t", "")
+    # While a secret is being replaced a delivery carries one v1 value per
+    # secret, so any of them may match.
+    pairs = [p.strip().split("=", 1) for p in line["signature"].split(",") if "=" in p]
+    ts = next((v for k, v in pairs if k == "t"), "")
+    sigs = [v for k, v in pairs if k == "v1"]
     want = hmac.new(secret.encode(), (ts + "." + line["body"]).encode(), hashlib.sha256).hexdigest()
     fresh = ts.isdigit() and abs(time.time() - int(ts)) < 300
-    return fresh and hmac.compare_digest(want, parts.get("v1", ""))
+    return fresh and any(hmac.compare_digest(want, s) for s in sigs)
 
 
 def check(path, secret, event):
