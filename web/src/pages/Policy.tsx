@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 
+import { Diff } from "../components/Diff";
 import { useShell } from "../components/Layout";
 import { PolicyTester } from "../components/PolicyTester";
 import { ErrorBanner, Loading, PageHead } from "../components/ui";
@@ -30,6 +31,7 @@ export function Policy() {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [viewing, setViewing] = useState<{ version: number; text: string }>();
+  const [reviewing, setReviewing] = useState(false);
 
   // Load the editor from the server whenever the active version changes.
   useEffect(() => {
@@ -116,6 +118,9 @@ export function Policy() {
             <button type="button" disabled={!dirty || busy} onClick={() => current.data && setText(pretty(current.data.data))}>
               Discard changes
             </button>
+            <button type="button" disabled={!dirty} onClick={() => setReviewing((r) => !r)} aria-pressed={reviewing && dirty}>
+              {reviewing && dirty ? "Hide changes" : "Review changes"}
+            </button>
             <button type="button" className="primary" disabled={!dirty || busy || problems.length > 0} onClick={() => void publish()}>
               {busy ? "Publishing…" : "Publish"}
             </button>
@@ -124,6 +129,11 @@ export function Policy() {
       </PageHead>
       <ErrorBanner error={error ?? current.error} />
       {status && <div className="banner">{status}</div>}
+      {reviewing && dirty && current.data && (
+        <div className="card">
+          <Diff from={pretty(current.data.data)} to={text} fromName={`live version ${String(version)}`} toName="your draft" />
+        </div>
+      )}
       <div className="grid-2" style={{ gridTemplateColumns: "2fr 1fr", alignItems: "start" }}>
         <div className="card stack">
           {!current.data && current.loading ? (
@@ -201,6 +211,14 @@ export function Policy() {
               </button>
             </div>
           </div>
+          {current.data && viewing.version !== version && (
+            <Diff
+              from={pretty(current.data.data)}
+              to={viewing.text}
+              fromName={`live version ${String(version)}`}
+              toName={`version ${viewing.version}`}
+            />
+          )}
           <textarea className="code" readOnly value={viewing.text} aria-label={`Policy version ${viewing.version}`} />
         </div>
       )}

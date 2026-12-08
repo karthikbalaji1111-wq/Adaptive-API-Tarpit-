@@ -14,6 +14,7 @@
   --accent: #2370cd;
   --accent-ink: #ffffff;
   --good: #006c10;
+  --good-wash: #e6f4e8;
   --critical: #c42f30;
   --critical-wash: #fdecec;
   --warning-wash: #fff4dc;
@@ -43,6 +44,7 @@
     --ring: rgba(255, 255, 255, 0.1);
     --accent: #338ced;
     --good: #53c556;
+    --good-wash: #16301a;
     --critical: #eb6263;
     --critical-wash: #3a1d1d;
     --warning-wash: #3a2f14;
@@ -510,4 +512,31 @@ tr.clickable:hover td {
   padding: 8px;
   border-radius: 6px;
   word-break: break-all;
+}
+
+/* Policy diffs: sign and color both mark a line, so color is never alone. */
+pre.diff {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.45;
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+}
+.diff-hunk + .diff-hunk {
+  border-top: 1px dashed var(--axis);
+}
+.diff-hunk > div {
+  padding: 0 10px;
+  white-space: pre;
+}
+.diff-add {
+  background: var(--good-wash);
+  color: var(--good);
+}
+.diff-del {
+  background: var(--critical-wash);
+  color: var(--critical);
 }
