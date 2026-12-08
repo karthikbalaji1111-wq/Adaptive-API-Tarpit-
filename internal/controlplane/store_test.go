@@ -158,6 +158,28 @@ func TestTenantsAndBundle(t *testing.T) {
 	}
 }
 
+func TestPruneAudit(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	mustCreateTenant(t, db, "shop", "api.shop.example")
+	// Age most of the log past the cut, in more rows than one batch holds.
+	if _, err := db.pool.Exec(ctx, `INSERT INTO audit_log (tenant_id, actor, action, at)
+		SELECT 'shop', 'test', 'old.entry', now() - interval '100 days' FROM generate_series(1, $1)`, pruneBatch+7); err != nil {
+		t.Fatal(err)
+	}
+	n, err := db.PruneAudit(ctx, 90*24*time.Hour)
+	if err != nil || n != pruneBatch+7 {
+		t.Fatalf("pruned %d, %v", n, err)
+	}
+	left, err := db.AuditLog(ctx, "shop", 0, 10)
+	if err != nil || len(left) != 1 || left[0].Action != "tenant.create" {
+		t.Fatalf("left = %+v, %v", left, err)
+	}
+	if n, err := db.PruneAudit(ctx, 90*24*time.Hour); err != nil || n != 0 {
+		t.Fatalf("second prune = %d, %v", n, err)
+	}
+}
+
 func TestListenSeesChanges(t *testing.T) {
 	db := testDB(t)
 	ctx, cancel := context.WithCancel(context.Background())

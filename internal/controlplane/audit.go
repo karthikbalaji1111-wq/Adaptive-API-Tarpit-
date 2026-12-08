@@ -60,3 +60,25 @@ func (db *DB) AuditLog(ctx context.Context, tenantID string, before int64, limit
 	}
 	return out, nil
 }
+
+// pruneBatch caps how many audit rows one delete removes, so a first
+// prune of a large log never holds a long lock.
+const pruneBatch = 5000
+
+// PruneAudit deletes audit entries older than keep and returns how many
+// went. It deletes in batches and stops early if ctx ends.
+func (db *DB) PruneAudit(ctx context.Context, keep time.Duration) (int64, error) {
+	cut := time.Now().Add(-keep)
+	var total int64
+	for {
+		tag, err := db.pool.Exec(ctx, `DELETE FROM audit_log WHERE id IN (
+			SELECT id FROM audit_log WHERE at < $1 ORDER BY at LIMIT $2)`, cut, pruneBatch)
+		if err != nil {
+			return total, fmt.Errorf("prune audit log: %w", err)
+		}
+		total += tag.RowsAffected()
+		if tag.RowsAffected() < pruneBatch {
+			return total, nil
+		}
+	}
+}
