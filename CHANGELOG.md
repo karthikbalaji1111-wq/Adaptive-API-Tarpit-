@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+Alerts
+
+- Tenants can add webhooks that hear about flagged clients and linked
+  crawls within a minute of the scorer finding them. Deliveries are
+  signed with HMAC-SHA256 and a timestamp, retried on failure, and
+  recorded for a week. Admins manage them from a new alerts page or the
+  API, and can send a test delivery or rotate a secret at any time.
+- One control plane replica sends at a time, chosen through a Postgres
+  advisory lock. The same bot is reported at most once per quiet period.
+- Webhook URLs cannot reach loopback, private or link-local addresses,
+  checked on the address actually dialled.
+
 ## 0.2.0
 
 Detection

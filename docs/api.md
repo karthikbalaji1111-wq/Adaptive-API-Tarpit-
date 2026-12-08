@@ -144,6 +144,23 @@ busiest first, with how many requests each sent and what share the proxy
 acted on. A wide cohort the proxy mostly let through is worth a look: it
 is often one crawler spread over many addresses.
 
+Alert webhooks, for admins:
+
+    GET    /v1/tenants/{t}/webhooks
+    POST   /v1/tenants/{t}/webhooks                        {url, events, min_score}
+    PATCH  /v1/tenants/{t}/webhooks/{id}                   any of url, events, min_score, disabled
+    DELETE /v1/tenants/{t}/webhooks/{id}
+    POST   /v1/tenants/{t}/webhooks/{id}/rotate
+    POST   /v1/tenants/{t}/webhooks/{id}/test
+    GET    /v1/tenants/{t}/webhooks/{id}/deliveries?limit=50
+
+Creating a webhook and rotating its secret are the only times the secret
+is returned. events defaults to both client.flagged and chain.detected,
+and min_score to 80. test sends a ping event at once and answers with how
+the receiver replied, which is also recorded as a delivery. Every change
+is written to the audit log. docs/alerts.md describes the payloads and
+how to check signatures.
+
 Bundle, for proxies and superadmins:
 
     GET    /v1/bundle
