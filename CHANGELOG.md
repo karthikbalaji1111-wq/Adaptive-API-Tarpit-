@@ -65,6 +65,7 @@ API
   it, and CI validates it.
 - Analytics endpoints answer at most 240 calls a minute per caller, so a
   runaway script cannot load ClickHouse.
+- A tenant can hold at most 50 live API keys.
 
 Operations
 
