@@ -146,9 +146,13 @@ planted before the change impossible to trace. Do it only when the secret
 has leaked, and keep a record of when it happened.
 
 Session cookies are signed with TARPIT_SESSION_SECRET, or with the
-deception secret when it is not set. Giving sessions their own secret
-means it can be rotated freely: every browser simply gets a new cookie
-on its next request and starts a fresh history, and nothing else changes.
+deception secret when it is not set. To rotate it without sending every
+browser back to the start, move the current value to
+TARPIT_SESSION_SECRET_PREVIOUS and set a new one. New cookies are signed
+with the new secret, and cookies and challenges signed with the old one
+stay valid. Remove the previous secret once the cookie lifetime, 24
+hours by default, has passed. Rotating without it also works: browsers
+simply earn a new cookie and start a fresh history.
 
 Backups: RDS keeps 14 days of automated backups and snapshots on delete.
 ClickHouse holds traffic, which is useful but can be lost; back it up if

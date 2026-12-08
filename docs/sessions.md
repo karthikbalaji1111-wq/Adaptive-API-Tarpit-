@@ -94,5 +94,6 @@ The allowed range is 8 to 24 bits.
 
 Cookies and challenges are signed with TARPIT_SESSION_SECRET, or with
 the deception secret when it is not set. Giving sessions their own
-secret means it can be rotated at any time: browsers get a new cookie on
-their next request and start a fresh history, and nothing else changes.
+secret means it can be rotated at any time. Set the old value as
+TARPIT_SESSION_SECRET_PREVIOUS while rotating and existing cookies keep
+working; operations.md has the steps.
