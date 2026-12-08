@@ -81,8 +81,12 @@ clock, so a captured delivery cannot be replayed later. The Go package
 internal/alerts has a Verify function that does all of this.
 
 The secret is shown once, when the webhook is created. Making a new one
-from the alerts page or the API stops the old one at once, so update the
-receiver right after. The delivery id stays the same across the tries
+from the alerts page or the API does not break the receiver: for a day
+after, each delivery carries two v1 values, one from each secret, so a
+receiver checking against either still accepts it. Update the receiver
+within that day. Through the API, keep_old_secret_seconds sets the
+overlap, up to seven days, and zero ends the old secret at once, which
+is the right call when it may have leaked. The delivery id stays the same across the tries
 within one round, so a receiver can drop a repeat when its earlier answer
 was lost. An alert sent again in a later round gets a new id.
 

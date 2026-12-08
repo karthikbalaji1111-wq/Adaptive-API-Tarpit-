@@ -157,12 +157,14 @@ Alert webhooks, for admins:
     POST   /v1/tenants/{t}/webhooks                        {url, events, min_score, format}
     PATCH  /v1/tenants/{t}/webhooks/{id}                   any of url, events, min_score, format, disabled
     DELETE /v1/tenants/{t}/webhooks/{id}
-    POST   /v1/tenants/{t}/webhooks/{id}/rotate
+    POST   /v1/tenants/{t}/webhooks/{id}/rotate             optional keep_old_secret_seconds
     POST   /v1/tenants/{t}/webhooks/{id}/test
     GET    /v1/tenants/{t}/webhooks/{id}/deliveries?limit=50
 
 Creating a webhook and rotating its secret are the only times the secret
-is returned. events defaults to client.flagged, chain.detected and
+is returned. After a rotation the old secret keeps signing beside the new
+one for a day, or for keep_old_secret_seconds (zero to seven days), and
+the webhook's old_secret_until says until when. events defaults to client.flagged, chain.detected and
 canary.followed,
 min_score to 80, and format to json; slack sends one line of text for
 chat tools instead. test sends a ping event at once and answers with how
