@@ -17,6 +17,9 @@ Detection
   mismatch.
 - Links rotating botnet addresses into chains by runs of sequential ids,
   and shows each chain in the dashboard as one linked crawl.
+- Groups clients by request fingerprint across addresses. The dashboard
+  lists fingerprints shared by three or more addresses and what share of
+  their requests the proxy acted on.
 - Hands out signed per-tenant session cookies when a policy asks for
   them. A valid cookie keeps one client identity across addresses, and a
   drops_session rule catches clients that never send theirs back.

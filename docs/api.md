@@ -131,6 +131,7 @@ Traffic, when ClickHouse is configured:
     GET    /v1/tenants/{t}/analytics/clients?window=1h&limit=50  viewer
     GET    /v1/tenants/{t}/analytics/clients/{client}?window=1h  viewer
     GET    /v1/tenants/{t}/analytics/chains?window=1h            viewer
+    GET    /v1/tenants/{t}/analytics/cohorts?window=1h           viewer
 
 The window is a duration up to 168h. The overview has request counts by
 action over time and the busiest rules. Clients are listed riskiest first
@@ -138,7 +139,10 @@ with their latest score and reasons. One client's view adds its recent
 requests and how its score moved. Chains are groups of clients the scorer
 linked because each picked up a crawl where another stopped, largest
 first, each with its riskiest members and the address each was last seen
-on.
+on. Cohorts are request fingerprints shared by at least three addresses,
+busiest first, with how many requests each sent and what share the proxy
+acted on. A wide cohort the proxy mostly let through is worth a look: it
+is often one crawler spread over many addresses.
 
 Bundle, for proxies and superadmins:
 
