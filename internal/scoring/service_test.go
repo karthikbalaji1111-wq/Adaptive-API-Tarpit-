@@ -3,7 +3,6 @@ package scoring
 import (
 	"context"
 	"fmt"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/chconn/chtest"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
 )
 
@@ -117,21 +117,13 @@ func TestNewServiceValidates(t *testing.T) {
 // The ClickHouse test runs when TARPIT_TEST_CLICKHOUSE_DSN points at a
 // database it may write to. CI provides one.
 func TestWarehouseFeatures(t *testing.T) {
-	dsn := os.Getenv("TARPIT_TEST_CLICKHOUSE_DSN")
-	if dsn == "" {
-		t.Skip("TARPIT_TEST_CLICKHOUSE_DSN is not set")
-	}
+	dsn := chtest.DSN(t, "scoring")
 	ctx := context.Background()
 	w, err := OpenWarehouse(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer w.Close()
-	for _, tbl := range []string{"requests", "client_scores"} {
-		if err := w.conn.Exec(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := w.Migrate(ctx, SchemaConfig{}); err != nil {
 		t.Fatal(err)
 	}
