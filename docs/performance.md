@@ -199,3 +199,21 @@ The Go benchmarks run without any services:
 `BenchmarkServeHTTP` in `internal/proxy` puts one request through the
 proxy on each decision path with an in memory upstream and rate store, so
 it shows the proxy's own work without the network.
+
+## Session cookies and challenges
+
+BenchmarkSessions in internal/proxy measures what sessions cost, with an
+in memory store, on 4 cores, three runs each:
+
+    request with sessions off           9.4 to 9.7 us
+    request carrying a valid cookie    10.8 to 12.0 us
+    handing out a challenge             5.5 to 5.9 us
+    redeeming a solved challenge        7.3 to 8.0 us
+
+So a request with a session costs about 1.5 microseconds more. That
+covers checking the cookie's signature, removing it before the request
+goes upstream, and the state store lookup that tells how long the client
+has been around, which the drops_session rule needs. Behind Redis that
+lookup is the one round trip the proxy already makes for rate limits.
+Challenges stay off the request path: a browser asks for one and redeems
+it once a day, and both are cheaper than a proxied request.
