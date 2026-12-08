@@ -159,6 +159,25 @@ so address limits should sit well above the per client ones. Addresses
 are only counted when a rule uses them, so policies without these fields
 cost nothing extra.
 
+## Session cookies have one spelling
+
+A session cookie is a random id and a signature, both in unpadded
+base64. Unpadded base64 leaves a few spare bits in the last character,
+and a loose decoder ignores them, which once gave every cookie 16 valid
+spellings. Each spelling read as a separate session, and so as a separate
+client with its own rate budget; with proof of work on, one solved puzzle
+became 16 identities. Cookies and challenges are now decoded strictly, a
+test tries every last character, and a fuzz test checks that any cookie
+the proxy accepts is the one spelling it would have written.
+
+## Fuzzing
+
+The parsers that read untrusted input are fuzzed: policies sent to the
+API, session cookies, webhook signatures, request paths scanned for
+canary ids, and the browser and HTTP/2 headers. make fuzz runs each for
+30 seconds, and CI runs each for 20 seconds on every push, keeping any
+input that fails so it can be added as a regression case.
+
 ## Reporting a problem
 
 Please report security issues privately to the repository owner rather
