@@ -173,9 +173,12 @@ panels = [
     ),
     timeseries(
         "Canary hits",
-        [target(f"sum by (tenant) (rate(tarpit_canary_hits_total{{{TENANT}}}[5m]))", "{{tenant}}")],
+        [
+            target(f"sum by (tenant) (rate(tarpit_canary_hits_total{{{TENANT}}}[5m]))", "{{tenant}} canary requests"),
+            target(f"sum by (tenant) (rate(tarpit_canary_marked_requests_total{{{TENANT}}}[5m]))", "{{tenant}} later requests from them", ref="B"),
+        ],
         0, 46, w=12, unit="ops",
-        description="Requests for records that exist only in fake data. Every one is a crawler working through what it took.",
+        description="Requests for records that exist only in fake data, and later requests from the same clients, which stay marked for an hour.",
     ),
     timeseries(
         "Alert deliveries",

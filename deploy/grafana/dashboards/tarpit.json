@@ -948,7 +948,7 @@
     {
       "type": "timeseries",
       "title": "Canary hits",
-      "description": "Requests for records that exist only in fake data. Every one is a crawler working through what it took.",
+      "description": "Requests for records that exist only in fake data, and later requests from the same clients, which stay marked for an hour.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -966,8 +966,17 @@
             "uid": "prometheus"
           },
           "expr": "sum by (tenant) (rate(tarpit_canary_hits_total{tenant=~\"$tenant\"}[5m]))",
-          "legendFormat": "{{tenant}}",
+          "legendFormat": "{{tenant}} canary requests",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (tenant) (rate(tarpit_canary_marked_requests_total{tenant=~\"$tenant\"}[5m]))",
+          "legendFormat": "{{tenant}} later requests from them",
+          "refId": "B"
         }
       ],
       "fieldConfig": {
