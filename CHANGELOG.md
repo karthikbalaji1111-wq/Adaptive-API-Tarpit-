@@ -68,6 +68,8 @@ API
 
 Operations
 
+- The chart can ship the Grafana dashboard as a ConfigMap for Grafana's
+  sidecar, with monitoring.grafanaDashboard.enabled.
 - Alert checks are counted by outcome, and a new alert,
   TarpitAlertsStalled, fires when none has succeeded for ten minutes.
 - The control plane exports its API requests by route and status, and

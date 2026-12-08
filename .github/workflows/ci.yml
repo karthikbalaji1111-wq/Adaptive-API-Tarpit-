@@ -129,6 +129,7 @@ jobs:
       - name: Check the Helm chart
         run: |
           diff -u deploy/prometheus/alerts.yml deploy/helm/tarpit/files/alerts.yml
+          diff -u deploy/grafana/dashboards/tarpit.json deploy/helm/tarpit/files/dashboard.json
           go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
           helm lint --strict deploy/helm/tarpit -f deploy/helm/ci/values-full.yaml
           helm template tarpit deploy/helm/tarpit -f deploy/helm/ci/values-full.yaml --kube-version 1.33.0 >/tmp/full.yaml

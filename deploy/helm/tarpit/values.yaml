@@ -245,3 +245,11 @@ monitoring:
   prometheusRule:
     enabled: false
     labels: {}
+  # A ConfigMap holding the Grafana dashboard, for Grafana's sidecar to
+  # load, as kube-prometheus-stack sets it up. The labels are what the
+  # sidecar looks for; annotations can pick a folder.
+  grafanaDashboard:
+    enabled: false
+    labels:
+      grafana_dashboard: "1"
+    annotations: {}

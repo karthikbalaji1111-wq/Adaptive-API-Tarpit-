@@ -87,7 +87,8 @@ Beyond that, use ClickHouse Cloud or a replicated cluster.
 Every service serves Prometheus metrics on its admin port, and the chart
 can create a ServiceMonitor and the alert rules for the Prometheus
 Operator. deploy/grafana has a dashboard with one row per concern and a
-tenant selector. The numbers that matter most are the decision latency
+tenant selector, and with monitoring.grafanaDashboard.enabled the chart
+ships it as a ConfigMap that Grafana's sidecar picks up. The numbers that matter most are the decision latency
 histogram, requests by action and rule, upstream errors, tarpit pool use,
 dropped events, the configuration version on each proxy, and scorer
 rounds. The control plane reports its own API requests by route and
