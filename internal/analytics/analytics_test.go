@@ -58,21 +58,21 @@ func TestQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	batch, err := conn.PrepareBatch(ctx, "INSERT INTO requests (ts, tenant_id, client_id, ip, method, path, user_agent, action, rule, status, risk_score, duration_ms)")
+	batch, err := conn.PrepareBatch(ctx, "INSERT INTO requests (ts, tenant_id, client_id, ip, method, path, user_agent, action, rule, monitored_rule, status, risk_score, duration_ms)")
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Add(-time.Minute)
 	for i := range 20 {
 		_ = batch.Append(now.Add(time.Duration(i)*time.Second), "shop", "bot1", "203.0.113.9", "GET", "/api/products/1",
-			"curl/8", "deceive", "scraping-tools", uint16(200), float32(10+i), float32(1))
+			"curl/8", "deceive", "scraping-tools", "", uint16(200), float32(10+i), float32(1))
 	}
 	for i := range 5 {
 		_ = batch.Append(now.Add(time.Duration(i)*time.Second), "shop", "person", "198.51.100.1", "GET", "/",
-			"Mozilla/5.0", "allow", "", uint16(200), float32(0), float32(2))
+			"Mozilla/5.0", "allow", "", "try-session", uint16(200), float32(0), float32(2))
 	}
 	// Another tenant's traffic must never show up.
-	_ = batch.Append(now, "other", "bot1", "192.0.2.1", "GET", "/", "x", "block", "r", uint16(403), float32(99), float32(1))
+	_ = batch.Append(now, "other", "bot1", "192.0.2.1", "GET", "/", "x", "block", "r", "try-session", uint16(403), float32(99), float32(1))
 	if err := batch.Send(); err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +95,9 @@ func TestQueries(t *testing.T) {
 	}
 	if len(o.TopRules) != 1 || o.TopRules[0].Rule != "scraping-tools" || o.TopRules[0].Count != 20 {
 		t.Fatalf("top rules = %+v", o.TopRules)
+	}
+	if len(o.Monitored) != 1 || o.Monitored[0] != (MonitoredRule{Rule: "try-session", Requests: 5, Clients: 1}) {
+		t.Fatalf("monitored rules = %+v", o.Monitored)
 	}
 	if o.LatencyP50 < 1.9 || o.LatencyP50 > 2.1 {
 		t.Fatalf("p50 = %v", o.LatencyP50)

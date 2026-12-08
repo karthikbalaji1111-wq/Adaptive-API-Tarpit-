@@ -66,6 +66,7 @@ const requestColumns = `
 	has_referer     Bool,
 	action          LowCardinality(String),
 	rule            LowCardinality(String),
+	monitored_rule  LowCardinality(String),
 	policy_version  Int64,
 	rate_per_minute Float32,
 	risk_score      Float32,
@@ -111,6 +112,7 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 	// them from CREATE TABLE above.
 	stmts = append(stmts,
 		`ALTER TABLE requests ADD COLUMN IF NOT EXISTS client_flags UInt16 DEFAULT 0 AFTER header_shape`,
+		`ALTER TABLE requests ADD COLUMN IF NOT EXISTS monitored_rule LowCardinality(String) AFTER rule`,
 		`ALTER TABLE client_scores ADD COLUMN IF NOT EXISTS chain_id String DEFAULT ''`,
 		`ALTER TABLE client_scores ADD COLUMN IF NOT EXISTS chain_size UInt32 DEFAULT 0`,
 	)

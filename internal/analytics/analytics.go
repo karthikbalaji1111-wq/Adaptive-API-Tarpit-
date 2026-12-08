@@ -42,6 +42,8 @@ type Overview struct {
 	ByAction map[string]uint64 `json:"by_action"`
 	Series   []Point           `json:"series"`
 	TopRules []RuleCount       `json:"top_rules"`
+	// Monitored are rules in monitor mode and what they would have caught.
+	Monitored []MonitoredRule `json:"monitored_rules"`
 	// Latency of allowed requests through the proxy, in milliseconds.
 	LatencyP50 float64 `json:"latency_p50_ms"`
 	LatencyP95 float64 `json:"latency_p95_ms"`
@@ -60,6 +62,14 @@ type RuleCount struct {
 	Rule   string `json:"rule"`
 	Action string `json:"action"`
 	Count  uint64 `json:"count"`
+}
+
+// MonitoredRule is how often a monitor-mode rule matched, and how many
+// clients it would have touched had it been live.
+type MonitoredRule struct {
+	Rule     string `json:"rule"`
+	Requests uint64 `json:"requests"`
+	Clients  uint64 `json:"clients"`
 }
 
 // ClientSummary is one client's recent activity.
@@ -165,7 +175,7 @@ func (c *ClickHouse) Overview(ctx context.Context, tenantID string, window time.
 	ctx = params(ctx, map[string]string{"tenant": tenantID, "window": secs(window), "step": secs(step)})
 	const where = `tenant_id = {tenant:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})`
 
-	o := &Overview{Window: window.String(), Step: step.String(), ByAction: map[string]uint64{}, Series: []Point{}, TopRules: []RuleCount{}}
+	o := &Overview{Window: window.String(), Step: step.String(), ByAction: map[string]uint64{}, Series: []Point{}, TopRules: []RuleCount{}, Monitored: []MonitoredRule{}}
 
 	var qs []float64
 	err := c.conn.QueryRow(ctx, `SELECT count(), uniqExact(client_id),
@@ -202,13 +212,31 @@ func (c *ClickHouse) Overview(ctx context.Context, tenantID string, window time.
 	if err != nil {
 		return nil, fmt.Errorf("overview rules: %w", err)
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var r RuleCount
 		if err := rows.Scan(&r.Rule, &r.Action, &r.Count); err != nil {
+			rows.Close()
 			return nil, fmt.Errorf("overview rules: %w", err)
 		}
 		o.TopRules = append(o.TopRules, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("overview rules: %w", err)
+	}
+
+	rows, err = c.conn.Query(ctx, `SELECT monitored_rule, count() AS n, uniqExact(client_id) FROM requests
+		WHERE `+where+` AND monitored_rule != '' GROUP BY monitored_rule ORDER BY n DESC LIMIT 20`)
+	if err != nil {
+		return nil, fmt.Errorf("overview monitored rules: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m MonitoredRule
+		if err := rows.Scan(&m.Rule, &m.Requests, &m.Clients); err != nil {
+			return nil, fmt.Errorf("overview monitored rules: %w", err)
+		}
+		o.Monitored = append(o.Monitored, m)
 	}
 	return o, rows.Err()
 }
