@@ -65,6 +65,10 @@ func TestWebhookAPI(t *testing.T) {
 	if len(ds) != 2 || ds[0].EventType != alerts.EventPing {
 		t.Fatalf("deliveries = %+v", ds)
 	}
+	for range pingsPerMinute - 2 {
+		admin.do("POST", path+"/test", nil, http.StatusOK, nil)
+	}
+	admin.do("POST", path+"/test", nil, http.StatusTooManyRequests, nil)
 
 	var patched WebhookInfo
 	admin.do("PATCH", path, map[string]any{"min_score": 95, "disabled": true}, http.StatusOK, &patched)

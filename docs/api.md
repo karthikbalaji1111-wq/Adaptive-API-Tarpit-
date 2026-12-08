@@ -166,7 +166,9 @@ is returned. events defaults to client.flagged, chain.detected and
 canary.followed,
 min_score to 80, and format to json; slack sends one line of text for
 chat tools instead. test sends a ping event at once and answers with how
-the receiver replied, which is also recorded as a delivery. Every change
+the receiver replied, which is also recorded as a delivery. Each webhook
+takes at most five test deliveries a minute per replica; more get 429
+with Retry-After, so the button cannot be used to flood a URL. Every change
 is written to the audit log. docs/alerts.md describes the payloads and
 how to check signatures.
 

@@ -92,6 +92,7 @@ type API struct {
 	db      *DB
 	log     *slog.Logger
 	limiter *windowLimiter
+	pings   *windowLimiter
 }
 
 // NewAPI checks the config and builds the API.
@@ -120,7 +121,8 @@ func NewAPI(cfg APIConfig) (*API, error) {
 			return host
 		}
 	}
-	return &API{cfg: cfg, db: cfg.DB, log: cfg.Logger, limiter: newWindowLimiter(10, 15*time.Minute)}, nil
+	return &API{cfg: cfg, db: cfg.DB, log: cfg.Logger, limiter: newWindowLimiter(10, 15*time.Minute),
+		pings: newWindowLimiter(pingsPerMinute, time.Minute)}, nil
 }
 
 // Refresh reloads the bundle from Postgres and wakes any watching proxies.

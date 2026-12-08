@@ -3,6 +3,7 @@ package controlplane
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/alerts"
@@ -11,6 +12,10 @@ import (
 // pingTimeout caps a test delivery, retries included, so the caller is
 // not kept waiting on a slow receiver.
 const pingTimeout = 15 * time.Second
+
+// pingsPerMinute caps test deliveries per webhook, so the button cannot be
+// used to flood someone else's endpoint.
+const pingsPerMinute = 5
 
 func (a *API) listWebhooks(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
 	hooks, err := a.db.Webhooks(r.Context(), id)
@@ -94,6 +99,11 @@ func (a *API) pingWebhook(w http.ResponseWriter, r *http.Request, _ *principal, 
 	hook, err := a.db.Webhook(r.Context(), id, r.PathValue("webhook"))
 	if err != nil {
 		a.storeError(w, "webhook", err)
+		return
+	}
+	if wait := a.pings.take("hook:" + hook.ID); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeError(w, http.StatusTooManyRequests, "too many test deliveries, try again in a minute")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), pingTimeout)

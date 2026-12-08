@@ -436,6 +436,7 @@ paths:
     post:
       tags: [alerts]
       summary: Send a ping delivery now (admin)
+      description: At most five test deliveries a minute per webhook on each replica.
       responses:
         "200":
           description: How the receiver answered
@@ -450,6 +451,7 @@ paths:
                   error: { type: string }
                   duration_ms: { type: number }
         "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /v1/tenants/{tenant}/webhooks/{webhook}/deliveries:
     parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Webhook" }, { $ref: "#/components/parameters/Limit" }]
