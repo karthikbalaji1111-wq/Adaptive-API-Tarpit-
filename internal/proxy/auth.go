@@ -76,7 +76,9 @@ func (p *Proxy) authorize(w http.ResponseWriter, r *http.Request) {
 		annotateSpan(r.Context(), &ev)
 	}()
 
-	j, ok := p.judge(orig, route, fp, stateKey, start, &ev)
+	// A gateway does not pass the proxy's cookie on, so the session check
+	// cannot run here and every client passes it.
+	j, ok := p.judge(orig, route, fp, stateKey, true, start, &ev)
 	if !ok {
 		writeJSONError(rec, http.StatusServiceUnavailable, "service temporarily unavailable")
 		return

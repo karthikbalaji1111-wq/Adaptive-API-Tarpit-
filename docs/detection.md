@@ -144,6 +144,31 @@ scrapers and stealth crawlers, both seven letters, were given the same
 addresses, and a stealth crawler counted as flagged whenever the scraper
 on its address was. Each kind now gets its own block of addresses.
 
+## Sessions across addresses
+
+A rotating crawler looks like a new client on every address, but a real
+browser carries its cookies from one address to the next. When a policy
+has a session block, the proxy gives each new client a session cookie,
+signed per tenant, and from then on a valid cookie decides who the
+client is, whatever address or user agent it arrives with. A person
+whose phone moves from wifi to mobile data stays one client with one
+history, and the cookie never reaches the upstream.
+
+Crawlers built on HTTP libraries usually drop cookies, and a crawler that
+rotates addresses throws them away on purpose, since a cookie that
+follows it from address to address would undo the rotation. So a rule
+can match drops_session: a client that has been around longer than the
+grace period, three seconds by default, and still has not sent back the
+cookie it was given. The first request of every new client is never
+matched, so a browser always has its chance to return the cookie.
+
+The web-app policy in deploy/policies is the default policy plus a
+session block and one rule that deceives clients claiming to be a
+browser while dropping the session. It is opt-in because an API used by
+programs, rather than by browsers, has no reason to expect cookies back.
+The simulator plays it: people keep their cookies as browsers do, and
+every bot kind drops them.
+
 ## What the simulator found
 
 The first runs showed people being slowed on 18% of requests and fed fake
@@ -210,10 +235,13 @@ now do, passes every consistency check. If it also crawls in a random
 order from a large pool of addresses, with only a few requests from
 each, it leaves too little behind on any one address while it is
 there. The scorer does rate most of those addresses as bots, but usually
-after they have moved on, so the impersonator still got real data 97% of
-the time. Catching it while it crawls needs looking across addresses at
-once: many addresses with one exact fingerprint that together cover far more of the catalog than people do.
-That is the next thing to build. HTTP/2 fingerprints (the SETTINGS and
+after they have moved on, so on the default policy the impersonator
+still gets real data almost all of the time. The session check above
+catches it when it drops cookies, which rotation all but forces. A
+crawler that keeps one cookie jar per address, and never lets two
+addresses share one, still passes it, and so would need looking across
+addresses at once: many addresses with one exact fingerprint that
+together cover far more of the catalog than people do. HTTP/2 fingerprints (the SETTINGS and
 header order a client sends) would also help, but Go's HTTP server does
 not expose them, so it would need the edge to pass them on as it does
 JA4.

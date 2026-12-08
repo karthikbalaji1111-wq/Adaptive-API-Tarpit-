@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -206,6 +207,48 @@ func TestClientsNeverShareAnAddress(t *testing.T) {
 				t.Fatalf("%s %d has the same address as a %s", kind, n, other)
 			}
 			seen[a.ip] = kind
+		}
+	}
+}
+
+func TestBrowsersSendCookiesBack(t *testing.T) {
+	truthSrv := catalogServer(t, false)
+	truth, err := LoadTruth(context.Background(), truthSrv.Client(), truthSrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	returned := map[string]int{} // user agent family -> requests that carried the cookie
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		family := "bot"
+		if r.Header.Get("Referer") != "" || strings.Contains(r.UserAgent(), "Firefox") {
+			family = "person"
+		}
+		if c, err := r.Cookie("s"); err == nil && c.Value == "1" {
+			mu.Lock()
+			returned[family]++
+			mu.Unlock()
+		} else {
+			http.SetCookie(w, &http.Cookie{Name: "s", Value: "1", Secure: true})
+		}
+		_, _ = w.Write([]byte(`{"id":1,"price":10,"stock":0}`))
+	}))
+	defer srv.Close()
+
+	Run(context.Background(), Config{
+		Target: srv.URL, Duration: 1500 * time.Millisecond, Seed: 3,
+		Counts: map[Kind]int{Human: 3, Scraper: 1},
+	}, truth)
+	mu.Lock()
+	defer mu.Unlock()
+	// People send the cookie back, even a Secure one over plain HTTP,
+	// since the simulator plays the HTTPS edge; the scraper never does.
+	if returned["person"] == 0 {
+		t.Fatalf("people never sent the cookie back: %v", returned)
+	}
+	for _, k := range []Kind{Scraper, Botnet, Stealth, Impersonator, Agent} {
+		if keepsCookies(k) {
+			t.Fatalf("%s should not keep cookies", k)
 		}
 	}
 }

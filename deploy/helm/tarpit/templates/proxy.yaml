@@ -62,6 +62,7 @@ spec:
             {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_CONTROL_TOKEN" "key" "read-token") | nindent 12 }}
             {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_DECEPTION_SECRET" "key" "deception-secret") | nindent 12 }}
             {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_ADMIN_API_TOKEN" "key" "proxy-admin-token" "optional" true) | nindent 12 }}
+            {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_SESSION_SECRET" "key" "session-secret" "optional" true) | nindent 12 }}
             {{- if .Values.kafka.brokers }}
             - name: TARPIT_KAFKA_BROKERS
               value: {{ join "," .Values.kafka.brokers | quote }}

@@ -1,10 +1,12 @@
 package policy
 
 import (
+	"cmp"
 	"net/http"
 	"net/netip"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 )
@@ -33,6 +35,14 @@ type Request struct {
 
 	// RiskScore is the scoring service's view of this client, 0 to 100.
 	RiskScore float64
+
+	// HasSession says the client sent a valid session cookie back, or that
+	// the proxy cannot check, in which case it is given the benefit of the
+	// doubt.
+	HasSession bool
+
+	// ClientAge is how long ago the client's first request was seen.
+	ClientAge time.Duration
 }
 
 // Decision is the result of evaluating a request.
@@ -60,7 +70,15 @@ type Engine struct {
 	version            int64
 	defaultRateLimit   int
 	defaultIPRateLimit int
+	session            *SessionConfig
 	rules              []compiledRule
+}
+
+// SessionConfig is a policy's session settings with defaults filled in.
+type SessionConfig struct {
+	Cookie string
+	MaxAge time.Duration
+	Grace  time.Duration
 }
 
 type compiledRule struct {
@@ -79,6 +97,8 @@ type compiledRule struct {
 	minRPM         float64
 	minIPRPM       float64
 	minRisk        float64
+	dropsSession   bool
+	grace          time.Duration
 }
 
 // Compile checks the policy and turns it into an Engine.
@@ -93,6 +113,14 @@ func Compile(p *Policy) (*Engine, error) {
 		defaultIPRateLimit: p.DefaultIPRateLimit,
 		rules:              make([]compiledRule, 0, len(p.Rules)),
 	}
+	if p.Session != nil {
+		sc := &SessionConfig{
+			Cookie: cmp.Or(p.Session.Cookie, DefaultSessionCookie),
+			MaxAge: time.Duration(cmp.Or(p.Session.MaxAgeHours, defaultSessionHours)) * time.Hour,
+			Grace:  time.Duration(cmp.Or(p.Session.GraceSeconds, defaultSessionGrace)) * time.Second,
+		}
+		e.session = sc
+	}
 	for _, r := range p.Rules {
 		cr := compiledRule{
 			id:          r.ID,
@@ -104,6 +132,11 @@ func Compile(p *Policy) (*Engine, error) {
 			minRPM:      float64(r.Match.MinRequestsPerMinute),
 			minIPRPM:    float64(r.Match.MinIPRequestsPerMinute),
 			minRisk:     r.Match.MinRiskScore,
+
+			dropsSession: r.Match.DropsSession,
+		}
+		if e.session != nil {
+			cr.grace = e.session.Grace
 		}
 		if len(r.Match.Methods) > 0 {
 			cr.methods = make(map[string]struct{}, len(r.Match.Methods))
@@ -133,6 +166,9 @@ func Compile(p *Policy) (*Engine, error) {
 // Version reports which policy version this engine was built from.
 func (e *Engine) Version() int64 { return e.version }
 
+// Session returns the session settings, or nil when the check is off.
+func (e *Engine) Session() *SessionConfig { return e.session }
+
 // NeedsState reports whether any rule depends on the client's request
 // rate or risk score. When none does, the proxy can skip the shared state
 // lookup and keep a network round trip off the request path.
@@ -142,7 +178,7 @@ func (e *Engine) NeedsState() bool {
 	}
 	for i := range e.rules {
 		r := &e.rules[i]
-		if r.minRPM > 0 || r.minRisk > 0 || r.action == ActionThrottle {
+		if r.minRPM > 0 || r.minRisk > 0 || r.dropsSession || r.action == ActionThrottle {
 			return true
 		}
 	}
@@ -205,6 +241,9 @@ func (r *compiledRule) matches(req *Request) bool {
 		return false
 	}
 	if r.minRisk > 0 && req.RiskScore < r.minRisk {
+		return false
+	}
+	if r.dropsSession && (req.HasSession || req.ClientAge < r.grace) {
 		return false
 	}
 	if r.contradictions != 0 && req.Contradictions&r.contradictions == 0 {

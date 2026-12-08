@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -60,6 +61,7 @@ type settings struct {
 	proxyID      string
 
 	deceptionSecret string
+	sessionSecret   string
 	maxTarpitted    int
 	adminAPIToken   string
 
@@ -93,6 +95,7 @@ func loadSettings(env *config.Env) (*settings, error) {
 		kafkaTopic:      env.String("TARPIT_KAFKA_TOPIC", "tarpit.requests"),
 		proxyID:         env.String("TARPIT_PROXY_ID", hostname()),
 		deceptionSecret: env.String("TARPIT_DECEPTION_SECRET", ""),
+		sessionSecret:   env.String("TARPIT_SESSION_SECRET", ""),
 		maxTarpitted:    env.Int("TARPIT_MAX_TARPITTED", 10_000),
 		adminAPIToken:   env.String("TARPIT_ADMIN_API_TOKEN", ""),
 		policyFile:      env.String("TARPIT_POLICY_FILE", ""),
@@ -121,6 +124,9 @@ func loadSettings(env *config.Env) (*settings, error) {
 	}
 	if s.deceptionSecret != "" && len(s.deceptionSecret) < 32 {
 		env.Fail("TARPIT_DECEPTION_SECRET must be at least 32 characters")
+	}
+	if s.sessionSecret != "" && len(s.sessionSecret) < 32 {
+		env.Fail("TARPIT_SESSION_SECRET must be at least 32 characters")
 	}
 	if s.adminAPIToken != "" && len(s.adminAPIToken) < 32 {
 		env.Fail("TARPIT_ADMIN_API_TOKEN must be at least 32 characters")
@@ -216,6 +222,18 @@ func run() error {
 		log.Warn("no TARPIT_DECEPTION_SECRET set, deceive rules will block instead")
 	}
 
+	// Session cookies are signed with their own secret, or with a key
+	// derived from the deception secret when there is none. Every proxy
+	// must share it, so a cookie from one is valid on all.
+	var sessions *proxy.Sessions
+	if secret := cmp.Or(cfg.sessionSecret, cfg.deceptionSecret); secret != "" {
+		if sessions, err = proxy.NewSessions([]byte(secret)); err != nil {
+			return err
+		}
+	} else {
+		log.Warn("no TARPIT_SESSION_SECRET or TARPIT_DECEPTION_SECRET set, the session check is off")
+	}
+
 	ips, err := fingerprint.NewIPResolver(cfg.trustedProxies)
 	if err != nil {
 		return err
@@ -273,6 +291,7 @@ func run() error {
 		Tarpits:      tarpit.NewPool(cfg.maxTarpitted),
 		Deceiver:     deceiver,
 		Canaries:     canaries,
+		Sessions:     sessions,
 		Events:       sink,
 		ProxyID:      cfg.proxyID,
 		Transport:    upstream,

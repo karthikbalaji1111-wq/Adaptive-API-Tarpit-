@@ -167,6 +167,19 @@ type agent struct {
 	rep    *Report
 	prof   profile
 	ip     string
+
+	// cookies holds what the server set, for clients that keep cookies.
+	// It sends every cookie back, Secure ones too, because the simulator
+	// plays the HTTPS edge as well.
+	cookies map[string]string
+}
+
+// keepsCookies says which kinds send cookies back as a browser does.
+// People and headless Chrome are real browsers. The other bots send each
+// request on its own, as curl_cffi, requests and Go do unless told to
+// keep a session.
+func keepsCookies(kind Kind) bool {
+	return kind == Human || kind == Headless
 }
 
 func newAgent(cfg Config, kind Kind, n int, truth Truth, rep *Report) *agent {
@@ -185,6 +198,9 @@ func newAgent(cfg Config, kind Kind, n int, truth Truth, rep *Report) *agent {
 		ip:     ownIP(kind, n),
 	}
 	a.prof = profileFor(kind, rng)
+	if keepsCookies(kind) {
+		a.cookies = map[string]string{}
+	}
 	return a
 }
 
@@ -358,6 +374,9 @@ func (a *agent) get(ctx context.Context, path, referer string) {
 	if referer != "" {
 		req.Header.Set("Referer", referer)
 	}
+	for name, value := range a.cookies {
+		req.AddCookie(&http.Cookie{Name: name, Value: value}) //nolint:gosec // a request cookie carries no attributes
+	}
 
 	start := time.Now()
 	resp, err := a.client.Do(req)
@@ -366,6 +385,11 @@ func (a *agent) get(ctx context.Context, path, referer string) {
 			a.rep.record(a.kind, outcome{ip: a.ip, failed: true, latency: time.Since(start)})
 		}
 		return
+	}
+	if a.cookies != nil {
+		for _, c := range resp.Cookies() {
+			a.cookies[c.Name] = c.Value
+		}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	_ = resp.Body.Close()

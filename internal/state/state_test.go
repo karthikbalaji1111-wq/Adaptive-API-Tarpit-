@@ -54,6 +54,21 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 		}
 	})
 
+	t.Run("remembers when a client was first seen", func(t *testing.T) {
+		s := newStore(t)
+		obs, err := s.Hit(ctx, "a", "", start)
+		if err != nil || obs.Age != 0 {
+			t.Fatalf("first hit = %+v, %v", obs, err)
+		}
+		obs, _ = s.Hit(ctx, "a", "", start.Add(7*time.Second))
+		if obs.Age != 7*time.Second {
+			t.Fatalf("age = %v, want 7s", obs.Age)
+		}
+		if obs, _ = s.Hit(ctx, "b", "", start.Add(7*time.Second)); obs.Age != 0 {
+			t.Fatalf("another client's age = %v, want 0", obs.Age)
+		}
+	})
+
 	t.Run("clients are separate", func(t *testing.T) {
 		s := newStore(t)
 		_, _ = s.Hit(ctx, "a", "", start)
@@ -220,6 +235,9 @@ func TestRedisKeysExpire(t *testing.T) {
 	key := fmt.Sprintf("t:rate:{x}:%d", bucketOf(now))
 	if ttl := mr.TTL(key); ttl != 2*time.Minute {
 		t.Fatalf("ttl = %v, want 2m", ttl)
+	}
+	if ttl := mr.TTL("t:rate:{x}:first"); ttl != firstSeenTTL {
+		t.Fatalf("first seen ttl = %v, want %v", ttl, firstSeenTTL)
 	}
 }
 

@@ -59,9 +59,11 @@ func (h *heldResponse) replay(ctx context.Context, w http.ResponseWriter) {
 		// Nothing came back, for example because the client left.
 		return
 	}
+	// Add rather than replace, as the reverse proxy does, so headers the
+	// proxy set itself, such as its session cookie, are kept.
 	dst := w.Header()
 	for k, v := range h.header {
-		dst[k] = v
+		dst[k] = append(dst[k], v...)
 	}
 	w.WriteHeader(h.code)
 	if _, err := w.Write(h.body); err != nil && ctx.Value(http.ServerContextKey) != nil {

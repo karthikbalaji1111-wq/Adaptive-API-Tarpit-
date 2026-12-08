@@ -21,7 +21,15 @@ type Observation struct {
 	// RiskScore is the latest score from the scoring service, from 0 for
 	// clearly human to 100 for clearly a bot. Zero when there is none.
 	RiskScore float64
+
+	// Age is how long ago this client's first request was seen, within
+	// the last firstSeenTTL. Zero on its first request.
+	Age time.Duration
 }
+
+// firstSeenTTL is how long a client's first sighting is remembered. A
+// client that goes quiet for longer starts over.
+const firstSeenTTL = 30 * time.Minute
 
 // Store records requests and reports what is known about each client.
 type Store interface {

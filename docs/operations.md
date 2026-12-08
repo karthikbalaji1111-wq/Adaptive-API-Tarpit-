@@ -145,6 +145,11 @@ Rotating the deception secret changes every fake number and makes canaries
 planted before the change impossible to trace. Do it only when the secret
 has leaked, and keep a record of when it happened.
 
+Session cookies are signed with TARPIT_SESSION_SECRET, or with the
+deception secret when it is not set. Giving sessions their own secret
+means it can be rotated freely: every browser simply gets a new cookie
+on its next request and starts a fresh history, and nothing else changes.
+
 Backups: RDS keeps 14 days of automated backups and snapshots on delete.
 ClickHouse holds traffic, which is useful but can be lost; back it up if
 you rely on it for investigations. Redis holds only short lived counters

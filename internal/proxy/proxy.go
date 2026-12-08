@@ -79,6 +79,10 @@ type Config struct {
 	Deceiver *deception.Mutator
 	Canaries deception.Registry
 
+	// Sessions signs session cookies for policies that turn the session
+	// check on. When nil, the check is off and every client passes it.
+	Sessions *Sessions
+
 	// MaxDeceiveBytes is the largest upstream body that will be rewritten.
 	// Bigger bodies are dropped rather than passed through for real.
 	MaxDeceiveBytes int64
@@ -206,6 +210,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	engine := route.Engine
+	sessionID, keptSession := p.checkSession(w, r, route.TenantID, engine.Session(), fp.Secure)
+	if sessionID != "" {
+		fp.ClientID = sessionClientID(sessionID)
+	}
+	if sc := engine.Session(); sc != nil {
+		dropCookie(r.Header, sc.Cookie)
+	}
 	// Rates, scores and fake data are all kept per tenant, so the same
 	// client seen on two different APIs is tracked separately on each.
 	stateKey := route.TenantID + ":" + fp.ClientID
@@ -236,7 +247,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		annotateSpan(r.Context(), &ev)
 	}()
 
-	j, ok := p.judge(r, route, fp, stateKey, start, &ev)
+	j, ok := p.judge(r, route, fp, stateKey, keptSession, start, &ev)
 	if !ok {
 		writeJSONError(rec, http.StatusServiceUnavailable, "service temporarily unavailable")
 		return
@@ -366,7 +377,7 @@ type judgement struct {
 // runs the policy. It fills in the event as it goes. It returns false
 // when the state store is down and the proxy fails closed; the caller
 // must then refuse the request.
-func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Fingerprint, stateKey string, start time.Time, ev *events.Event) (judgement, bool) {
+func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Fingerprint, stateKey string, keptSession bool, start time.Time, ev *events.Event) (judgement, bool) {
 	engine := route.Engine
 	req := policy.Request{
 		Method:    r.Method,
@@ -376,6 +387,7 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 		ClientIP:  fp.IP,
 
 		Contradictions: fp.Flags,
+		HasSession:     keptSession,
 	}
 
 	// Only touch the shared store when the policy uses rates or scores.
@@ -407,6 +419,7 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 		req.RequestsPerMinute = obs.Rate
 		req.IPRequestsPerMinute = obs.IPRate
 		req.RiskScore = obs.RiskScore
+		req.ClientAge = obs.Age
 	}
 	ev.RatePerMinute = req.RequestsPerMinute
 	ev.RiskScore = req.RiskScore

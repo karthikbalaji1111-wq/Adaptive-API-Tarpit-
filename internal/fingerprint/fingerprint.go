@@ -29,6 +29,10 @@ type Fingerprint struct {
 
 	// Flags lists ways the request contradicts the browser it claims to be.
 	Flags Flags
+
+	// Secure says the client reached us over HTTPS, directly or through a
+	// trusted edge that said so.
+	Secure bool
 }
 
 // Builder makes fingerprints from requests.
@@ -76,8 +80,8 @@ func (b *Builder) Build(r *http.Request) Fingerprint {
 			fp.TLS = v
 		}
 	}
-	secure := r.TLS != nil || fromTrusted && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-	fp.Flags = CheckConsistency(r.Header, fp.UserAgent, secure, fp.TLS)
+	fp.Secure = r.TLS != nil || fromTrusted && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	fp.Flags = CheckConsistency(r.Header, fp.UserAgent, fp.Secure, fp.TLS)
 
 	sum := sha256.New()
 	sum.Write([]byte(fp.IP.String()))

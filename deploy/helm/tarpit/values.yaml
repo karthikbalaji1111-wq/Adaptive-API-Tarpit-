@@ -39,6 +39,9 @@ secrets:
     bootstrap-admin-password: ""
     oidc-client-secret: ""
     proxy-admin-token: ""
+    # Signs session cookies for policies with a session block. 32+ chars.
+    # Falls back to deception-secret when empty.
+    session-secret: ""
 
 # Shared connection settings.
 redis:

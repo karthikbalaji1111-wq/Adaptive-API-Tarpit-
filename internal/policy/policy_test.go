@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 )
@@ -272,5 +273,53 @@ func TestUnknownContradictionIsRejected(t *testing.T) {
 	_, err := Parse([]byte(`{"rules": [{"id": "x", "match": {"contradictions": ["nonsense"]}, "action": "block"}]}`))
 	if err == nil || !strings.Contains(err.Error(), "nonsense") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDropsSession(t *testing.T) {
+	e := mustEngine(t, `{"session": {"grace_seconds": 5}, "rules": [
+		{"id": "no-session", "match": {"drops_session": true}, "action": "deceive"}
+	]}`)
+	if !e.NeedsState() {
+		t.Fatal("drops_session needs the client's age from the state store")
+	}
+	sc := e.Session()
+	if sc == nil || sc.Cookie != DefaultSessionCookie || sc.MaxAge != 24*time.Hour || sc.Grace != 5*time.Second {
+		t.Fatalf("session = %+v", sc)
+	}
+	tests := []struct {
+		name       string
+		hasSession bool
+		age        time.Duration
+		want       string
+	}{
+		{"brand new client", false, 0, ""},
+		{"still inside the grace period", false, 4 * time.Second, ""},
+		{"kept the cookie", true, time.Hour, ""},
+		{"dropped the cookie", false, 6 * time.Second, "no-session"},
+	}
+	for _, tt := range tests {
+		r := browserRequest()
+		r.HasSession, r.ClientAge = tt.hasSession, tt.age
+		if got := e.Evaluate(r).RuleID; got != tt.want {
+			t.Errorf("%s: matched %q, want %q", tt.name, got, tt.want)
+		}
+	}
+
+	if mustEngine(t, `{"rules": []}`).Session() != nil {
+		t.Fatal("no session block should mean no session check")
+	}
+}
+
+func TestSessionValidation(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"rules": [{"id": "x", "match": {"drops_session": true}, "action": "block"}]}`: "needs the policy's session block",
+		`{"session": {"cookie": "bad name"}, "rules": []}`:                              "session.cookie",
+		`{"session": {"max_age_hours": 100000}, "rules": []}`:                           "session.max_age_hours",
+		`{"session": {"grace_seconds": -1}, "rules": []}`:                               "session.grace_seconds",
+	} {
+		if _, err := Parse([]byte(raw)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", raw, err, want)
+		}
 	}
 }

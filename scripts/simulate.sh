@@ -27,7 +27,9 @@ export TARPIT_TRUSTED_PROXIES=${TARPIT_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.
 # JA4 fingerprint in this header and saying the client used HTTPS.
 export TARPIT_JA4_HEADER=${TARPIT_JA4_HEADER:-X-JA4}
 $COMPOSE up -d --build --wait --wait-timeout 300
-./scripts/seed.sh
+# The demo shop is a web app whose pages call its own API, so the session
+# check fits it.
+TARPIT_POLICY=deploy/policies/web-app.json ./scripts/seed.sh
 
 want=$(curl -sS --fail -H "Authorization: Bearer $TOKEN" "$CONTROL/v1/bundle" | grep -o '"version":[0-9]*' | head -1 | cut -d: -f2)
 for port in 9090 9092; do

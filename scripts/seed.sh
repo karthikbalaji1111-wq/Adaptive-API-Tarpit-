@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Adds a demo tenant to a running local stack and gives it the default
-# policy. The tenant answers on every host and forwards to the demo API.
-# Running it again is harmless.
+# policy, or the one named in TARPIT_POLICY. The tenant answers on every
+# host and forwards to the demo API. Running it again is harmless.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 CONTROL=${TARPIT_CONTROL:-http://localhost:8081}
 TOKEN=${TARPIT_ADMIN_TOKEN:-local-admin-token-change-me-0123456789}
 TENANT=${TARPIT_TENANT:-demo}
+POLICY=${TARPIT_POLICY:-deploy/policies/default.json}
 auth=(-H "Authorization: Bearer $TOKEN")
 
 for _ in $(seq 1 60); do
@@ -23,5 +24,5 @@ if [ "$status" = "404" ]; then
 fi
 
 curl -sS --fail "${auth[@]}" -X PUT "$CONTROL/v1/tenants/$TENANT/policy" \
-	--data-binary @deploy/policies/default.json >/dev/null
-echo "published deploy/policies/default.json to tenant $TENANT"
+	--data-binary "@$POLICY" >/dev/null
+echo "published $POLICY to tenant $TENANT"

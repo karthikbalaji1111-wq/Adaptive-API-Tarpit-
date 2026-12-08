@@ -28,6 +28,8 @@ func NewRedis(client redis.UniversalClient, prefix string) *Redis {
 // {hash tag}, so in Redis Cluster they live on the same node and the
 // script stays legal. The score comes back as a string because Redis
 // turns Lua numbers into integers.
+// The fourth key remembers when the client was first seen: SET NX keeps
+// the first time, and GET returns it.
 var hitScript = redis.NewScript(`
 local curr = redis.call('INCR', KEYS[1])
 if curr == 1 then
@@ -35,7 +37,8 @@ if curr == 1 then
 end
 local prev = redis.call('GET', KEYS[2])
 local score = redis.call('GET', KEYS[3])
-return {curr, tonumber(prev) or 0, score or "0"}
+local first = redis.call('SET', KEYS[4], ARGV[2], 'NX', 'GET', 'PX', ARGV[3])
+return {curr, tonumber(prev) or 0, score or "0", first or ARGV[2]}
 `)
 
 // Hit implements Store.
@@ -46,14 +49,19 @@ func (r *Redis) Hit(ctx context.Context, clientID, addrKey string, now time.Time
 		base + strconv.FormatInt(b, 10),
 		base + strconv.FormatInt(b-1, 10),
 		r.scoreKey(clientID),
+		base + "first",
 	}
 
 	// Keep each bucket for two windows so it is still there to be read as
 	// "last minute" during the next one.
-	ttl := strconv.FormatInt((2 * window).Milliseconds(), 10)
+	args := []any{
+		strconv.FormatInt((2 * window).Milliseconds(), 10),
+		strconv.FormatInt(now.UnixMilli(), 10),
+		strconv.FormatInt(firstSeenTTL.Milliseconds(), 10),
+	}
 
 	if addrKey == "" {
-		res, err := hitScript.Run(ctx, r.client, keys, ttl).Slice()
+		res, err := hitScript.Run(ctx, r.client, keys, args...).Slice()
 		if err != nil {
 			return Observation{}, fmt.Errorf("redis hit: %w", err)
 		}
@@ -65,7 +73,7 @@ func (r *Redis) Hit(ctx context.Context, clientID, addrKey string, now time.Time
 	addrBase := r.prefix + "addr:{" + addrKey + "}:"
 	curr := addrBase + strconv.FormatInt(b, 10)
 	pipe := r.client.Pipeline()
-	client := hitScript.EvalSha(ctx, pipe, keys, ttl)
+	client := hitScript.EvalSha(ctx, pipe, keys, args...)
 	addrCurr := pipe.Incr(ctx, curr)
 	pipe.PExpire(ctx, curr, 2*window)
 	addrPrev := pipe.Get(ctx, addrBase+strconv.FormatInt(b-1, 10))
@@ -76,7 +84,7 @@ func (r *Redis) Hit(ctx context.Context, clientID, addrKey string, now time.Time
 		// The node had not cached the script yet, for example after a
 		// restart. Run sends it in full. The address was already counted,
 		// so only the script is repeated.
-		res, err = hitScript.Run(ctx, r.client, keys, ttl).Slice()
+		res, err = hitScript.Run(ctx, r.client, keys, args...).Slice()
 	}
 	if err != nil {
 		return Observation{}, fmt.Errorf("redis hit: %w", err)
@@ -99,20 +107,25 @@ func (r *Redis) Hit(ctx context.Context, clientID, addrKey string, now time.Time
 
 // parseHit reads the reply of hitScript.
 func parseHit(res []any, now time.Time) (Observation, error) {
-	if len(res) != 3 {
+	if len(res) != 4 {
 		return Observation{}, fmt.Errorf("redis hit: unexpected reply length %d", len(res))
 	}
 	curr, ok1 := res[0].(int64)
 	prev, ok2 := res[1].(int64)
 	raw, ok3 := res[2].(string)
-	if !ok1 || !ok2 || !ok3 {
+	firstRaw, ok4 := res[3].(string)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
 		return Observation{}, fmt.Errorf("redis hit: unexpected reply %v", res)
 	}
 	score, err := strconv.ParseFloat(raw, 64)
 	if err != nil {
 		score = 0
 	}
-	return Observation{Rate: slidingRate(prev, curr, now), RiskScore: score}, nil
+	obs := Observation{Rate: slidingRate(prev, curr, now), RiskScore: score}
+	if first, err := strconv.ParseInt(firstRaw, 10, 64); err == nil {
+		obs.Age = max(now.Sub(time.UnixMilli(first)), 0)
+	}
+	return obs, nil
 }
 
 // SetScores implements Store. Scores are written in one pipeline. In

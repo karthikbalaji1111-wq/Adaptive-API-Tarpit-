@@ -62,8 +62,55 @@ type Policy struct {
 	// no limit.
 	DefaultIPRateLimit int `json:"default_ip_rate_limit_per_minute,omitempty"`
 
+	// Session turns on the session check: the proxy hands every client a
+	// signed cookie and notes whether it comes back. Real browsers send it
+	// back; crawlers that rotate addresses usually drop it. Leave it off
+	// for APIs that browsers do not call with cookies, such as a separate
+	// API domain called without credentials.
+	Session *Session `json:"session,omitempty"`
+
 	// Rules are checked in order and the first match wins.
 	Rules []Rule `json:"rules"`
+}
+
+// Session configures the session cookie.
+type Session struct {
+	// Cookie is the cookie's name. Defaults to "__tarpit_session".
+	Cookie string `json:"cookie,omitempty"`
+
+	// MaxAgeHours is how long a browser keeps the cookie. Defaults to 24.
+	MaxAgeHours int `json:"max_age_hours,omitempty"`
+
+	// GraceSeconds is how long a new client may go without sending the
+	// cookie back before drops_session matches. A page often fires several
+	// requests at once before the first answer, and so before it has the
+	// cookie. Defaults to 3.
+	GraceSeconds int `json:"grace_seconds,omitempty"`
+}
+
+// Session defaults and limits.
+const (
+	DefaultSessionCookie = "__tarpit_session"
+	defaultSessionHours  = 24
+	defaultSessionGrace  = 3
+	maxSessionHours      = 24 * 30
+	maxSessionGrace      = 600
+)
+
+var cookieNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+func (s *Session) validate() []error {
+	var errs []error
+	if s.Cookie != "" && !cookieNamePattern.MatchString(s.Cookie) {
+		errs = append(errs, errors.New("session.cookie must be 1 to 64 letters, digits, '-' or '_'"))
+	}
+	if s.MaxAgeHours < 0 || s.MaxAgeHours > maxSessionHours {
+		errs = append(errs, fmt.Errorf("session.max_age_hours must be between 0 and %d", maxSessionHours))
+	}
+	if s.GraceSeconds < 0 || s.GraceSeconds > maxSessionGrace {
+		errs = append(errs, fmt.Errorf("session.grace_seconds must be between 0 and %d", maxSessionGrace))
+	}
+	return errs
 }
 
 // Rule pairs a set of conditions with the action to take when they all hold.
@@ -152,6 +199,11 @@ type Match struct {
 	// MinRiskScore matches clients the scoring service rates at least
 	// this high, on a scale from 0 to 100.
 	MinRiskScore float64 `json:"min_risk_score,omitempty"`
+
+	// DropsSession matches clients that have been around for longer than
+	// the session grace period without ever sending the session cookie
+	// back. Needs the policy's session block.
+	DropsSession bool `json:"drops_session,omitempty"`
 }
 
 // Limits that keep a bad policy from hurting the proxy.
@@ -205,6 +257,9 @@ func (p *Policy) Validate() error {
 	if len(p.Rules) > maxRules {
 		errs = append(errs, fmt.Errorf("too many rules: %d (max %d)", len(p.Rules), maxRules))
 	}
+	if p.Session != nil {
+		errs = append(errs, p.Session.validate()...)
+	}
 
 	seen := make(map[string]bool, len(p.Rules))
 	for i, r := range p.Rules {
@@ -214,6 +269,9 @@ func (p *Policy) Validate() error {
 		}
 		for _, err := range r.validate() {
 			errs = append(errs, fmt.Errorf("%s: %w", where, err))
+		}
+		if r.Match.DropsSession && p.Session == nil {
+			errs = append(errs, fmt.Errorf("%s: drops_session needs the policy's session block", where))
 		}
 		if seen[r.ID] {
 			errs = append(errs, fmt.Errorf("%s: duplicate id", where))

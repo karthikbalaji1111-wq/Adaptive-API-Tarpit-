@@ -30,6 +30,7 @@ type counter struct {
 	bucket int64
 	curr   int64
 	prev   int64
+	first  time.Time
 }
 
 // NewMemory returns an empty in memory store.
@@ -45,11 +46,11 @@ func NewMemory() *Memory {
 // Hit implements Store.
 func (m *Memory) Hit(_ context.Context, clientID, addrKey string, now time.Time) (Observation, error) {
 	b := bucketOf(now)
-	prev, curr := m.count(clientID, b)
-	obs := Observation{Rate: slidingRate(prev, curr, now)}
+	prev, curr, first := m.count(clientID, b, now)
+	obs := Observation{Rate: slidingRate(prev, curr, now), Age: now.Sub(first)}
 	if addrKey != "" {
 		// Address counters share the map, under a prefix no client id has.
-		prev, curr := m.count(addrPrefix+addrKey, b)
+		prev, curr, _ := m.count(addrPrefix+addrKey, b, now)
 		obs.IPRate = slidingRate(prev, curr, now)
 	}
 
@@ -65,19 +66,23 @@ func (m *Memory) Hit(_ context.Context, clientID, addrKey string, now time.Time)
 
 const addrPrefix = "addr\x00"
 
-// count adds one request to key in bucket b and returns both buckets.
-func (m *Memory) count(key string, b int64) (prev, curr int64) {
+// count adds one request to key in bucket b and returns both buckets and
+// when the key was first counted.
+func (m *Memory) count(key string, b int64, now time.Time) (prev, curr int64, first time.Time) {
 	s := m.shard(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.clients[key]
 	if !ok {
-		c = &counter{bucket: b}
+		c = &counter{bucket: b, first: now}
 		s.clients[key] = c
+	}
+	if now.Sub(c.first) > firstSeenTTL {
+		c.first = now
 	}
 	c.roll(b)
 	c.curr++
-	return c.prev, c.curr
+	return c.prev, c.curr, c.first
 }
 
 // SetScores implements Store.

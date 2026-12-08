@@ -66,6 +66,13 @@ canary answers 404, and every lookup is written to the audit log.
 Changing the deception secret makes earlier canaries untraceable. Treat it
 as a long lived key.
 
+Session cookies, for policies that turn them on, are HttpOnly,
+SameSite=Lax, Secure whenever the client came over HTTPS, and carry only
+a random id and an HMAC over the tenant and that id. A cookie from one
+tenant is not valid on another, a forged or altered cookie is treated as
+no cookie at all, and the proxy strips its own cookie before forwarding,
+so the upstream never sees it.
+
 ## Accounts and access
 
 Passwords are hashed with argon2id at the parameters OWASP recommends,

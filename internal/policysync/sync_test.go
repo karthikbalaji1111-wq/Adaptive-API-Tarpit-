@@ -7,12 +7,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
 )
 
 func engineAt(t *testing.T, version int64) *bundle.Runtime {
@@ -191,9 +193,41 @@ func TestNewClientRejectsBadURL(t *testing.T) {
 	}
 }
 
-// The sample policy shipped in the repo must always be valid.
+// The sample policies shipped in the repo must always be valid.
 func TestShippedPolicyIsValid(t *testing.T) {
-	if _, err := LoadFile("../../deploy/policies/default.json", "http://api:8000"); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{"default.json", "web-app.json"} {
+		if _, err := LoadFile("../../deploy/policies/"+f, "http://api:8000"); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+}
+
+// The web app policy is the default plus the session check, and nothing
+// else, so the two cannot drift apart.
+func TestWebAppPolicyIsDefaultPlusSessions(t *testing.T) {
+	read := func(name string) *policy.Policy {
+		raw, err := os.ReadFile("../../deploy/policies/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := policy.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	def, web := read("default.json"), read("web-app.json")
+	if web.Session == nil || def.Session != nil {
+		t.Fatal("only web-app.json should turn the session check on")
+	}
+	var rest []policy.Rule
+	for _, r := range web.Rules {
+		if r.ID != "drops-session" {
+			rest = append(rest, r)
+		}
+	}
+	web.Session, web.Rules = nil, rest
+	if !reflect.DeepEqual(def, web) {
+		t.Fatal("web-app.json must be default.json plus the session block and the drops-session rule")
 	}
 }
