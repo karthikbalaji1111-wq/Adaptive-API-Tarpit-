@@ -25,6 +25,10 @@ type Observation struct {
 	// Age is how long ago this client's first request was seen, within
 	// the last firstSeenTTL. Zero on its first request.
 	Age time.Duration
+
+	// Canary is the first of the ids passed to Hit that is a canary the
+	// proxies handed out in fake data. Empty when none is.
+	Canary string
 }
 
 // firstSeenTTL is how long a client's first sighting is remembered. A
@@ -36,8 +40,9 @@ type Store interface {
 	// Hit records one request from the client and returns its current
 	// rate and risk score, in a single round trip. When addrKey is not
 	// empty the request is also counted for that address, and IPRate is
-	// filled in.
-	Hit(ctx context.Context, clientID, addrKey string, now time.Time) (Observation, error)
+	// filled in. Any canaries given are ids from the request that might be
+	// canaries; Canary names the first that is.
+	Hit(ctx context.Context, clientID, addrKey string, now time.Time, canaries ...string) (Observation, error)
 
 	// SetScores saves risk scores from the scoring service. Scores expire
 	// after ttl, so a client the scorer stops seeing goes back to zero.

@@ -13,7 +13,15 @@ import (
 type Memory struct {
 	seed   maphash.Seed
 	shards [64]memoryShard
+
+	// isCanary says whether a token was handed out as a canary. Set it
+	// with CheckCanaries; without it no id is a canary.
+	isCanary func(string) bool
 }
+
+// CheckCanaries tells the store how to recognise a canary. Call it before
+// the store is in use.
+func (m *Memory) CheckCanaries(isCanary func(token string) bool) { m.isCanary = isCanary }
 
 type memoryShard struct {
 	mu      sync.Mutex
@@ -46,7 +54,7 @@ func NewMemory() *Memory {
 }
 
 // Hit implements Store.
-func (m *Memory) Hit(_ context.Context, clientID, addrKey string, now time.Time) (Observation, error) {
+func (m *Memory) Hit(_ context.Context, clientID, addrKey string, now time.Time, canaries ...string) (Observation, error) {
 	b := bucketOf(now)
 	prev, curr, first := m.count(clientID, b, now)
 	obs := Observation{Rate: slidingRate(prev, curr, now), Age: now.Sub(first)}
@@ -62,6 +70,14 @@ func (m *Memory) Hit(_ context.Context, clientID, addrKey string, now time.Time)
 	s.mu.Unlock()
 	if now.Before(sc.expires) {
 		obs.RiskScore = sc.value
+	}
+	if m.isCanary != nil {
+		for _, c := range canaries {
+			if m.isCanary(c) {
+				obs.Canary = c
+				break
+			}
+		}
 	}
 	return obs, nil
 }

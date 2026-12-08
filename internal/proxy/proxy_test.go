@@ -53,7 +53,7 @@ type harness struct {
 
 type brokenStore struct{}
 
-func (brokenStore) Hit(context.Context, string, string, time.Time) (state.Observation, error) {
+func (brokenStore) Hit(context.Context, string, string, time.Time, ...string) (state.Observation, error) {
 	return state.Observation{}, errors.New("connection refused")
 }
 func (brokenStore) SetScores(context.Context, map[string]float64, time.Duration) error {

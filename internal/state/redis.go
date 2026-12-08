@@ -42,7 +42,7 @@ return {curr, tonumber(prev) or 0, score or "0", first or ARGV[2]}
 `)
 
 // Hit implements Store.
-func (r *Redis) Hit(ctx context.Context, clientID, addrKey string, now time.Time) (Observation, error) {
+func (r *Redis) Hit(ctx context.Context, clientID, addrKey string, now time.Time, canaries ...string) (Observation, error) {
 	b := bucketOf(now)
 	base := r.prefix + "rate:{" + clientID + "}:"
 	keys := []string{
@@ -60,7 +60,7 @@ func (r *Redis) Hit(ctx context.Context, clientID, addrKey string, now time.Time
 		strconv.FormatInt(firstSeenTTL.Milliseconds(), 10),
 	}
 
-	if addrKey == "" {
+	if addrKey == "" && len(canaries) == 0 {
 		res, err := hitScript.Run(ctx, r.client, keys, args...).Slice()
 		if err != nil {
 			return Observation{}, fmt.Errorf("redis hit: %w", err)
@@ -68,15 +68,24 @@ func (r *Redis) Hit(ctx context.Context, clientID, addrKey string, now time.Time
 		return parseHit(res, now)
 	}
 
-	// The address counter lives in another hash slot, so it cannot join
-	// the script. Sending both in one pipeline keeps it to one round trip.
-	addrBase := r.prefix + "addr:{" + addrKey + "}:"
-	curr := addrBase + strconv.FormatInt(b, 10)
+	// The address counter and the canaries live in other hash slots, so
+	// they cannot join the script. Sending them in one pipeline keeps it
+	// to one round trip.
 	pipe := r.client.Pipeline()
 	client := hitScript.EvalSha(ctx, pipe, keys, args...)
-	addrCurr := pipe.Incr(ctx, curr)
-	pipe.PExpire(ctx, curr, 2*window)
-	addrPrev := pipe.Get(ctx, addrBase+strconv.FormatInt(b-1, 10))
+	var addrCurr *redis.IntCmd
+	var addrPrev *redis.StringCmd
+	if addrKey != "" {
+		addrBase := r.prefix + "addr:{" + addrKey + "}:"
+		curr := addrBase + strconv.FormatInt(b, 10)
+		addrCurr = pipe.Incr(ctx, curr)
+		pipe.PExpire(ctx, curr, 2*window)
+		addrPrev = pipe.Get(ctx, addrBase+strconv.FormatInt(b-1, 10))
+	}
+	found := make([]*redis.IntCmd, len(canaries))
+	for i, c := range canaries {
+		found[i] = pipe.Exists(ctx, r.CanaryKey(c))
+	}
 	_, _ = pipe.Exec(ctx) // each command's error is checked below
 
 	res, err := client.Slice()
@@ -93,17 +102,30 @@ func (r *Redis) Hit(ctx context.Context, clientID, addrKey string, now time.Time
 	if err != nil {
 		return Observation{}, err
 	}
-	n, err := addrCurr.Result()
-	if err != nil {
-		return Observation{}, fmt.Errorf("redis hit: %w", err)
+	if addrKey != "" {
+		n, err := addrCurr.Result()
+		if err != nil {
+			return Observation{}, fmt.Errorf("redis hit: %w", err)
+		}
+		prev, err := addrPrev.Int64()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return Observation{}, fmt.Errorf("redis hit: %w", err)
+		}
+		obs.IPRate = slidingRate(prev, n, now)
 	}
-	prev, err := addrPrev.Int64()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return Observation{}, fmt.Errorf("redis hit: %w", err)
+	for i, cmd := range found {
+		// A failed check only loses this signal, so it does not fail the hit.
+		if n, err := cmd.Result(); err == nil && n > 0 {
+			obs.Canary = canaries[i]
+			break
+		}
 	}
-	obs.IPRate = slidingRate(prev, n, now)
 	return obs, nil
 }
+
+// CanaryKey is where the canary registry keeps a token. It must match
+// deception.RedisRegistry, which writes under the same prefix.
+func (r *Redis) CanaryKey(token string) string { return r.prefix + "canary:" + token }
 
 // parseHit reads the reply of hitScript.
 func parseHit(res []any, now time.Time) (Observation, error) {

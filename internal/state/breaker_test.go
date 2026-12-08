@@ -14,7 +14,7 @@ type flaky struct {
 	calls int
 }
 
-func (f *flaky) Hit(ctx context.Context, id, addr string, now time.Time) (Observation, error) {
+func (f *flaky) Hit(ctx context.Context, id, addr string, now time.Time, _ ...string) (Observation, error) {
 	f.calls++
 	if f.down {
 		return Observation{}, context.DeadlineExceeded
@@ -82,7 +82,7 @@ func TestBreakerIgnoresCallersHangingUp(t *testing.T) {
 // caller has gone.
 type cancelling struct{ Store }
 
-func (c cancelling) Hit(ctx context.Context, id, addr string, now time.Time) (Observation, error) {
+func (c cancelling) Hit(ctx context.Context, id, addr string, now time.Time, _ ...string) (Observation, error) {
 	if err := ctx.Err(); err != nil {
 		return Observation{}, err
 	}

@@ -10,6 +10,8 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
 )
 
 func TestSlidingRate(t *testing.T) {
@@ -211,6 +213,51 @@ func TestRedisStore(t *testing.T) {
 	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
 	addrContract(t, NewRedis(client, "test:"))
+}
+
+// canaryContract checks that Hit reports a known canary and nothing else.
+// mark makes a token known.
+func canaryContract(t *testing.T, s Store, mark func(token string)) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	mark("123456789")
+
+	obs, err := s.Hit(ctx, "c", "", now, "987654321", "123456789")
+	if err != nil || obs.Canary != "123456789" || obs.Rate != 1 {
+		t.Fatalf("canary request: %+v, %v", obs, err)
+	}
+	obs, err = s.Hit(ctx, "c", "acme:192.0.2.1", now, "555555555")
+	if err != nil || obs.Canary != "" || obs.Rate != 2 || obs.IPRate != 1 {
+		t.Fatalf("plain request: %+v, %v", obs, err)
+	}
+	if obs, _ := s.Hit(ctx, "c", "", now); obs.Canary != "" {
+		t.Fatalf("no ids given: %+v", obs)
+	}
+}
+
+func TestMemoryCanaries(t *testing.T) {
+	known := map[string]bool{}
+	m := NewMemory()
+	m.CheckCanaries(func(tok string) bool { return known[tok] })
+	canaryContract(t, m, func(tok string) { known[tok] = true })
+	if obs, _ := NewMemory().Hit(context.Background(), "c", "", time.Now(), "123456789"); obs.Canary != "" {
+		t.Fatal("a store without a canary check reported one")
+	}
+}
+
+func TestRedisCanaries(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	// Mark tokens through the real registry, so a change to where it
+	// keeps them breaks this test.
+	reg := deception.NewRedisRegistry(client, "test:")
+	canaryContract(t, NewRedis(client, "test:"), func(tok string) {
+		if err := reg.Record(context.Background(), deception.Sighting{Token: tok, TenantID: "acme", ClientID: "someone"}); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestRedisAddressHitLoadsScript(t *testing.T) {
