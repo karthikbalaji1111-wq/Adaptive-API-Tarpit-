@@ -30,6 +30,9 @@ Alerts
 - Webhook URLs cannot reach loopback, private or link-local addresses,
   checked on the address actually dialled. Test deliveries are limited
   to five a minute per webhook.
+- Rotating a webhook secret no longer breaks the receiver. The old secret
+  keeps signing beside the new one for a day, or as long as the caller
+  asks up to seven days, and can be ended at once if it leaked.
 
 Security
 
