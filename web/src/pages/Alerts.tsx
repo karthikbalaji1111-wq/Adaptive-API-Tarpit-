@@ -150,6 +150,20 @@ function SecretBanner({ secret, onDone }: { secret: NewSecret; onDone: () => voi
   );
 }
 
+// LastDeliveryLine says in a few words how the latest delivery went, so
+// a receiver that started failing stands out without opening the row.
+function LastDeliveryLine({ last }: { last: Webhook["last_delivery"] }) {
+  if (!last) return <div className="muted">Nothing sent yet</div>;
+  const when = <span title={dateTime(last.at)}>{ago(last.at)}</span>;
+  if (last.ok) return <div className="muted">Last delivered {when}</div>;
+  const why = last.error || (last.status ? `answered ${last.status}` : "failed");
+  return (
+    <div style={{ color: "var(--critical)" }}>
+      Last delivery failed {when}: {why}
+    </div>
+  );
+}
+
 function WebhookRow({
   tenant,
   hook,
@@ -166,7 +180,10 @@ function WebhookRow({
   onSecret: (s: NewSecret) => void;
 }) {
   const [ping, setPing] = useState<PingResult>();
-  const test = useAction(async () => setPing(await api.pingWebhook(tenant, hook.id)));
+  const test = useAction(async () => {
+    setPing(await api.pingWebhook(tenant, hook.id));
+    onChanged();
+  });
   const flip = useAction(async () => {
     await api.updateWebhook(tenant, hook.id, { disabled: !hook.disabled });
     onChanged();
@@ -193,6 +210,7 @@ function WebhookRow({
           {hook.old_secret_until && (
             <div className="muted">Old secret also signs until {dateTime(hook.old_secret_until)}</div>
           )}
+          <LastDeliveryLine last={hook.last_delivery} />
         </td>
         <td>
           {hook.events.map((e) => EVENTS.find((x) => x.id === e)?.label ?? e).join(", ")}

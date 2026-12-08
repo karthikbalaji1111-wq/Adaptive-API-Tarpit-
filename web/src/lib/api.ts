@@ -81,6 +81,7 @@ export interface Webhook {
   created_at: string;
   // When a replaced secret stops signing, while one still does.
   old_secret_until?: string;
+  last_delivery?: { at: string; ok: boolean; status: number; error?: string };
 }
 
 export interface WebhookInput {
