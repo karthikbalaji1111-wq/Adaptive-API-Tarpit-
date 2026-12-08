@@ -210,6 +210,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	engine := route.Engine
+	if sc := engine.Session(); sc != nil && sc.ProofOfWorkBits > 0 && p.cfg.Sessions != nil && strings.HasPrefix(r.URL.Path, ChallengePrefix) {
+		p.serveChallenge(w, r, route.TenantID, sc, fp.Secure)
+		p.finish(start, route.TenantID, "challenge", "")
+		return
+	}
 	sessionID, keptSession := p.checkSession(w, r, route.TenantID, engine.Session(), fp.Secure)
 	if sessionID != "" {
 		fp.ClientID = sessionClientID(sessionID)

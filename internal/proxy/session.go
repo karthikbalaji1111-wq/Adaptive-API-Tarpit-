@@ -24,9 +24,11 @@ const (
 	sessionMACBytes = 16
 )
 
-// Sessions signs and checks session cookies.
+// Sessions signs and checks session cookies and the challenges that
+// earn them.
 type Sessions struct {
-	key []byte
+	key          []byte
+	challengeKey []byte
 }
 
 // NewSessions derives the signing key from secret, which must be at least
@@ -36,9 +38,16 @@ func NewSessions(secret []byte) (*Sessions, error) {
 	if len(secret) < 32 {
 		return nil, errors.New("session secret must be at least 32 bytes")
 	}
+	return &Sessions{
+		key:          labelKey(secret, "tarpit session cookie v1"),
+		challengeKey: labelKey(secret, "tarpit session challenge v1"),
+	}, nil
+}
+
+func labelKey(secret []byte, label string) []byte {
 	m := hmac.New(sha256.New, secret)
-	m.Write([]byte("tarpit session cookie v1"))
-	return &Sessions{key: m.Sum(nil)}, nil
+	m.Write([]byte(label))
+	return m.Sum(nil)
 }
 
 // mint returns a new cookie value for tenant and the session id in it.
@@ -91,11 +100,28 @@ func (p *Proxy) checkSession(w http.ResponseWriter, r *http.Request, tenant stri
 	if sc == nil || p.cfg.Sessions == nil {
 		return "", true
 	}
-	if c, err := r.Cookie(sc.Cookie); err == nil {
-		if id, ok := p.cfg.Sessions.verify(tenant, c.Value); ok {
-			return id, true
-		}
+	if id, ok := p.sessionFrom(r, tenant, sc); ok {
+		return id, true
 	}
+	// With proof of work on, the cookie has to be earned at the
+	// challenge endpoints instead.
+	if sc.ProofOfWorkBits == 0 {
+		p.setSessionCookie(w, tenant, sc, secure)
+	}
+	return "", false
+}
+
+// sessionFrom returns the session id in the request's cookie, if it is
+// valid for tenant.
+func (p *Proxy) sessionFrom(r *http.Request, tenant string, sc *policy.SessionConfig) (string, bool) {
+	c, err := r.Cookie(sc.Cookie)
+	if err != nil {
+		return "", false
+	}
+	return p.cfg.Sessions.verify(tenant, c.Value)
+}
+
+func (p *Proxy) setSessionCookie(w http.ResponseWriter, tenant string, sc *policy.SessionConfig, secure bool) {
 	value, _ := p.cfg.Sessions.mint(tenant)
 	// Secure follows the scheme the client used, so plain HTTP dev setups still work.
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is set whenever the client came over HTTPS
@@ -107,7 +133,6 @@ func (p *Proxy) checkSession(w http.ResponseWriter, r *http.Request, tenant stri
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
-	return "", false
 }
 
 // dropCookie removes one cookie from a request's Cookie headers, so the

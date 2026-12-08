@@ -70,7 +70,11 @@ type sessionProxy struct {
 	seen  chan http.Header
 }
 
-func newSessionProxy(t *testing.T) *sessionProxy {
+const blockDroppedSessions = `{"session": {"grace_seconds": 3}, "rules": [
+	{"id": "drops-session", "match": {"drops_session": true}, "action": "block"}
+]}`
+
+func newSessionProxy(t *testing.T, policyJSON string) *sessionProxy {
 	t.Helper()
 	sp := &sessionProxy{now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), seen: make(chan http.Header, 32)}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -78,9 +82,7 @@ func newSessionProxy(t *testing.T) *sessionProxy {
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
 	t.Cleanup(upstream.Close)
-	p, err := policy.Parse([]byte(`{"session": {"grace_seconds": 3}, "rules": [
-		{"id": "drops-session", "match": {"drops_session": true}, "action": "block"}
-	]}`))
+	p, err := policy.Parse([]byte(policyJSON))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +134,7 @@ func sessionCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 }
 
 func TestBrowsersKeepTheirSessionAndCrawlersThatDropItAreCaught(t *testing.T) {
-	sp := newSessionProxy(t)
+	sp := newSessionProxy(t, blockDroppedSessions)
 
 	// A browser gets a cookie on its first request and sends it back.
 	first := sp.at(0, "198.51.100.1", nil)
@@ -186,7 +188,7 @@ func TestBrowsersKeepTheirSessionAndCrawlersThatDropItAreCaught(t *testing.T) {
 }
 
 func TestSessionCookieIsSecureOverHTTPS(t *testing.T) {
-	sp := newSessionProxy(t)
+	sp := newSessionProxy(t, blockDroppedSessions)
 	req := httptest.NewRequest(http.MethodGet, "https://shop.example/api/products/1", nil)
 	req.TLS = &tls.ConnectionState{}
 	req.Header.Set("User-Agent", "Mozilla/5.0")
