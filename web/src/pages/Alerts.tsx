@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useParams } from "react-router";
 
 import { Empty, ErrorBanner, Loading, PageHead } from "../components/ui";
-import { api, type AlertEvent, type PingResult, type Webhook } from "../lib/api";
+import { api, type AlertEvent, type AlertFormat, type PingResult, type Webhook } from "../lib/api";
 import { ago, dateTime, ms } from "../lib/format";
 import { useAction, useLoad } from "../lib/hooks";
 
@@ -19,11 +19,12 @@ export function Alerts() {
   const [url, setUrl] = useState("");
   const [events, setEvents] = useState<AlertEvent[]>(EVENTS.map((e) => e.id));
   const [minScore, setMinScore] = useState(80);
+  const [format, setFormat] = useState<AlertFormat>("json");
   const [secret, setSecret] = useState<string>();
   const [open, setOpen] = useState<string>();
 
   const create = useAction(async () => {
-    const r = await api.createWebhook(tenant, { url, events, min_score: minScore });
+    const r = await api.createWebhook(tenant, { url, events, min_score: minScore, format });
     setSecret(r.secret);
     setUrl("");
     hooks.reload();
@@ -63,6 +64,13 @@ export function Alerts() {
           Risk threshold
           <input type="number" min={0} max={100} value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} />
         </label>
+        <label className="field">
+          Body
+          <select value={format} onChange={(e) => setFormat(e.target.value as AlertFormat)}>
+            <option value="json">Signed JSON</option>
+            <option value="slack">Slack message</option>
+          </select>
+        </label>
         <button className="primary" type="submit" disabled={create.busy || events.length === 0} style={{ alignSelf: "flex-end" }}>
           Add webhook
         </button>
@@ -101,7 +109,8 @@ export function Alerts() {
       </div>
       <p className="muted">
         Each delivery is a JSON POST with the event type in the Tarpit-Event header and a signature in Tarpit-Signature,
-        made of the send time and an HMAC-SHA256 of the time and body. The same bot is reported to a webhook at most once per quiet period, six hours by default.
+        made of the send time and an HMAC-SHA256 of the time and body. Slack messages carry the same signature, with one line
+        of text as the body. The same bot is reported to a webhook at most once per quiet period, six hours by default.
         A failed delivery is tried again on the next round.
       </p>
     </div>
@@ -164,7 +173,10 @@ function WebhookRow({
           </button>
           {hook.disabled && <span className="muted"> (paused)</span>}
         </td>
-        <td>{hook.events.map((e) => EVENTS.find((x) => x.id === e)?.label ?? e).join(", ")}</td>
+        <td>
+          {hook.events.map((e) => EVENTS.find((x) => x.id === e)?.label ?? e).join(", ")}
+          {hook.format === "slack" && <span className="muted"> as Slack messages</span>}
+        </td>
         <td className="num">{hook.min_score}</td>
         <td title={dateTime(hook.created_at)}>
           {ago(hook.created_at)} <span className="muted">by {hook.created_by}</span>

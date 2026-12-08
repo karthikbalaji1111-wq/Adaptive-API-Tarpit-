@@ -67,6 +67,7 @@ export interface ApiKey {
 }
 
 export type AlertEvent = "client.flagged" | "chain.detected";
+export type AlertFormat = "json" | "slack";
 
 export interface Webhook {
   id: string;
@@ -74,6 +75,7 @@ export interface Webhook {
   url: string;
   events: AlertEvent[];
   min_score: number;
+  format: AlertFormat;
   disabled: boolean;
   created_by: string;
   created_at: string;
@@ -83,6 +85,7 @@ export interface WebhookInput {
   url?: string;
   events?: AlertEvent[];
   min_score?: number;
+  format?: AlertFormat;
   disabled?: boolean;
 }
 
