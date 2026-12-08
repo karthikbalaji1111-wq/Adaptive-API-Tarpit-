@@ -45,6 +45,7 @@ Dashboard
   change, as a line diff.
 - Each webhook on the alerts page says when it last delivered, or why
   its latest delivery failed, without opening it.
+- The overview counts canary hits in the chosen time range.
 
 Security
 

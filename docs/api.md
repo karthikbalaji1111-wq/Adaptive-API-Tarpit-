@@ -139,7 +139,8 @@ Traffic, when ClickHouse is configured:
     GET    /v1/tenants/{t}/analytics/canaries?window=1h          viewer
 
 The window is a duration up to 168h. The overview has request counts by
-action over time and the busiest rules. Clients are listed riskiest first
+action over time, the busiest rules, the added latency, and how many
+requests asked for a canary record. Clients are listed riskiest first
 with their latest score and reasons. One client's view adds its recent
 requests and how its score moved over the last day. Chains are groups of clients the scorer
 linked because each picked up a crawl where another stopped, largest
