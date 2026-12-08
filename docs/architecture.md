@@ -23,6 +23,14 @@ ClickHouse every few seconds, scores each active client, and writes the
 scores to Redis. Several replicas can run; a lock in Redis lets one of
 them work while the others stand by.
 
+The control plane also tells people about bots. Every thirty seconds one
+replica reads newly flagged clients, linked crawls and canary hits from
+ClickHouse and posts signed alerts to each tenant's webhooks. A Postgres
+advisory lock, held on its own connection, picks that replica, so adding
+replicas never sends an alert twice. A claim row per webhook and bot,
+written before sending, keeps the same bot from being reported again
+within the quiet period even if the replica changes.
+
 ## What happens to one request
 
 1. The proxy finds the tenant by the request's Host header. A host no
@@ -37,7 +45,10 @@ them work while the others stand by.
    round trip counts the request and reads back the client's current rate
    and risk score together, in a small Lua script. The keys carry a hash
    tag, so in Redis Cluster all of one client's keys live on the same
-   shard. A policy that uses neither never touches Redis.
+   shard. The same script reads whether the client followed a canary in
+   the last hour. Path segments shaped like canary ids are checked against
+   the canary registry in the same pipeline. A policy that uses none of
+   this never touches Redis.
 4. The policy is run with the rate and score in hand. The first matching
    rule wins.
 5. The proxy acts: forward, throttle with 429, block with 403, hold and
