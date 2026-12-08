@@ -653,7 +653,7 @@ components:
       type: object
       properties:
         url: { type: string, format: uri, description: "Must use HTTPS." }
-        events: { type: array, items: { type: string, enum: [client.flagged, chain.detected] }, minItems: 1 }
+        events: { type: array, items: { type: string, enum: [client.flagged, chain.detected, canary.followed] }, minItems: 1 }
         min_score: { type: number, minimum: 0, maximum: 100, default: 80 }
         format: { type: string, enum: [json, slack], default: json, description: "slack sends one line of text, for chat tools." }
         disabled: { type: boolean }

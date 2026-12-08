@@ -214,6 +214,7 @@ func run() error {
 			defer leader.Release()
 			watcher, err = alerts.NewWatcher(alerts.WatcherConfig{
 				Store: db, Source: apiCfg.Analytics, Sender: sender, Lead: leader.Lead,
+				Canaries: apiCfg.Canaries,
 				Interval: cfg.alertsInterval, Cooldown: cfg.alertsCooldown,
 				Logger: log, Registry: reg,
 			})

@@ -16,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/analytics"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
 )
 
 type memStore struct {
@@ -55,7 +56,12 @@ func (s *memStore) RecordDelivery(_ context.Context, d Delivery) error {
 type fakeSource struct {
 	clients map[string][]analytics.ClientSummary
 	chains  map[string][]analytics.ChainSummary
+	hits    map[string][]analytics.CanaryHit
 	err     error
+}
+
+func (f fakeSource) CanaryHits(_ context.Context, t string, _ time.Duration, _ int) ([]analytics.CanaryHit, error) {
+	return f.hits[t], f.err
 }
 
 func (f fakeSource) Clients(_ context.Context, t string, _ time.Duration, _ int) ([]analytics.ClientSummary, error) {
@@ -225,5 +231,37 @@ func TestWatcherReportsSourceErrors(t *testing.T) {
 	w := newTestWatcher(t, store, fakeSource{err: errors.New("clickhouse down")}, nil)
 	if err := w.Round(context.Background()); err == nil {
 		t.Fatal("want an error")
+	}
+}
+
+func TestWatcherTracesCanaryFollowers(t *testing.T) {
+	rcv := newReceiver(t)
+	store := &memStore{claims: map[string]time.Time{}, hooks: []Webhook{
+		{ID: "h1", TenantID: "shop", URL: rcv.srv.URL, Events: []string{EventCanaryFollow}, Secret: []byte("s"), Format: FormatSlack},
+	}}
+	served := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	reg := deception.NewMemoryRegistry()
+	_ = reg.Record(context.Background(), deception.Sighting{Token: "123456789", TenantID: "shop", ClientID: "first", IP: "203.0.113.1", FirstSeen: served})
+	src := fakeSource{hits: map[string][]analytics.CanaryHit{"shop": {
+		{ClientID: "later", IP: "198.51.100.2", Path: "/api/products/123456789"},
+		{ClientID: "later", IP: "198.51.100.2", Path: "/api/products/123456789"},
+	}}}
+	w := newTestWatcher(t, store, src, nil)
+	w.cfg.Canaries = reg
+	if err := w.Round(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rcv.mu.Lock()
+	defer rcv.mu.Unlock()
+	if len(rcv.got) != 1 {
+		t.Fatalf("want one alert per client, got %d", len(rcv.got))
+	}
+	follow := w.traceCanary(context.Background(), src.hits["shop"][0])
+	if follow.Canary != "123456789" || follow.ReceivedBy == nil || follow.ReceivedBy.ClientID != "first" {
+		t.Fatalf("trace = %+v", follow)
+	}
+	want := "Tarpit [shop]: client later at 198.51.100.2 asked for /api/products/123456789, a record that exists only in fake data. It was served to client first at 203.0.113.1 on 1 Dec 09:30 UTC."
+	if got := Summary(Message{Tenant: "shop", Type: EventCanaryFollow, Data: follow}); got != want {
+		t.Errorf("summary:\n got %s\nwant %s", got, want)
 	}
 }

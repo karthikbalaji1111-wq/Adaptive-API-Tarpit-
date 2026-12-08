@@ -51,6 +51,12 @@ func Summary(msg Message) string {
 		return head + line
 	case analytics.ChainSummary:
 		return head + fmt.Sprintf("linked crawl %s across %d addresses, peak risk %.0f.", d.ChainID, d.Clients, d.PeakRisk)
+	case CanaryFollow:
+		line := fmt.Sprintf("client %s at %s asked for %s, a record that exists only in fake data.", d.ClientID, d.IP, d.Path)
+		if r := d.ReceivedBy; r != nil {
+			line += fmt.Sprintf(" It was served to client %s at %s on %s.", r.ClientID, r.IP, r.FirstSeen.UTC().Format("2 Jan 15:04 UTC"))
+		}
+		return head + line
 	}
 	if msg.Type == EventPing {
 		return head + "test delivery. This webhook is working."

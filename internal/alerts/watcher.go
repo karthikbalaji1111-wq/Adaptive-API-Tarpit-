@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,17 +16,19 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/analytics"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
 )
 
 // Event types a webhook can ask for.
 const (
 	EventClientFlagged = "client.flagged"
 	EventChainDetected = "chain.detected"
+	EventCanaryFollow  = "canary.followed"
 	EventPing          = "ping"
 )
 
 // EventTypes lists the types a webhook can subscribe to.
-var EventTypes = []string{EventClientFlagged, EventChainDetected}
+var EventTypes = []string{EventClientFlagged, EventChainDetected, EventCanaryFollow}
 
 // DefaultMinScore is the risk score a client must reach before a webhook
 // hears about it, unless the webhook sets its own.
@@ -73,6 +76,15 @@ type Store interface {
 type Source interface {
 	Clients(ctx context.Context, tenantID string, window time.Duration, limit int) ([]analytics.ClientSummary, error)
 	Chains(ctx context.Context, tenantID string, window time.Duration, limit int) ([]analytics.ChainSummary, error)
+	CanaryHits(ctx context.Context, tenantID string, window time.Duration, limit int) ([]analytics.CanaryHit, error)
+}
+
+// CanaryFollow is the data of a canary.followed alert: who asked for a
+// canary record, and who it was first served to.
+type CanaryFollow struct {
+	analytics.CanaryHit
+	Canary     string              `json:"canary,omitempty"`
+	ReceivedBy *deception.Sighting `json:"received_by,omitempty"`
 }
 
 // WatcherConfig controls NewWatcher.
@@ -80,6 +92,10 @@ type WatcherConfig struct {
 	Store  Store
 	Source Source
 	Sender *Sender
+
+	// Canaries says who each canary was served to, for canary alerts.
+	// Optional; without it those alerts leave received_by out.
+	Canaries deception.Registry
 
 	// Lead reports whether this replica should send this round, so that
 	// several control plane replicas do not send the same alert. Nil means
@@ -223,6 +239,15 @@ func (w *Watcher) tenant(ctx context.Context, tenant string, hooks []Webhook) er
 			found = append(found, candidate{event: EventChainDetected, key: c.ChainID, score: c.PeakRisk, data: c})
 		}
 	}
+	if slices.ContainsFunc(hooks, func(h Webhook) bool { return h.Wants(EventCanaryFollow) }) {
+		hits, err := w.cfg.Source.CanaryHits(ctx, tenant, w.cfg.Window, 50)
+		if err != nil {
+			return err
+		}
+		for _, h := range hits {
+			found = append(found, candidate{event: EventCanaryFollow, key: h.ClientID, data: w.traceCanary(ctx, h)})
+		}
+	}
 	var errs []error
 	for _, h := range hooks {
 		if err := w.webhook(ctx, h, found); err != nil {
@@ -230,6 +255,25 @@ func (w *Watcher) tenant(ctx context.Context, tenant string, hooks []Webhook) er
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// traceCanary finds which id in the path was the canary, and who it was
+// served to. Ids the registry does not know are skipped.
+func (w *Watcher) traceCanary(ctx context.Context, h analytics.CanaryHit) CanaryFollow {
+	out := CanaryFollow{CanaryHit: h}
+	if w.cfg.Canaries == nil {
+		return out
+	}
+	for seg := range strings.SplitSeq(h.Path, "/") {
+		if !deception.LooksLikeCanary(seg) {
+			continue
+		}
+		if s, err := w.cfg.Canaries.Lookup(ctx, seg); err == nil {
+			out.Canary, out.ReceivedBy = seg, s
+			break
+		}
+	}
+	return out
 }
 
 // webhook sends what one webhook asked for. It stops at the first failed
