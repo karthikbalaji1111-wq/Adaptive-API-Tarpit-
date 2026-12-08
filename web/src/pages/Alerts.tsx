@@ -21,12 +21,12 @@ export function Alerts() {
   const [events, setEvents] = useState<AlertEvent[]>(EVENTS.map((e) => e.id));
   const [minScore, setMinScore] = useState(80);
   const [format, setFormat] = useState<AlertFormat>("json");
-  const [secret, setSecret] = useState<string>();
+  const [secret, setSecret] = useState<NewSecret>();
   const [open, setOpen] = useState<string>();
 
   const create = useAction(async () => {
     const r = await api.createWebhook(tenant, { url, events, min_score: minScore, format });
-    setSecret(r.secret);
+    setSecret({ value: r.secret });
     setUrl("");
     hooks.reload();
   });
@@ -118,15 +118,28 @@ export function Alerts() {
   );
 }
 
-function SecretBanner({ secret, onDone }: { secret: string; onDone: () => void }) {
+// NewSecret is a secret just made, and, after a rotation, until when the
+// replaced one keeps signing beside it.
+interface NewSecret {
+  value: string;
+  oldUntil?: string;
+}
+
+function SecretBanner({ secret, onDone }: { secret: NewSecret; onDone: () => void }) {
   return (
     <div className="banner">
       <strong>Copy this signing secret now. It will not be shown again.</strong>
       <div className="secret" style={{ marginTop: 6 }}>
-        {secret}
+        {secret.value}
       </div>
+      {secret.oldUntil && (
+        <div style={{ marginTop: 6 }}>
+          Deliveries carry a signature from the old secret too until {dateTime(secret.oldUntil)}, so update your receiver
+          before then.
+        </div>
+      )}
       <div className="row" style={{ marginTop: 6 }}>
-        <button type="button" onClick={() => void navigator.clipboard.writeText(secret)}>
+        <button type="button" onClick={() => void navigator.clipboard.writeText(secret.value)}>
           Copy
         </button>
         <button type="button" onClick={onDone}>
@@ -150,7 +163,7 @@ function WebhookRow({
   open: boolean;
   onToggle: () => void;
   onChanged: () => void;
-  onSecret: (s: string) => void;
+  onSecret: (s: NewSecret) => void;
 }) {
   const [ping, setPing] = useState<PingResult>();
   const test = useAction(async () => setPing(await api.pingWebhook(tenant, hook.id)));
@@ -158,7 +171,11 @@ function WebhookRow({
     await api.updateWebhook(tenant, hook.id, { disabled: !hook.disabled });
     onChanged();
   });
-  const rotate = useAction(async () => onSecret((await api.rotateWebhook(tenant, hook.id)).secret));
+  const rotate = useAction(async () => {
+    const r = await api.rotateWebhook(tenant, hook.id);
+    onSecret({ value: r.secret, oldUntil: r.old_secret_until ?? undefined });
+    onChanged();
+  });
   const remove = useAction(async () => {
     await api.deleteWebhook(tenant, hook.id);
     onChanged();
@@ -173,6 +190,9 @@ function WebhookRow({
             {hook.url}
           </button>
           {hook.disabled && <span className="muted"> (paused)</span>}
+          {hook.old_secret_until && (
+            <div className="muted">Old secret also signs until {dateTime(hook.old_secret_until)}</div>
+          )}
         </td>
         <td>
           {hook.events.map((e) => EVENTS.find((x) => x.id === e)?.label ?? e).join(", ")}
@@ -193,7 +213,7 @@ function WebhookRow({
             <button
               type="button"
               disabled={rotate.busy}
-              onClick={() => window.confirm("Make a new secret? The old one stops working at once.") && void rotate.run()}
+              onClick={() => window.confirm("Make a new secret? The old one keeps signing beside it for a day.") && void rotate.run()}
             >
               New secret
             </button>

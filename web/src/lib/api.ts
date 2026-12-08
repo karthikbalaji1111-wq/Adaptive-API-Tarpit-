@@ -79,6 +79,8 @@ export interface Webhook {
   disabled: boolean;
   created_by: string;
   created_at: string;
+  // When a replaced secret stops signing, while one still does.
+  old_secret_until?: string;
 }
 
 export interface WebhookInput {
@@ -362,7 +364,11 @@ export const api = {
   deleteWebhook: (id: string, hook: string) =>
     request<void>(`${t(id)}/webhooks/${encodeURIComponent(hook)}`, { method: "DELETE" }),
   rotateWebhook: async (id: string, hook: string) =>
-    (await request<{ secret: string }>(`${t(id)}/webhooks/${encodeURIComponent(hook)}/rotate`, { method: "POST" })).data,
+    (
+      await request<{ secret: string; old_secret_until: string | null }>(`${t(id)}/webhooks/${encodeURIComponent(hook)}/rotate`, {
+        method: "POST",
+      })
+    ).data,
   pingWebhook: async (id: string, hook: string) =>
     (await request<PingResult>(`${t(id)}/webhooks/${encodeURIComponent(hook)}/test`, { method: "POST" })).data,
   deliveries: (id: string, hook: string) =>
