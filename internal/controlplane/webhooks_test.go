@@ -1,0 +1,181 @@
+package controlplane
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/alerts"
+)
+
+func ptr[T any](v T) *T { return &v }
+
+func TestWebhookLifecycle(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	mustCreateTenant(t, db, "shop", "shop.example.com")
+	rules := WebhookRules{}
+
+	secret, w, err := db.CreateWebhook(ctx, "shop", WebhookInput{URL: ptr("https://hooks.example.com/a")}, rules, "ana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(secret, WebhookSecretPrefix) || w.MinScore != alerts.DefaultMinScore || len(w.Events) != len(alerts.EventTypes) {
+		t.Fatalf("defaults: %q %+v", secret, w)
+	}
+
+	full, err := db.Webhook(ctx, "shop", w.ID)
+	if err != nil || string(full.Secret) != secret {
+		t.Fatalf("webhook with secret: %+v %v", full, err)
+	}
+	if _, err := db.Webhook(ctx, "other", w.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another tenant can read the webhook: %v", err)
+	}
+
+	up, err := db.UpdateWebhook(ctx, "shop", w.ID, WebhookInput{Events: &[]string{alerts.EventChainDetected}, MinScore: ptr[float32](90)}, rules, "ana")
+	if err != nil || up.MinScore != 90 || len(up.Events) != 1 || up.URL != w.URL {
+		t.Fatalf("update: %+v %v", up, err)
+	}
+
+	newSecret, err := db.RotateWebhookSecret(ctx, "shop", w.ID, "ana")
+	if err != nil || newSecret == secret {
+		t.Fatalf("rotate: %v", err)
+	}
+
+	hooks, err := db.ActiveWebhooks(ctx)
+	if err != nil || len(hooks) != 1 || string(hooks[0].Secret) != newSecret || hooks[0].MinScore != 90 {
+		t.Fatalf("active: %+v %v", hooks, err)
+	}
+	if _, err := db.UpdateWebhook(ctx, "shop", w.ID, WebhookInput{Disabled: ptr(true)}, rules, "ana"); err != nil {
+		t.Fatal(err)
+	}
+	if hooks, _ := db.ActiveWebhooks(ctx); len(hooks) != 0 {
+		t.Errorf("disabled webhook is still active")
+	}
+
+	log, err := db.AuditLog(ctx, "shop", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actions []string
+	for _, e := range log {
+		actions = append(actions, e.Action)
+	}
+	if got := strings.Join(actions, ","); !strings.Contains(got, "webhook.create") || !strings.Contains(got, "webhook.rotate_secret") {
+		t.Errorf("audit: %s", got)
+	}
+
+	if err := db.DeleteWebhook(ctx, "shop", w.ID, "ana"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteWebhook(ctx, "shop", w.ID, "ana"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("second delete: %v", err)
+	}
+}
+
+func TestWebhookValidation(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	mustCreateTenant(t, db, "shop", "shop.example.com")
+
+	bad := []WebhookInput{
+		{URL: ptr("http://hooks.example.com")},
+		{URL: ptr("https://hooks.example.com"), Events: &[]string{}},
+		{URL: ptr("https://hooks.example.com"), Events: &[]string{"client.everything"}},
+		{URL: ptr("https://hooks.example.com"), MinScore: ptr[float32](101)},
+	}
+	for _, in := range bad {
+		var inv *InvalidError
+		if _, _, err := db.CreateWebhook(ctx, "shop", in, WebhookRules{}, "ana"); !errors.As(err, &inv) {
+			t.Errorf("%+v: got %v", in, err)
+		}
+	}
+	if _, _, err := db.CreateWebhook(ctx, "shop", WebhookInput{URL: ptr("http://localhost:9000")}, WebhookRules{AllowInsecure: true}, "ana"); err != nil {
+		t.Errorf("insecure allowed: %v", err)
+	}
+	if _, _, err := db.CreateWebhook(ctx, "nope", WebhookInput{URL: ptr("https://hooks.example.com")}, WebhookRules{}, "ana"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing tenant: %v", err)
+	}
+	for range maxWebhooks - 1 {
+		if _, _, err := db.CreateWebhook(ctx, "shop", WebhookInput{URL: ptr("https://hooks.example.com")}, WebhookRules{}, "ana"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var inv *InvalidError
+	if _, _, err := db.CreateWebhook(ctx, "shop", WebhookInput{URL: ptr("https://hooks.example.com")}, WebhookRules{}, "ana"); !errors.As(err, &inv) {
+		t.Errorf("cap: %v", err)
+	}
+}
+
+func TestAlertClaimsAndDeliveries(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	mustCreateTenant(t, db, "shop", "shop.example.com")
+	_, w, err := db.CreateWebhook(ctx, "shop", WebhookInput{URL: ptr("https://hooks.example.com")}, WebhookRules{}, "ana")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ok, err := db.ClaimAlert(ctx, w.ID, "client.flagged:bot", time.Hour)
+	if err != nil || !ok {
+		t.Fatalf("first claim: %v %v", ok, err)
+	}
+	if ok, _ := db.ClaimAlert(ctx, w.ID, "client.flagged:bot", time.Hour); ok {
+		t.Error("claimed twice within the cooldown")
+	}
+	if ok, _ := db.ClaimAlert(ctx, w.ID, "client.flagged:bot", time.Nanosecond); !ok {
+		t.Error("claim after the cooldown was refused")
+	}
+	if err := db.ReleaseAlert(ctx, w.ID, "client.flagged:bot"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := db.ClaimAlert(ctx, w.ID, "client.flagged:bot", time.Hour); !ok {
+		t.Error("claim after release was refused")
+	}
+
+	d := alerts.Delivery{WebhookID: w.ID, TenantID: "shop", EventID: "e1", EventType: alerts.EventPing, At: time.Now(),
+		Result: alerts.Result{Status: 503, Attempts: 3, Err: "receiver answered 503", Took: 1500 * time.Millisecond}}
+	if err := db.RecordDelivery(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.WebhookDeliveries(ctx, "shop", w.ID, 10)
+	if err != nil || len(got) != 1 || got[0].Status != 503 || got[0].Attempts != 3 || got[0].DurationMS != 1500 {
+		t.Fatalf("deliveries: %+v %v", got, err)
+	}
+	if _, err := db.WebhookDeliveries(ctx, "other", w.ID, 10); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another tenant read deliveries: %v", err)
+	}
+
+	// A delivery for a webhook deleted mid round is dropped quietly.
+	if err := db.DeleteWebhook(ctx, "shop", w.ID, "ana"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordDelivery(ctx, d); err != nil {
+		t.Errorf("record for a deleted webhook: %v", err)
+	}
+	if _, err := db.PruneAlerts(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAlertLeaderIsExclusive(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	a, b := db.AlertLeader(), db.AlertLeader()
+	if ok, err := a.Lead(ctx); err != nil || !ok {
+		t.Fatalf("a: %v %v", ok, err)
+	}
+	if ok, err := a.Lead(ctx); err != nil || !ok {
+		t.Fatalf("a again: %v %v", ok, err)
+	}
+	if ok, _ := b.Lead(ctx); ok {
+		t.Fatal("both lead")
+	}
+	a.Release()
+	if ok, err := b.Lead(ctx); err != nil || !ok {
+		t.Fatalf("b after release: %v %v", ok, err)
+	}
+	b.Release()
+}
