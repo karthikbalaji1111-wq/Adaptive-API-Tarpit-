@@ -3,7 +3,6 @@ package alerts
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -118,11 +117,12 @@ func public(a netip.Addr) bool {
 // but which is often used inside clouds.
 var sharedSpace = netip.MustParsePrefix("100.64.0.0/10")
 
-// Send signs msg and posts it to target, retrying on network errors, 429
-// and 5xx answers. It gives up early when ctx ends.
-func (s *Sender) Send(ctx context.Context, target string, secret []byte, msg Message) Result {
+// Send signs msg and posts it to the webhook in the webhook's format,
+// retrying on network errors, 429 and 5xx answers. It gives up early when
+// ctx ends.
+func (s *Sender) Send(ctx context.Context, h Webhook, msg Message) Result {
 	start := time.Now()
-	body, err := json.Marshal(msg)
+	body, err := render(h.Format, msg)
 	if err != nil {
 		return Result{Err: err.Error()}
 	}
@@ -140,7 +140,7 @@ func (s *Sender) Send(ctx context.Context, target string, secret []byte, msg Mes
 			wait *= 2
 		}
 		res.Attempts++
-		status, retry, err := s.post(ctx, target, secret, msg, body)
+		status, retry, err := s.post(ctx, h.URL, h.Secret, msg, body)
 		res.Status = status
 		if err == nil {
 			res.Err = ""

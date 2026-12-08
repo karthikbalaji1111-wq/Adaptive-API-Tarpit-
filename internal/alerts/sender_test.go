@@ -33,7 +33,7 @@ func TestSendSignsAndDelivers(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res := testSender(true).Send(context.Background(), srv.URL, secret, Message{ID: "d1", Type: "ping", Tenant: "shop", Data: map[string]string{"hello": "world"}})
+	res := testSender(true).Send(context.Background(), Webhook{URL: srv.URL, Secret: secret}, Message{ID: "d1", Type: "ping", Tenant: "shop", Data: map[string]string{"hello": "world"}})
 	if !res.OK() || res.Status != http.StatusNoContent || res.Attempts != 1 {
 		t.Fatalf("result: %+v", res)
 	}
@@ -53,7 +53,7 @@ func TestSendRetriesServerErrors(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res := testSender(true).Send(context.Background(), srv.URL, []byte("s"), Message{Type: "ping"})
+	res := testSender(true).Send(context.Background(), Webhook{URL: srv.URL, Secret: []byte("s")}, Message{Type: "ping"})
 	if !res.OK() || res.Attempts != 3 {
 		t.Fatalf("result: %+v", res)
 	}
@@ -67,7 +67,7 @@ func TestSendDoesNotRetryClientErrors(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res := testSender(true).Send(context.Background(), srv.URL, []byte("s"), Message{Type: "ping"})
+	res := testSender(true).Send(context.Background(), Webhook{URL: srv.URL, Secret: []byte("s")}, Message{Type: "ping"})
 	if res.OK() || res.Status != http.StatusGone || calls.Load() != 1 {
 		t.Fatalf("result: %+v after %d calls", res, calls.Load())
 	}
@@ -79,7 +79,7 @@ func TestSendDoesNotFollowRedirects(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res := testSender(true).Send(context.Background(), srv.URL, []byte("s"), Message{Type: "ping"})
+	res := testSender(true).Send(context.Background(), Webhook{URL: srv.URL, Secret: []byte("s")}, Message{Type: "ping"})
 	if res.OK() || res.Status != http.StatusFound || res.Attempts != 1 {
 		t.Fatalf("result: %+v", res)
 	}
@@ -92,7 +92,7 @@ func TestSendBlocksPrivateAddresses(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res := testSender(false).Send(context.Background(), srv.URL, []byte("s"), Message{Type: "ping"})
+	res := testSender(false).Send(context.Background(), Webhook{URL: srv.URL, Secret: []byte("s")}, Message{Type: "ping"})
 	if res.OK() || res.Attempts != 1 || !strings.Contains(res.Err, "not allowed") {
 		t.Fatalf("result: %+v", res)
 	}
@@ -110,7 +110,7 @@ func TestSendStopsWhenContextEnds(t *testing.T) {
 	s := NewSender(SenderConfig{Attempts: 5, Backoff: time.Hour, AllowPrivate: true})
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	res := s.Send(ctx, srv.URL, []byte("s"), Message{Type: "ping"})
+	res := s.Send(ctx, Webhook{URL: srv.URL, Secret: []byte("s")}, Message{Type: "ping"})
 	if res.OK() || res.Attempts != 1 || res.Took > 5*time.Second {
 		t.Fatalf("result: %+v", res)
 	}

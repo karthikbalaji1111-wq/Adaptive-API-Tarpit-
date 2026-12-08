@@ -100,7 +100,7 @@ func (a *API) pingWebhook(w http.ResponseWriter, r *http.Request, _ *principal, 
 	defer cancel()
 	msg := alerts.Message{ID: alerts.NewID(), Type: alerts.EventPing, Tenant: id, At: time.Now().UTC(),
 		Data: map[string]string{"message": "Test delivery from the tarpit control plane."}}
-	res := a.cfg.AlertSender.Send(ctx, hook.URL, hook.Secret, msg)
+	res := a.cfg.AlertSender.Send(ctx, hook, msg)
 	d := alerts.Delivery{WebhookID: hook.ID, TenantID: id, EventID: msg.ID, EventType: msg.Type, At: msg.At, Result: res}
 	if err := a.db.RecordDelivery(context.WithoutCancel(r.Context()), d); err != nil {
 		a.log.Warn("could not record test delivery", "err", err)

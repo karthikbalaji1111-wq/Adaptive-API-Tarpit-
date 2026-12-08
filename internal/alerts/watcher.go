@@ -39,6 +39,7 @@ type Webhook struct {
 	Events   []string
 	MinScore float64
 	Secret   []byte
+	Format   string // FormatJSON or FormatSlack; empty means JSON
 }
 
 // Wants reports whether the webhook subscribed to an event type.
@@ -264,7 +265,7 @@ func (w *Watcher) webhook(ctx context.Context, h Webhook, found []candidate) err
 func (w *Watcher) Deliver(ctx context.Context, h Webhook, event string, data any) Delivery {
 	msg := Message{ID: NewID(), Type: event, Tenant: h.TenantID, At: time.Now().UTC(), Data: data}
 	d := Delivery{WebhookID: h.ID, TenantID: h.TenantID, EventID: msg.ID, EventType: event, At: msg.At}
-	d.Result = w.cfg.Sender.Send(ctx, h.URL, h.Secret, msg)
+	d.Result = w.cfg.Sender.Send(ctx, h, msg)
 	outcome := "ok"
 	if !d.OK() {
 		outcome = "failed"

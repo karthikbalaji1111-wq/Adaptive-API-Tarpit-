@@ -31,12 +31,13 @@ type WebhookInfo struct {
 	URL       string    `json:"url"`
 	Events    []string  `json:"events"`
 	MinScore  float32   `json:"min_score"`
+	Format    string    `json:"format"`
 	Disabled  bool      `json:"disabled"`
 	CreatedBy string    `json:"created_by"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-const webhookColumns = `id::text, tenant_id, url, events, min_score, disabled, created_by, created_at`
+const webhookColumns = `id::text, tenant_id, url, events, min_score, format, disabled, created_by, created_at`
 
 // WebhookInput is what can be set on a webhook. Nil fields keep their
 // current value on update.
@@ -44,7 +45,27 @@ type WebhookInput struct {
 	URL      *string   `json:"url"`
 	Events   *[]string `json:"events"`
 	MinScore *float32  `json:"min_score"`
+	Format   *string   `json:"format"`
 	Disabled *bool     `json:"disabled"`
+}
+
+// apply copies the fields that are set onto w.
+func (in WebhookInput) apply(w *WebhookInfo) {
+	if in.URL != nil {
+		w.URL = *in.URL
+	}
+	if in.Events != nil {
+		w.Events = *in.Events
+	}
+	if in.MinScore != nil {
+		w.MinScore = *in.MinScore
+	}
+	if in.Format != nil {
+		w.Format = *in.Format
+	}
+	if in.Disabled != nil {
+		w.Disabled = *in.Disabled
+	}
 }
 
 // WebhookRules says what the store accepts.
@@ -67,6 +88,12 @@ func (r WebhookRules) check(w *WebhookInfo) error {
 	}
 	slices.Sort(w.Events)
 	w.Events = slices.Compact(w.Events)
+	if w.Format == "" {
+		w.Format = alerts.FormatJSON
+	}
+	if !alerts.ValidFormat(w.Format) {
+		return invalid(fmt.Errorf("format must be one of %v", alerts.Formats))
+	}
 	if w.MinScore < 0 || w.MinScore > 100 {
 		return invalid(errors.New("min_score must be between 0 and 100"))
 	}
@@ -76,19 +103,8 @@ func (r WebhookRules) check(w *WebhookInfo) error {
 // CreateWebhook adds a webhook and returns its secret. This is the only
 // time the secret is shown.
 func (db *DB) CreateWebhook(ctx context.Context, tenantID string, in WebhookInput, rules WebhookRules, actor string) (string, WebhookInfo, error) {
-	w := WebhookInfo{TenantID: tenantID, MinScore: alerts.DefaultMinScore, Events: alerts.EventTypes}
-	if in.URL != nil {
-		w.URL = *in.URL
-	}
-	if in.Events != nil {
-		w.Events = *in.Events
-	}
-	if in.MinScore != nil {
-		w.MinScore = *in.MinScore
-	}
-	if in.Disabled != nil {
-		w.Disabled = *in.Disabled
-	}
+	w := WebhookInfo{TenantID: tenantID, MinScore: alerts.DefaultMinScore, Events: alerts.EventTypes, Format: alerts.FormatJSON}
+	in.apply(&w)
 	if err := rules.check(&w); err != nil {
 		return "", WebhookInfo{}, err
 	}
@@ -109,14 +125,14 @@ func (db *DB) CreateWebhook(ctx context.Context, tenantID string, in WebhookInpu
 		if n >= maxWebhooks {
 			return invalid(fmt.Errorf("a tenant can have at most %d webhooks", maxWebhooks))
 		}
-		err := tx.QueryRow(ctx, `INSERT INTO webhooks (tenant_id, url, events, min_score, secret, disabled, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+webhookColumns,
-			tenantID, w.URL, w.Events, w.MinScore, secret, w.Disabled, actor).
-			Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &w.MinScore, &w.Disabled, &w.CreatedBy, &w.CreatedAt)
+		err := tx.QueryRow(ctx, `INSERT INTO webhooks (tenant_id, url, events, min_score, format, secret, disabled, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+webhookColumns,
+			tenantID, w.URL, w.Events, w.MinScore, w.Format, secret, w.Disabled, actor).
+			Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &w.MinScore, &w.Format, &w.Disabled, &w.CreatedBy, &w.CreatedAt)
 		if err != nil {
 			return err
 		}
-		return audit(ctx, tx, tenantID, actor, "webhook.create", w.ID, map[string]any{"url": w.URL, "events": w.Events, "min_score": w.MinScore})
+		return audit(ctx, tx, tenantID, actor, "webhook.create", w.ID, map[string]any{"url": w.URL, "events": w.Events, "min_score": w.MinScore, "format": w.Format})
 	})
 	if err != nil {
 		return "", WebhookInfo{}, wrapStoreErr("create webhook", err)
@@ -142,8 +158,8 @@ func (db *DB) Webhook(ctx context.Context, tenantID, id string) (alerts.Webhook,
 	var w alerts.Webhook
 	var secret string
 	var score float32
-	err := db.pool.QueryRow(ctx, `SELECT id::text, tenant_id, url, events, min_score, secret FROM webhooks
-		WHERE id::text = $1 AND tenant_id = $2`, id, tenantID).Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &score, &secret)
+	err := db.pool.QueryRow(ctx, `SELECT id::text, tenant_id, url, events, min_score, format, secret FROM webhooks
+		WHERE id::text = $1 AND tenant_id = $2`, id, tenantID).Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &score, &w.Format, &secret)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return w, ErrNotFound
 	}
@@ -160,34 +176,23 @@ func (db *DB) UpdateWebhook(ctx context.Context, tenantID, id string, in Webhook
 	var w WebhookInfo
 	err := pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT `+webhookColumns+` FROM webhooks WHERE id::text = $1 AND tenant_id = $2 FOR UPDATE`, id, tenantID).
-			Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &w.MinScore, &w.Disabled, &w.CreatedBy, &w.CreatedAt)
+			Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &w.MinScore, &w.Format, &w.Disabled, &w.CreatedBy, &w.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if in.URL != nil {
-			w.URL = *in.URL
-		}
-		if in.Events != nil {
-			w.Events = *in.Events
-		}
-		if in.MinScore != nil {
-			w.MinScore = *in.MinScore
-		}
-		if in.Disabled != nil {
-			w.Disabled = *in.Disabled
-		}
+		in.apply(&w)
 		if err := rules.check(&w); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE webhooks SET url = $3, events = $4, min_score = $5, disabled = $6
-			WHERE id::text = $1 AND tenant_id = $2`, id, tenantID, w.URL, w.Events, w.MinScore, w.Disabled); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE webhooks SET url = $3, events = $4, min_score = $5, format = $6, disabled = $7
+			WHERE id::text = $1 AND tenant_id = $2`, id, tenantID, w.URL, w.Events, w.MinScore, w.Format, w.Disabled); err != nil {
 			return err
 		}
 		return audit(ctx, tx, tenantID, actor, "webhook.update", id, map[string]any{
-			"url": w.URL, "events": w.Events, "min_score": w.MinScore, "disabled": w.Disabled})
+			"url": w.URL, "events": w.Events, "min_score": w.MinScore, "format": w.Format, "disabled": w.Disabled})
 	})
 	if err != nil {
 		return WebhookInfo{}, wrapStoreErr("update webhook", err)
@@ -271,7 +276,7 @@ func (db *DB) WebhookDeliveries(ctx context.Context, tenantID, id string, limit 
 // ActiveWebhooks returns every webhook that is switched on, on tenants
 // that are switched on.
 func (db *DB) ActiveWebhooks(ctx context.Context) ([]alerts.Webhook, error) {
-	rows, err := db.pool.Query(ctx, `SELECT w.id::text, w.tenant_id, w.url, w.events, w.min_score, w.secret
+	rows, err := db.pool.Query(ctx, `SELECT w.id::text, w.tenant_id, w.url, w.events, w.min_score, w.format, w.secret
 		FROM webhooks w JOIN tenants t ON t.id = w.tenant_id
 		WHERE NOT w.disabled AND NOT t.disabled ORDER BY w.tenant_id, w.created_at`)
 	if err != nil {
@@ -281,7 +286,7 @@ func (db *DB) ActiveWebhooks(ctx context.Context) ([]alerts.Webhook, error) {
 		var w alerts.Webhook
 		var score float32
 		var secret string
-		err := r.Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &score, &secret)
+		err := r.Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &score, &w.Format, &secret)
 		w.MinScore = float64(score)
 		w.Secret = []byte(secret)
 		return w, err

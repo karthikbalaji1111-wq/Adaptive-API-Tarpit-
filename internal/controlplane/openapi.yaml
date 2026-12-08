@@ -648,6 +648,7 @@ components:
         url: { type: string, format: uri, description: "Must use HTTPS." }
         events: { type: array, items: { type: string, enum: [client.flagged, chain.detected] }, minItems: 1 }
         min_score: { type: number, minimum: 0, maximum: 100, default: 80 }
+        format: { type: string, enum: [json, slack], default: json, description: "slack sends one line of text, for chat tools." }
         disabled: { type: boolean }
     Webhook:
       type: object
@@ -657,6 +658,7 @@ components:
         url: { type: string }
         events: { type: array, items: { type: string } }
         min_score: { type: number }
+        format: { type: string, enum: [json, slack] }
         disabled: { type: boolean }
         created_by: { type: string }
         created_at: { type: string, format: date-time }

@@ -39,13 +39,24 @@ func TestWebhookLifecycle(t *testing.T) {
 		t.Fatalf("update: %+v %v", up, err)
 	}
 
+	if w.Format != alerts.FormatJSON {
+		t.Errorf("default format: %q", w.Format)
+	}
+	slack, err := db.UpdateWebhook(ctx, "shop", w.ID, WebhookInput{Format: ptr(alerts.FormatSlack)}, rules, "ana")
+	if err != nil || slack.Format != alerts.FormatSlack {
+		t.Fatalf("format: %+v %v", slack, err)
+	}
+	if full, _ := db.Webhook(ctx, "shop", w.ID); full.Format != alerts.FormatSlack {
+		t.Errorf("format not read back: %q", full.Format)
+	}
+
 	newSecret, err := db.RotateWebhookSecret(ctx, "shop", w.ID, "ana")
 	if err != nil || newSecret == secret {
 		t.Fatalf("rotate: %v", err)
 	}
 
 	hooks, err := db.ActiveWebhooks(ctx)
-	if err != nil || len(hooks) != 1 || string(hooks[0].Secret) != newSecret || hooks[0].MinScore != 90 {
+	if err != nil || len(hooks) != 1 || string(hooks[0].Secret) != newSecret || hooks[0].MinScore != 90 || hooks[0].Format != alerts.FormatSlack {
 		t.Fatalf("active: %+v %v", hooks, err)
 	}
 	if _, err := db.UpdateWebhook(ctx, "shop", w.ID, WebhookInput{Disabled: ptr(true)}, rules, "ana"); err != nil {
@@ -85,6 +96,7 @@ func TestWebhookValidation(t *testing.T) {
 		{URL: ptr("https://hooks.example.com"), Events: &[]string{}},
 		{URL: ptr("https://hooks.example.com"), Events: &[]string{"client.everything"}},
 		{URL: ptr("https://hooks.example.com"), MinScore: ptr[float32](101)},
+		{URL: ptr("https://hooks.example.com"), Format: ptr("xml")},
 	}
 	for _, in := range bad {
 		var inv *InvalidError
