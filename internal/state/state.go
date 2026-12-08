@@ -29,11 +29,19 @@ type Observation struct {
 	// Canary is the first of the ids passed to Hit that is a canary the
 	// proxies handed out in fake data. Empty when none is.
 	Canary string
+
+	// Tripped is a canary this client asked for on an earlier request,
+	// within TrippedFor. A crawler that follows one canary stays marked,
+	// so rules keep catching it before the scorer has caught up.
+	Tripped string
 }
 
 // firstSeenTTL is how long a client's first sighting is remembered. A
 // client that goes quiet for longer starts over.
 const firstSeenTTL = 30 * time.Minute
+
+// TrippedFor is how long a client stays marked after asking for a canary.
+const TrippedFor = time.Hour
 
 // Store records requests and reports what is known about each client.
 type Store interface {
@@ -41,7 +49,8 @@ type Store interface {
 	// rate and risk score, in a single round trip. When addrKey is not
 	// empty the request is also counted for that address, and IPRate is
 	// filled in. Any canaries given are ids from the request that might be
-	// canaries; Canary names the first that is.
+	// canaries; Canary names the first that is, and the client is then
+	// marked as Tripped on its requests for the next TrippedFor.
 	Hit(ctx context.Context, clientID, addrKey string, now time.Time, canaries ...string) (Observation, error)
 
 	// SetScores saves risk scores from the scoring service. Scores expire

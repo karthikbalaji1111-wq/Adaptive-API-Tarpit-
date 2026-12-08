@@ -226,15 +226,19 @@ func canaryContract(t *testing.T, s Store, mark func(token string)) {
 	mark("123456789")
 
 	obs, err := s.Hit(ctx, "c", "", now, "987654321", "123456789")
-	if err != nil || obs.Canary != "123456789" || obs.Rate != 1 {
+	if err != nil || obs.Canary != "123456789" || obs.Tripped != "" || obs.Rate != 1 {
 		t.Fatalf("canary request: %+v, %v", obs, err)
 	}
+	// The client stays marked on its later requests, canary or not.
 	obs, err = s.Hit(ctx, "c", "acme:192.0.2.1", now, "555555555")
-	if err != nil || obs.Canary != "" || obs.Rate != 2 || obs.IPRate != 1 {
+	if err != nil || obs.Canary != "" || obs.Tripped != "123456789" || obs.Rate != 2 || obs.IPRate != 1 {
 		t.Fatalf("plain request: %+v, %v", obs, err)
 	}
-	if obs, _ := s.Hit(ctx, "c", "", now); obs.Canary != "" {
+	if obs, _ := s.Hit(ctx, "c", "", now); obs.Canary != "" || obs.Tripped != "123456789" {
 		t.Fatalf("no ids given: %+v", obs)
+	}
+	if obs, _ := s.Hit(ctx, "other", "", now); obs.Tripped != "" {
+		t.Fatalf("another client was marked: %+v", obs)
 	}
 }
 
@@ -243,6 +247,15 @@ func TestMemoryCanaries(t *testing.T) {
 	m := NewMemory()
 	m.CheckCanaries(func(tok string) bool { return known[tok] })
 	canaryContract(t, m, func(tok string) { known[tok] = true })
+	// The mark runs out, and Sweep forgets it.
+	later := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).Add(TrippedFor + time.Second)
+	if obs, _ := m.Hit(context.Background(), "c", "", later); obs.Tripped != "" {
+		t.Fatalf("mark outlived TrippedFor: %+v", obs)
+	}
+	m.Sweep(later)
+	if n := len(m.shard("c").tripped); n != 0 {
+		t.Fatalf("Sweep kept %d marks", n)
+	}
 	if obs, _ := NewMemory().Hit(context.Background(), "c", "", time.Now(), "123456789"); obs.Canary != "" {
 		t.Fatal("a store without a canary check reported one")
 	}
@@ -260,6 +273,12 @@ func TestRedisCanaries(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	// The mark sits beside the client's counters, so in Redis Cluster the
+	// hit script can read it, and it runs out on its own.
+	ttl := mr.TTL("test:rate:{c}:tripped")
+	if ttl <= 0 || ttl > TrippedFor {
+		t.Fatalf("mark TTL = %v", ttl)
+	}
 }
 
 func TestRedisAddressHitLoadsScript(t *testing.T) {

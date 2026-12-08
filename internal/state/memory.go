@@ -28,6 +28,12 @@ type memoryShard struct {
 	clients map[string]*counter
 	scores  map[string]score
 	claims  map[string]time.Time // key -> when the claim runs out
+	tripped map[string]trip      // client -> the canary it followed
+}
+
+type trip struct {
+	canary string
+	until  time.Time
 }
 
 type score struct {
@@ -49,6 +55,7 @@ func NewMemory() *Memory {
 		m.shards[i].clients = make(map[string]*counter)
 		m.shards[i].scores = make(map[string]score)
 		m.shards[i].claims = make(map[string]time.Time)
+		m.shards[i].tripped = make(map[string]trip)
 	}
 	return m
 }
@@ -64,13 +71,6 @@ func (m *Memory) Hit(_ context.Context, clientID, addrKey string, now time.Time,
 		obs.IPRate = slidingRate(prev, curr, now)
 	}
 
-	s := m.shard(clientID)
-	s.mu.Lock()
-	sc := s.scores[clientID]
-	s.mu.Unlock()
-	if now.Before(sc.expires) {
-		obs.RiskScore = sc.value
-	}
 	if m.isCanary != nil {
 		for _, c := range canaries {
 			if m.isCanary(c) {
@@ -78,6 +78,20 @@ func (m *Memory) Hit(_ context.Context, clientID, addrKey string, now time.Time,
 				break
 			}
 		}
+	}
+
+	s := m.shard(clientID)
+	s.mu.Lock()
+	sc := s.scores[clientID]
+	if t, ok := s.tripped[clientID]; ok && now.Before(t.until) {
+		obs.Tripped = t.canary
+	}
+	if obs.Canary != "" {
+		s.tripped[clientID] = trip{canary: obs.Canary, until: now.Add(TrippedFor)}
+	}
+	s.mu.Unlock()
+	if now.Before(sc.expires) {
+		obs.RiskScore = sc.value
 	}
 	return obs, nil
 }
@@ -151,6 +165,11 @@ func (m *Memory) Sweep(now time.Time) {
 		for key, until := range s.claims {
 			if !now.Before(until) {
 				delete(s.claims, key)
+			}
+		}
+		for id, t := range s.tripped {
+			if !now.Before(t.until) {
+				delete(s.tripped, id)
 			}
 		}
 		s.mu.Unlock()
