@@ -1,7 +1,7 @@
 # One Dockerfile builds every service. Pick which with --build-arg SERVICE.
 
 # The dashboard is a static app compiled into the control plane binary.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
