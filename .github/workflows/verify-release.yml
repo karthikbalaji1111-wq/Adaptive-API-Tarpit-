@@ -1,0 +1,50 @@
+name: verify-release
+
+# Installs a published release from GHCR into a fresh cluster and sends
+# traffic through it, exactly as a user would get it. The release workflow
+# calls this after publishing; it can also be run by hand for any version.
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published version to check, such as 0.1.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sigstore/cosign-installer@v4.1.4
+      # Refuse to go on unless every image was signed by this repository's
+      # release workflow.
+      - name: Check the image signatures
+        env:
+          VERSION: ${{ inputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          for svc in tarpit-proxy tarpit-control tarpit-scorer; do
+            cosign verify "ghcr.io/karthikbalaji1111-wq/${svc}:${VERSION}" \
+              --certificate-identity-regexp "^https://github.com/${REPO}/.github/workflows/release.yml@" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+            echo "${svc}:${VERSION} is signed by the release workflow"
+          done
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.22.1
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: tarpit
+      - name: Install the published chart and send traffic through it
+        env:
+          RELEASE: ${{ inputs.version }}
+        run: ./scripts/kind-e2e.sh

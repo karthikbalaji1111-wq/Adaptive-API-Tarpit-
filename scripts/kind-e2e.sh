@@ -7,12 +7,18 @@
 # Needs docker, kind, kubectl and helm. Uses the current kind cluster named
 # by CLUSTER (default tarpit), creating it if it does not exist.
 #
+# By default it builds the images and installs the chart from this checkout.
+# With RELEASE set to a published version, such as 0.1.0, it installs that
+# chart and its images from GHCR instead, to prove a release installs.
+#
 # Run it with: make kind-e2e
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 CLUSTER=${CLUSTER:-tarpit}
 NS=tarpit
+RELEASE=${RELEASE:-}
+REGISTRY=ghcr.io/karthikbalaji1111-wq
 ADMIN_TOKEN=kind-admin-token-0123456789-0123456789
 pids=()
 
@@ -36,8 +42,18 @@ if ! kind get clusters | grep -qx "$CLUSTER"; then
 fi
 kubectl config use-context "kind-$CLUSTER" >/dev/null
 
+# The demo API is never published, so it is always built here.
+services=(demo-api)
+chart=(deploy/helm/tarpit)
+if [ -n "$RELEASE" ]; then
+	chart=("oci://$REGISTRY/charts/tarpit" --version "$RELEASE"
+		--set image.registry="$REGISTRY" --set image.tag="$RELEASE" --set image.pullPolicy=IfNotPresent)
+else
+	services+=(tarpit-proxy tarpit-control tarpit-scorer)
+fi
+
 step "Building images and loading them into the cluster"
-for svc in tarpit-proxy tarpit-control tarpit-scorer demo-api; do
+for svc in "${services[@]}"; do
 	name=$svc
 	[ "$svc" = demo-api ] && name=tarpit-demo-api
 	docker build -q --build-arg SERVICE="$svc" -t "local/$name:ci" . >/dev/null
@@ -55,7 +71,7 @@ step "Installing the chart"
 # The same namespace rules production uses: restricted pods only.
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted --overwrite >/dev/null
-helm upgrade --install tarpit deploy/helm/tarpit -n "$NS" -f deploy/kind/values.yaml \
+helm upgrade --install tarpit "${chart[@]}" -n "$NS" -f deploy/kind/values.yaml \
 	--wait --timeout 10m || fail "helm install did not finish"
 kubectl -n "$NS" get pods
 echo "every pod is ready under the restricted Pod Security Standard"
@@ -84,6 +100,12 @@ on_config() { [ "$(curl -s localhost:19090/metrics | awk '$1 == "tarpit_config_v
 for _ in $(seq 1 30); do on_config && break; sleep 1; done
 on_config || fail "proxy never reached configuration $want"
 echo "proxies are on configuration $want"
+if [ -n "$RELEASE" ]; then
+	metrics=$(curl -s localhost:19090/metrics)
+	grep -q "^tarpit_build_info{.*version=\"v$RELEASE\"" <<<"$metrics" ||
+		fail "the proxy does not report version v$RELEASE"
+	echo "the proxy reports version v$RELEASE"
+fi
 
 step "Sending traffic through the proxy Service"
 browser=(-H "User-Agent: Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0" -H "Accept: application/json" -H "Accept-Language: en-US")

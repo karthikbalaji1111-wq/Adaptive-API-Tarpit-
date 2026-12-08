@@ -126,3 +126,9 @@ jobs:
                 cosign verify ghcr.io/${{ github.repository_owner }}/tarpit-proxy:${{ needs.check.outputs.version }} \
                   --certificate-identity-regexp 'https://github.com/${{ github.repository }}/' \
                   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+  verify:
+    needs: [check, release]
+    uses: ./.github/workflows/verify-release.yml
+    with:
+      version: ${{ needs.check.outputs.version }}

@@ -46,6 +46,13 @@ you trust an image:
 Each service also reports its release in the tarpit_build_info metric, so
 a half finished rollout shows up as two versions side by side.
 
+Once everything is published, the release workflow proves it the way a
+user would meet it. It checks that every image carries a signature from
+the release workflow, installs the chart from GHCR into a fresh kind
+cluster with the published images, and sends traffic through it. The
+same check can be run for any version from the verify-release workflow,
+or locally with RELEASE=0.1.0 make kind-e2e.
+
 To cut a release, bump version and appVersion in Chart.yaml together,
 merge that, then tag the commit.
 
