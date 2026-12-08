@@ -145,6 +145,8 @@ export interface Overview {
   series: Point[];
   top_rules: { rule: string; action: string; count: number }[];
   monitored_rules: { rule: string; requests: number; clients: number }[];
+  // Requests for records that exist only in fake data.
+  canary_hits: number;
   latency_p50_ms: number;
   latency_p95_ms: number;
   latency_p99_ms: number;

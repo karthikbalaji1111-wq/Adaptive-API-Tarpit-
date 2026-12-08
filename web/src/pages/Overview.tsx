@@ -39,6 +39,11 @@ export function Overview() {
             <Tile label="Clients" value={count(d.clients)} sub="distinct fingerprints" />
             <Tile label="Not simply allowed" value={percent(stopped, d.requests)} sub={`${count(stopped)} requests`} />
             <Tile
+              label="Canary hits"
+              value={count(d.canary_hits)}
+              sub={d.canary_hits > 0 ? <Link to={`/t/${tenant}/clients`}>crawlers following fake data</Link> : "no fake records followed"}
+            />
+            <Tile
               label="Added latency, p95"
               value={ms(d.latency_p95_ms)}
               sub={`p50 ${ms(d.latency_p50_ms)}, p99 ${ms(d.latency_p99_ms)}`}
