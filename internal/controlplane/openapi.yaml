@@ -693,6 +693,14 @@ components:
         created_by: { type: string }
         created_at: { type: string, format: date-time }
         old_secret_until: { type: string, format: date-time, description: "When a replaced secret stops signing, while one still does." }
+        last_delivery:
+          type: object
+          description: The latest delivery, given when listing webhooks.
+          properties:
+            at: { type: string, format: date-time }
+            ok: { type: boolean }
+            status: { type: integer }
+            error: { type: string }
     Delivery:
       type: object
       properties:

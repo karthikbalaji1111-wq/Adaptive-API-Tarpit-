@@ -38,6 +38,16 @@ type WebhookInfo struct {
 	// OldSecretUntil is when a replaced secret stops signing deliveries,
 	// if one still does.
 	OldSecretUntil *time.Time `json:"old_secret_until,omitempty"`
+	// LastDelivery is the latest delivery, filled in only when listing.
+	LastDelivery *LastDelivery `json:"last_delivery,omitempty" db:"-"`
+}
+
+// LastDelivery says how a webhook's latest delivery went.
+type LastDelivery struct {
+	At     time.Time `json:"at"`
+	OK     bool      `json:"ok"`
+	Status int32     `json:"status"`
+	Error  string    `json:"error,omitempty"`
 }
 
 const webhookColumns = `id::text, tenant_id, url, events, min_score, format, disabled, created_by, created_at,
@@ -161,6 +171,31 @@ func (db *DB) Webhooks(ctx context.Context, tenantID string) ([]WebhookInfo, err
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[WebhookInfo])
 	if err != nil {
 		return nil, fmt.Errorf("list webhooks: %w", err)
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	// The latest delivery of each, one index lookup per webhook.
+	rows, err = db.pool.Query(ctx, `SELECT DISTINCT ON (d.webhook_id) d.webhook_id::text, d.at, d.status, d.error
+		FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id
+		WHERE w.tenant_id = $1 ORDER BY d.webhook_id, d.id DESC`, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list webhooks: %w", err)
+	}
+	last := map[string]*LastDelivery{}
+	var id string
+	var d LastDelivery
+	_, err = pgx.ForEachRow(rows, []any{&id, &d.At, &d.Status, &d.Error}, func() error {
+		ld := d
+		ld.OK = d.Error == "" && d.Status >= 200 && d.Status < 300
+		last[id] = &ld
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list webhooks: %w", err)
+	}
+	for i := range out {
+		out[i].LastDelivery = last[out[i].ID]
 	}
 	return out, nil
 }

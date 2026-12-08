@@ -38,6 +38,11 @@ func TestWebhookAPI(t *testing.T) {
 	}
 	admin.do("POST", "/v1/tenants/shop/webhooks", map[string]any{"url": rcv.URL, "events": []string{"chain.detected"}}, http.StatusCreated, &created)
 	path := "/v1/tenants/shop/webhooks/" + created.Webhook.ID
+	var fresh []WebhookInfo
+	admin.do("GET", "/v1/tenants/shop/webhooks", nil, http.StatusOK, &fresh)
+	if len(fresh) != 1 || fresh[0].LastDelivery != nil {
+		t.Fatalf("a new webhook has a last delivery: %+v", fresh)
+	}
 	admin.do("POST", path+"/test", nil, http.StatusServiceUnavailable, nil)
 
 	e.api.cfg.AlertSender = alerts.NewSender(alerts.SenderConfig{AllowPrivate: true, Attempts: 1})
@@ -97,6 +102,9 @@ func TestWebhookAPI(t *testing.T) {
 	admin.do("GET", "/v1/tenants/shop/webhooks", nil, http.StatusOK, &list)
 	if len(list) != 1 || list[0].ID != created.Webhook.ID {
 		t.Fatalf("list = %+v", list)
+	}
+	if ld := list[0].LastDelivery; ld == nil || !ld.OK || ld.Status != http.StatusOK || time.Since(ld.At) > time.Minute {
+		t.Fatalf("last delivery = %+v", ld)
 	}
 	admin.do("DELETE", path, nil, http.StatusNoContent, nil)
 	admin.do("DELETE", path, nil, http.StatusNotFound, nil)
