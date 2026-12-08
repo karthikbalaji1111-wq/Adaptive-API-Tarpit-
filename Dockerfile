@@ -9,7 +9,7 @@ COPY web/ ./
 RUN npm run build
 
 # Go cross-compiles, so multi-arch images build at native speed.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
