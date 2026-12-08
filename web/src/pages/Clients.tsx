@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { ACTIONS, ActionPill, RiskBar, ScoreLine } from "../components/charts";
 import { Empty, ErrorBanner, Loading, PageHead, Segmented, Tile, WINDOWS, type WindowValue } from "../components/ui";
 import { api, type CanaryHit, type Chain, type Cohort } from "../lib/api";
-import { addresses, ago, bytes, clock, count, dateTime, ms, percent } from "../lib/format";
+import { addresses, ago, bytes, canaryIn, clock, count, dateTime, ms, percent } from "../lib/format";
 import { useLoad } from "../lib/hooks";
 
 // Clients lists the riskiest and busiest clients.
@@ -165,7 +165,14 @@ function CanaryHits({ tenant, hits }: { tenant: string; hits: CanaryHit[] }) {
                 </Link>
                 <div className="muted">{h.ip}</div>
               </td>
-              <td className="mono">{h.path}</td>
+              <td className="mono">
+                {h.path}
+                {canaryIn(h.path) && (
+                  <div>
+                    <Link to={`/t/${tenant}/canaries?token=${encodeURIComponent(canaryIn(h.path))}`}>Who was it served to?</Link>
+                  </div>
+                )}
+              </td>
               <td>
                 <ActionPill action={h.action} />
               </td>

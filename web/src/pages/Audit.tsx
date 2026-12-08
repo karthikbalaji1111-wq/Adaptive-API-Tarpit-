@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
 
 import { Empty, ErrorBanner, Loading, PageHead } from "../components/ui";
 import { api, type AuditEntry, type Sighting } from "../lib/api";
@@ -79,25 +79,42 @@ export function AuditLog() {
 }
 
 // CanaryLookup answers: this fake value turned up somewhere, who took it?
+// A link can carry the id as ?token=, and then it is looked up at once.
 export function CanaryLookup() {
   const { tenant = "" } = useParams();
-  const [token, setToken] = useState("");
+  const [params] = useSearchParams();
+  const linked = params.get("token") ?? "";
+  const [token, setToken] = useState(linked);
   const [found, setFound] = useState<Sighting>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(undefined);
-    setFound(undefined);
-    try {
-      setFound(await api.canary(tenant, token.trim()));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
+  const lookup = useCallback(
+    async (id: string) => {
+      setBusy(true);
+      setError(undefined);
+      setFound(undefined);
+      try {
+        setFound(await api.canary(tenant, id.trim()));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [tenant],
+  );
+
+  useEffect(() => {
+    if (linked) {
+      setToken(linked);
+      void lookup(linked);
     }
+  }, [linked, lookup]);
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    void lookup(token);
   }
 
   return (
