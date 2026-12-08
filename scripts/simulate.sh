@@ -88,6 +88,18 @@ jq -e '
 ' "$OUT/report.json" >/dev/null || { echo "FAIL: people were harmed, bots got real data, or the botnet went unseen" >&2; exit 1; }
 echo "people came through untouched, scrapers and disguised bots were fed fake data, and the botnet was spotted"
 
+# Headless crawlers click through the fake list pages they are served, so
+# some of them ask for a canary record by id. The proxies must notice.
+if [ "$(jq '.kinds.headless.requests // 0' "$OUT/report.json")" -gt 0 ]; then
+	hits=0
+	for port in 9090 9092; do
+		n=$(curl -s "localhost:$port/metrics" | awk '/^tarpit_canary_hits_total/ {s += $2} END {print s + 0}')
+		hits=$((hits + ${n%.*}))
+	done
+	[ "$hits" -ge 1 ] || { echo "FAIL: no request for a canary record was caught" >&2; exit 1; }
+	echo "the proxies caught $hits requests for canary records"
+fi
+
 # The botnet's addresses should show up together as one linked crawl in
 # the dashboard, not only one by one.
 if [ "$(jq '.kinds.botnet.addresses' "$OUT/report.json")" -gt 0 ]; then

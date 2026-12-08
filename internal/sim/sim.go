@@ -403,7 +403,8 @@ func (a *agent) swarm(ctx context.Context, ids []int64, size int) {
 
 // click acts like a headless browser driven page by page: it opens a list
 // page, then each product on it in a random order, with the list page as
-// Referer, the way a script clicking through links would.
+// Referer, the way a script clicking through links would. When the list
+// was fake, so are some of the links, canary included.
 func (a *agent) click(ctx context.Context, ids []int64) {
 	const perPage = 20
 	pages := (len(ids) + perPage - 1) / perPage
@@ -414,8 +415,12 @@ func (a *agent) click(ctx context.Context, ids []int64) {
 				return
 			}
 			list := fmt.Sprintf("/api/products?page=%d", p+1)
-			a.get(ctx, list, "")
-			onPage := ids[p*perPage : min((p+1)*perPage, len(ids))]
+			// Follow the links the page actually shows, as a script
+			// clicking through it would, fake records included.
+			onPage := listedIDs(a.get(ctx, list, ""))
+			if len(onPage) == 0 {
+				onPage = ids[p*perPage : min((p+1)*perPage, len(ids))]
+			}
 			for _, j := range a.rng.Perm(len(onPage)) {
 				if ctx.Err() != nil {
 					return
@@ -466,27 +471,49 @@ func (a *agent) fetchForModel(ctx context.Context, ids []int64) {
 	}
 }
 
-func (a *agent) get(ctx context.Context, path, referer string) {
+// get fetches path, records how it went and returns the body of a 200
+// answer, or nil.
+func (a *agent) get(ctx context.Context, path, referer string) []byte {
 	start := time.Now()
 	resp, err := a.do(ctx, http.MethodGet, path, nil, referer)
 	if err != nil {
 		if ctx.Err() == nil {
 			a.rep.record(a.kind, outcome{ip: a.ip, failed: true, latency: time.Since(start)})
 		}
-		return
+		return nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	_ = resp.Body.Close()
 	if err != nil && ctx.Err() != nil {
 		// The run ended mid answer; a tarpit that outlasted the run.
 		a.rep.record(a.kind, outcome{ip: a.ip, status: resp.StatusCode, latency: time.Since(start), cutOff: true})
-		return
+		return nil
 	}
 	o := outcome{ip: a.ip, status: resp.StatusCode, latency: time.Since(start)}
-	if resp.StatusCode == http.StatusOK {
-		o.records, o.fake, o.canaries = a.check(path, body)
+	if resp.StatusCode != http.StatusOK {
+		a.rep.record(a.kind, o)
+		return nil
 	}
+	o.records, o.fake, o.canaries = a.check(path, body)
 	a.rep.record(a.kind, o)
+	return body
+}
+
+// listedIDs reads the product ids from a list page, in order.
+func listedIDs(body []byte) []int64 {
+	var list struct {
+		Items []struct {
+			ID int64 `json:"id"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(body, &list) != nil {
+		return nil
+	}
+	ids := make([]int64, 0, len(list.Items))
+	for _, it := range list.Items {
+		ids = append(ids, it.ID)
+	}
+	return ids
 }
 
 // check compares returned records with the real catalog. A record with
