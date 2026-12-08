@@ -21,6 +21,14 @@ static_resources:
                     - name: api
                       domains: ["*"]
                       routes:
+                        # Session challenges are answered by the tarpit
+                        # itself, without asking it first.
+                        - match: { prefix: "/.well-known/tarpit/" }
+                          route: { cluster: tarpit_proxy }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
                         - match: { prefix: "/" }
                           route: { cluster: api }
                 http_filters:
@@ -64,6 +72,14 @@ static_resources:
           - lb_endpoints:
               - endpoint: { address: { socket_address: { address: proxy-a, port_value: 8083 } } }
               - endpoint: { address: { socket_address: { address: proxy-b, port_value: 8083 } } }
+    - name: tarpit_proxy
+      type: STRICT_DNS
+      load_assignment:
+        cluster_name: tarpit_proxy
+        endpoints:
+          - lb_endpoints:
+              - endpoint: { address: { socket_address: { address: proxy-a, port_value: 8080 } } }
+              - endpoint: { address: { socket_address: { address: proxy-b, port_value: 8080 } } }
 admin:
   address:
     socket_address: { address: 0.0.0.0, port_value: 9901 }

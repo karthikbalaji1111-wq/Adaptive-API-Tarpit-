@@ -38,6 +38,18 @@ in a header and set TARPIT_JA4_HEADER to that header's name. Otherwise
 the other signals all still work, and the browser consistency checks
 still use X-Forwarded-Proto to tell whether the client used HTTPS.
 
+## Sessions
+
+Gateways send the client's cookies along with everything else, so a
+session cookie names the client in auth mode just as it does in the
+proxy, across addresses. What a gateway cannot do is set a cookie on the
+answer. So behind a gateway the session check needs proof of work, and
+the gateway must send the paths under /.well-known/tarpit/ to the
+tarpit's proxy port, without asking the auth port first. Browsers earn
+their cookie there; see sessions.md. Without proof of work there is
+nowhere to get a cookie, and every client passes the check. The Envoy
+example below has the route.
+
 ## Trust
 
 The auth port believes the gateway's description of the request, so only
