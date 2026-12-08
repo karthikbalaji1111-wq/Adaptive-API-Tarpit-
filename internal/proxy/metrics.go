@@ -20,6 +20,7 @@ type Metrics struct {
 	upstreamErrors prometheus.Counter
 	tarpitOverflow prometheus.Counter
 	deceived       *prometheus.CounterVec
+	challenges     *prometheus.CounterVec
 	reg            prometheus.Registerer
 }
 
@@ -58,8 +59,13 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		Name:      "deceive_responses_total",
 		Help:      "Responses handled by the deceive action, by outcome.",
 	}, []string{"outcome"})
+	m.challenges = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "tarpit",
+		Name:      "session_challenges_total",
+		Help:      "Session challenges, by tenant and outcome: issued, solved, wrong or reused.",
+	}, []string{"tenant", "outcome"})
 	m.reg = reg
-	reg.MustRegister(m.requests, m.decisionTime, m.storeErrors, m.upstreamErrors, m.tarpitOverflow, m.deceived)
+	reg.MustRegister(m.requests, m.decisionTime, m.storeErrors, m.upstreamErrors, m.tarpitOverflow, m.deceived, m.challenges)
 	return m
 }
 

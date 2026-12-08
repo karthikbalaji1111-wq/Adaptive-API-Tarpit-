@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/pow"
 )
 
@@ -82,6 +84,13 @@ func TestSessionsMustBeEarnedWithProofOfWork(t *testing.T) {
 	// A challenge pays for one cookie only.
 	if rec := sp.call(http.MethodPost, ChallengePrefix+"session", solution(c.Challenge, nonce), nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("a reused challenge got %d", rec.Code)
+	}
+
+	m := sp.proxy.cfg.Metrics.challenges
+	for outcome, want := range map[string]float64{"issued": 1, "solved": 1, "reused": 1, "wrong": 4} {
+		if got := testutil.ToFloat64(m.WithLabelValues("default", outcome)); got != want {
+			t.Errorf("%s challenges = %v, want %v", outcome, got, want)
+		}
 	}
 
 	// With the cookie, the client passes after the grace period, and the

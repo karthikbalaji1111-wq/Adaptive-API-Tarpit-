@@ -114,6 +114,7 @@ func (p *Proxy) serveChallenge(w http.ResponseWriter, r *http.Request, tenant st
 		out := Challenge{Session: true}
 		if _, ok := p.sessionFrom(r, tenant, sc); !ok {
 			out = Challenge{Challenge: p.cfg.Sessions.newChallenge(tenant, sc.ProofOfWorkBits, p.cfg.Now()), Bits: sc.ProofOfWorkBits}
+			p.cfg.Metrics.challenges.WithLabelValues(tenant, "issued").Inc()
 		}
 		body, _ := json.Marshal(out)
 		w.Header().Set("Content-Type", "application/json")
@@ -140,6 +141,7 @@ func (p *Proxy) redeem(w http.ResponseWriter, r *http.Request, tenant string, sc
 	}
 	id, bits, ok := p.cfg.Sessions.checkChallenge(tenant, sol.Challenge, p.cfg.Now())
 	if !ok || sol.Nonce == "" || len(sol.Nonce) > maxNonceLen || pow.LeadingZeroBits(sol.Challenge, sol.Nonce) < bits {
+		p.cfg.Metrics.challenges.WithLabelValues(tenant, "wrong").Inc()
 		writeJSONError(w, http.StatusForbidden, "challenge not solved")
 		return
 	}
@@ -151,9 +153,11 @@ func (p *Proxy) redeem(w http.ResponseWriter, r *http.Request, tenant string, sc
 		first = true
 	}
 	if !first {
+		p.cfg.Metrics.challenges.WithLabelValues(tenant, "reused").Inc()
 		writeJSONError(w, http.StatusForbidden, "challenge already used")
 		return
 	}
+	p.cfg.Metrics.challenges.WithLabelValues(tenant, "solved").Inc()
 	p.setSessionCookie(w, tenant, sc, secure)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
