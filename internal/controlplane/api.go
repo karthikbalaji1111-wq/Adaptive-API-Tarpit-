@@ -93,6 +93,7 @@ type API struct {
 	log     *slog.Logger
 	limiter *windowLimiter
 	pings   *windowLimiter
+	queries *windowLimiter
 }
 
 // NewAPI checks the config and builds the API.
@@ -122,7 +123,7 @@ func NewAPI(cfg APIConfig) (*API, error) {
 		}
 	}
 	return &API{cfg: cfg, db: cfg.DB, log: cfg.Logger, limiter: newWindowLimiter(10, 15*time.Minute),
-		pings: newWindowLimiter(pingsPerMinute, time.Minute)}, nil
+		pings: newWindowLimiter(pingsPerMinute, time.Minute), queries: newWindowLimiter(analyticsPerMinute, time.Minute)}, nil
 }
 
 // Refresh reloads the bundle from Postgres and wakes any watching proxies.
@@ -199,12 +200,12 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /v1/tenants/{tenant}/audit", a.tenant(RoleAnalyst, a.auditLog))
 	mux.Handle("GET /v1/tenants/{tenant}/canaries/{token}", a.tenant(RoleAnalyst, a.lookupCanary))
 
-	mux.Handle("GET /v1/tenants/{tenant}/analytics/overview", a.tenant(RoleViewer, a.analyticsOverview))
-	mux.Handle("GET /v1/tenants/{tenant}/analytics/clients", a.tenant(RoleViewer, a.analyticsClients))
-	mux.Handle("GET /v1/tenants/{tenant}/analytics/clients/{client}", a.tenant(RoleViewer, a.analyticsClient))
-	mux.Handle("GET /v1/tenants/{tenant}/analytics/chains", a.tenant(RoleViewer, a.analyticsChains))
-	mux.Handle("GET /v1/tenants/{tenant}/analytics/cohorts", a.tenant(RoleViewer, a.analyticsCohorts))
-	mux.Handle("GET /v1/tenants/{tenant}/analytics/canaries", a.tenant(RoleViewer, a.analyticsCanaries))
+	mux.Handle("GET /v1/tenants/{tenant}/analytics/overview", a.tenant(RoleViewer, a.metered(a.analyticsOverview)))
+	mux.Handle("GET /v1/tenants/{tenant}/analytics/clients", a.tenant(RoleViewer, a.metered(a.analyticsClients)))
+	mux.Handle("GET /v1/tenants/{tenant}/analytics/clients/{client}", a.tenant(RoleViewer, a.metered(a.analyticsClient)))
+	mux.Handle("GET /v1/tenants/{tenant}/analytics/chains", a.tenant(RoleViewer, a.metered(a.analyticsChains)))
+	mux.Handle("GET /v1/tenants/{tenant}/analytics/cohorts", a.tenant(RoleViewer, a.metered(a.analyticsCohorts)))
+	mux.Handle("GET /v1/tenants/{tenant}/analytics/canaries", a.tenant(RoleViewer, a.metered(a.analyticsCanaries)))
 
 	mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")
@@ -333,6 +334,23 @@ func (a *API) authed(h func(http.ResponseWriter, *http.Request, *principal)) htt
 		}
 		h(w, r, p)
 	})
+}
+
+// analyticsPerMinute caps analytics calls per caller on each replica.
+// Each one is a ClickHouse query, so a runaway script should not be able
+// to load the cluster. The busiest dashboard page makes about 12 a minute.
+const analyticsPerMinute = 240
+
+// metered applies the analytics limit, counted per caller.
+func (a *API) metered(h func(http.ResponseWriter, *http.Request, *principal, string)) func(http.ResponseWriter, *http.Request, *principal, string) {
+	return func(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+		if wait := a.queries.take("actor:" + p.actor); wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+			writeError(w, http.StatusTooManyRequests, "too many analytics requests, slow down")
+			return
+		}
+		h(w, r, p, id)
+	}
 }
 
 // tenant lets through callers with at least min in the tenant named in

@@ -511,6 +511,7 @@ paths:
       responses:
         "200": { description: "The overview", content: { application/json: { schema: { type: object } } } }
         "503": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /v1/tenants/{tenant}/analytics/clients:
     parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Window" }, { $ref: "#/components/parameters/Limit" }]
     get:
@@ -518,6 +519,7 @@ paths:
       summary: Clients, riskiest first (viewer)
       responses:
         "200": { description: "Clients", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ClientSummary" } } } } }
+        "429": { $ref: "#/components/responses/Error" }
   /v1/tenants/{tenant}/analytics/clients/{client}:
     parameters:
       - { $ref: "#/components/parameters/Tenant" }
@@ -529,6 +531,7 @@ paths:
       responses:
         "200": { description: "The client", content: { application/json: { schema: { type: object } } } }
         "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /v1/tenants/{tenant}/analytics/chains:
     parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Window" }, { $ref: "#/components/parameters/Limit" }]
     get:
@@ -536,6 +539,7 @@ paths:
       summary: Linked crawls across rotating addresses, largest first (viewer)
       responses:
         "200": { description: "Chains", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Chain" } } } } }
+        "429": { $ref: "#/components/responses/Error" }
   /v1/tenants/{tenant}/analytics/cohorts:
     parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Window" }, { $ref: "#/components/parameters/Limit" }]
     get:
@@ -543,6 +547,7 @@ paths:
       summary: Fingerprints shared by three or more addresses (viewer)
       responses:
         "200": { description: "Cohorts", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Cohort" } } } } }
+        "429": { $ref: "#/components/responses/Error" }
   /v1/tenants/{tenant}/analytics/canaries:
     parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Window" }, { $ref: "#/components/parameters/Limit" }]
     get:
@@ -551,6 +556,7 @@ paths:
       responses:
         "200": { description: "Requests", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/CanaryHit" } } } } }
 
+        "429": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, description: "An API key, the admin token or the read token." }

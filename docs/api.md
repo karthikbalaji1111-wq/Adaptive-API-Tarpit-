@@ -220,6 +220,9 @@ does not validate gets 422 with the list of problems.
 
 ## Limits
 
+Analytics endpoints answer at most 240 calls a minute per caller on each
+replica, and 429 with Retry-After beyond that, because each one is a
+ClickHouse query. The busiest dashboard page makes about 12 a minute.
 List endpoints take limit from 1 to 500. Request bodies are capped in
 size, and unknown JSON fields are refused so that a typo is reported
 rather than ignored.

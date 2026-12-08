@@ -539,6 +539,13 @@ func TestCanariesAndAnalytics(t *testing.T) {
 	if len(hits) != 1 || hits[0].ClientID != "shop" || hits[0].Path != "/p/3" {
 		t.Fatalf("canary hits = %+v", hits)
 	}
+
+	// Analytics calls are limited per caller; other endpoints are not.
+	e.api.queries = newWindowLimiter(2, time.Minute)
+	admin.do("GET", "/v1/tenants/shop/analytics/overview", nil, http.StatusOK, nil)
+	admin.do("GET", "/v1/tenants/shop/analytics/chains", nil, http.StatusOK, nil)
+	admin.do("GET", "/v1/tenants/shop/analytics/clients", nil, http.StatusTooManyRequests, nil)
+	admin.do("GET", "/v1/tenants/shop/policy", nil, http.StatusOK, nil)
 }
 
 func TestNewAPIChecksTokens(t *testing.T) {
