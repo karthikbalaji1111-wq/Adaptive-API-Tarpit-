@@ -42,7 +42,10 @@ type Webhook struct {
 	Events   []string
 	MinScore float64
 	Secret   []byte
-	Format   string // FormatJSON or FormatSlack; empty means JSON
+	// OldSecret, when set, is a replaced secret that still signs
+	// deliveries for a while, so receivers can switch over in their own time.
+	OldSecret []byte
+	Format    string // FormatJSON or FormatSlack; empty means JSON
 }
 
 // Wants reports whether the webhook subscribed to an event type.

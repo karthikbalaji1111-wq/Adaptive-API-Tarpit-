@@ -2,6 +2,7 @@ package alerts
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,15 +33,17 @@ func TestSignAndVerify(t *testing.T) {
 func TestVerifyAcceptsAnyListedSignature(t *testing.T) {
 	body := []byte("x")
 	at := time.Unix(1_800_000_000, 0)
-	oldSig := Sign([]byte("old"), at, body)
-	newSig := Sign([]byte("new"), at, body)
-	// Both carry the same t=, so join the v1 parts the way a sender
-	// rotating its secret would.
-	h := newSig + "," + oldSig[len("t=1800000000,"):]
+	h := Sign([]byte("new"), at, body, []byte("old"))
+	if strings.Count(h, "v1=") != 2 {
+		t.Fatalf("header %q should carry two signatures", h)
+	}
 	for _, s := range []string{"old", "new"} {
 		if err := Verify([]byte(s), h, body, at, DefaultTolerance); err != nil {
 			t.Errorf("secret %s: %v", s, err)
 		}
+	}
+	if err := Verify([]byte("other"), h, body, at, DefaultTolerance); !errors.Is(err, ErrBadSignature) {
+		t.Errorf("an unlisted secret got %v", err)
 	}
 }
 

@@ -22,9 +22,17 @@ const DefaultTolerance = 5 * time.Minute
 
 // Sign returns the signature header value for body sent at t. The time is
 // part of what is signed, so it cannot be changed without the secret.
-func Sign(secret []byte, t time.Time, body []byte) string {
+// Each extra secret adds another v1 value, so while a secret is being
+// replaced, receivers holding either one can check the delivery.
+func Sign(secret []byte, t time.Time, body []byte, extra ...[]byte) string {
 	ts := strconv.FormatInt(t.Unix(), 10)
-	return "t=" + ts + ",v1=" + hex.EncodeToString(mac(secret, ts, body))
+	var b strings.Builder
+	b.WriteString("t=" + ts)
+	for _, s := range append([][]byte{secret}, extra...) {
+		b.WriteString(",v1=")
+		b.WriteString(hex.EncodeToString(mac(s, ts, body)))
+	}
+	return b.String()
 }
 
 func mac(secret []byte, ts string, body []byte) []byte {

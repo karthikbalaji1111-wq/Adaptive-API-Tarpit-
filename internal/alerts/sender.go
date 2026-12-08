@@ -140,7 +140,7 @@ func (s *Sender) Send(ctx context.Context, h Webhook, msg Message) Result {
 			wait *= 2
 		}
 		res.Attempts++
-		status, retry, err := s.post(ctx, h.URL, h.Secret, msg, body)
+		status, retry, err := s.post(ctx, h, msg, body)
 		res.Status = status
 		if err == nil {
 			res.Err = ""
@@ -155,8 +155,8 @@ func (s *Sender) Send(ctx context.Context, h Webhook, msg Message) Result {
 	return res
 }
 
-func (s *Sender) post(ctx context.Context, target string, secret []byte, msg Message, body []byte) (status int, retry bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+func (s *Sender) post(ctx context.Context, h Webhook, msg Message, body []byte) (status int, retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.URL, bytes.NewReader(body))
 	if err != nil {
 		return 0, false, err
 	}
@@ -164,7 +164,11 @@ func (s *Sender) post(ctx context.Context, target string, secret []byte, msg Mes
 	req.Header.Set("User-Agent", s.cfg.UserAgent)
 	req.Header.Set("Tarpit-Event", msg.Type)
 	req.Header.Set("Tarpit-Delivery", msg.ID)
-	req.Header.Set(SignatureHeader, Sign(secret, time.Now(), body))
+	var old [][]byte
+	if len(h.OldSecret) > 0 {
+		old = append(old, h.OldSecret)
+	}
+	req.Header.Set(SignatureHeader, Sign(h.Secret, time.Now(), body, old...))
 	resp, err := s.client.Do(req)
 	if err != nil {
 		var ue *url.Error

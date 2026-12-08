@@ -42,6 +42,26 @@ func TestSendSignsAndDelivers(t *testing.T) {
 	}
 }
 
+func TestSendSignsWithTheOldSecretToo(t *testing.T) {
+	var header string
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header.Get(SignatureHeader)
+		body, _ = io.ReadAll(r.Body)
+	}))
+	defer srv.Close()
+
+	h := Webhook{URL: srv.URL, Secret: []byte("whsec_new"), OldSecret: []byte("whsec_old")}
+	if res := testSender(true).Send(context.Background(), h, Message{ID: "d1", Type: "ping"}); !res.OK() {
+		t.Fatalf("result: %+v", res)
+	}
+	for _, s := range []string{"whsec_new", "whsec_old"} {
+		if err := Verify([]byte(s), header, body, time.Now(), DefaultTolerance); err != nil {
+			t.Errorf("a receiver with %s could not check it: %v", s, err)
+		}
+	}
+}
+
 func TestSendRetriesServerErrors(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
