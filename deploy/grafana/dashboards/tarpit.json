@@ -1030,6 +1030,15 @@
           "expr": "sum by (type, outcome) (rate(tarpit_alerts_sent_total[5m]))",
           "legendFormat": "{{type}} {{outcome}}",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (outcome) (rate(tarpit_alert_rounds_total{outcome!=\"standby\"}[5m]))",
+          "legendFormat": "checks {{outcome}}",
+          "refId": "B"
         }
       ],
       "fieldConfig": {
