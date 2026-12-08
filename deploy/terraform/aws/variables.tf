@@ -119,3 +119,20 @@ variable "control_certificate_arn" {
   type        = string
   default     = ""
 }
+
+variable "proxy_certificate_arn" {
+  description = "ACM certificate for the public API. When set, the proxy's load balancer serves HTTPS on port 443 with it. TLS then ends at the load balancer, so the proxy cannot take JA4 fingerprints; use proxy_tls_secret to keep them."
+  type        = string
+  default     = ""
+}
+
+variable "proxy_tls_secret" {
+  description = "Name of a kubernetes.io/tls Secret in the release's namespace, such as one cert-manager issues. When set, the proxy ends TLS itself on port 443 behind a load balancer that passes TCP through, and sees each client's JA4 fingerprint."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.proxy_tls_secret == "" || var.proxy_certificate_arn == ""
+    error_message = "Set proxy_certificate_arn or proxy_tls_secret, not both: TLS ends either at the load balancer or at the proxy."
+  }
+}

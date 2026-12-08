@@ -36,6 +36,12 @@ resource "kubernetes_secret_v1" "tarpit" {
   }
 }
 
+locals {
+  # The public API is served over HTTPS when TLS ends at either the load
+  # balancer or the proxy.
+  proxy_https = var.proxy_certificate_arn != "" || var.proxy_tls_secret != ""
+}
+
 resource "helm_release" "tarpit" {
   name      = var.name
   namespace = kubernetes_namespace_v1.tarpit.metadata[0].name
@@ -64,14 +70,20 @@ resource "helm_release" "tarpit" {
       service = {
         type              = "LoadBalancer"
         loadBalancerClass = "eks.amazonaws.com/nlb"
+        port              = local.proxy_https ? 443 : 80
         # IP targets with client IP preservation, so the proxy sees each
         # client's real address without trusting any header.
-        annotations = {
+        annotations = merge({
           "service.beta.kubernetes.io/aws-load-balancer-scheme"                  = "internet-facing"
           "service.beta.kubernetes.io/aws-load-balancer-target-type"             = "ip"
           "service.beta.kubernetes.io/aws-load-balancer-target-group-attributes" = "preserve_client_ip.enabled=true,deregistration_delay.timeout_seconds=30"
-        }
+          }, var.proxy_certificate_arn == "" ? {} : {
+          "service.beta.kubernetes.io/aws-load-balancer-ssl-cert"               = var.proxy_certificate_arn
+          "service.beta.kubernetes.io/aws-load-balancer-ssl-ports"              = "http"
+          "service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy" = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+        })
       }
+      tls = { secretName = var.proxy_tls_secret }
     }
 
     control = {

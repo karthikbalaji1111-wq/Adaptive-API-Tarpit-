@@ -16,7 +16,12 @@ terraform.tfvars, fill it in, then:
     terraform output -raw admin_token
 
 Point your API's DNS at the proxy_hostname output, and create a tenant for
-it as described in the chart's notes.
+it as described in the chart's notes. Without more settings the public
+load balancer serves plain HTTP on port 80. For HTTPS on port 443, set
+proxy_certificate_arn to an ACM certificate, and the load balancer ends
+TLS, or set proxy_tls_secret to a TLS Secret that cert-manager keeps
+renewed, and the proxy ends it. Only the second lets the proxy take
+each client's JA4 fingerprint, one of its strongest signals.
 
 Anywhere else, install the published chart and give it Redis, Kafka,
 ClickHouse and Postgres of your own:

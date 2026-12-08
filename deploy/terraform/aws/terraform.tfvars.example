@@ -6,5 +6,12 @@ bootstrap_admin_email = "you@example.com"
 api_allowed_cidrs = ["203.0.113.0/24"]
 # Optional: an ACM certificate to serve the dashboard over HTTPS.
 # control_certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/..."
+# Serve the public API over HTTPS. Either let the load balancer end TLS
+# with an ACM certificate, which hides each client's TLS fingerprint
+# from the proxy:
+# proxy_certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/..."
+# or let the proxy end it with a Secret that cert-manager keeps renewed,
+# which keeps the fingerprint:
+# proxy_tls_secret = "api-tls"
 # Optional: use ClickHouse Cloud instead of a server in the cluster.
 # clickhouse_dsn = "clickhouse://user:password@abc123.us-east-1.aws.clickhouse.cloud:9440/tarpit?secure=true"

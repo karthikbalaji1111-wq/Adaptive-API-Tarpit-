@@ -95,6 +95,10 @@ Operations
   client certificate to ones that require mutual TLS, with
   TARPIT_UPSTREAM_CA_FILE, TARPIT_UPSTREAM_CERT_FILE and
   TARPIT_UPSTREAM_KEY_FILE, or proxy.upstreamTLS in the chart.
+- The Terraform setup can serve the public API over HTTPS, with TLS
+  ended at the load balancer by an ACM certificate
+  (proxy_certificate_arn) or at the proxy by a Kubernetes Secret
+  (proxy_tls_secret), which keeps JA4 fingerprints.
 - TARPIT_AUDIT_RETENTION_DAYS, or control.auditRetentionDays in the
   chart, keeps the audit log to a fixed number of days. Old entries are
   deleted hourly in small batches. The default still keeps everything.
