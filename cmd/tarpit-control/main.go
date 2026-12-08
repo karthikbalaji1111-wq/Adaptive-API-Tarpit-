@@ -19,6 +19,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/alerts"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/analytics"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/chconn"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
@@ -57,6 +58,12 @@ type settings struct {
 
 	clickhouseDSN string
 
+	alerts         bool
+	alertsInterval time.Duration
+	alertsCooldown time.Duration
+	alertsPrivate  bool
+	alertsHTTP     bool
+
 	oidc controlplane.OIDCConfig
 }
 
@@ -80,6 +87,11 @@ func load(env *config.Env) (settings, error) {
 		redisTLS:          env.Bool("TARPIT_REDIS_TLS", false),
 		redisPrefix:       env.String("TARPIT_REDIS_PREFIX", "tarpit:"),
 		clickhouseDSN:     env.String("TARPIT_CLICKHOUSE_DSN", ""),
+		alerts:            env.Bool("TARPIT_ALERTS", true),
+		alertsInterval:    env.Duration("TARPIT_ALERTS_INTERVAL", 30*time.Second),
+		alertsCooldown:    env.Duration("TARPIT_ALERTS_COOLDOWN", 6*time.Hour),
+		alertsPrivate:     env.Bool("TARPIT_ALERTS_ALLOW_PRIVATE", false),
+		alertsHTTP:        env.Bool("TARPIT_ALERTS_ALLOW_HTTP", false),
 		oidc: controlplane.OIDCConfig{
 			Issuer:       env.String("TARPIT_OIDC_ISSUER", ""),
 			ClientID:     env.String("TARPIT_OIDC_CLIENT_ID", ""),
@@ -146,6 +158,7 @@ func run() error {
 		return fmt.Errorf("TARPIT_TRUSTED_PROXIES: %w", err)
 	}
 	checks := []telemetry.Check{{Name: "postgres", Fn: pool.Ping}}
+	reg := telemetry.NewRegistry()
 	apiCfg := controlplane.APIConfig{
 		DB:            db,
 		Broadcaster:   controlplane.NewBroadcaster(initial),
@@ -155,6 +168,7 @@ func run() error {
 		SessionTTL:    cfg.sessionTTL,
 		SecureCookies: !cfg.insecureCookie,
 		ClientIP:      func(r *http.Request) string { return resolver.ClientIP(r).String() },
+		WebhookRules:  controlplane.WebhookRules{AllowInsecure: cfg.alertsHTTP},
 	}
 	if cfg.insecureCookie {
 		log.Warn("session cookies are not marked secure; use this only for local development")
@@ -181,6 +195,32 @@ func run() error {
 		a := analytics.New(conn)
 		apiCfg.Analytics = a
 		checks = append(checks, telemetry.Check{Name: "clickhouse", Fn: a.Ping})
+	}
+
+	var watcher *alerts.Watcher
+	if cfg.alerts {
+		sender := alerts.NewSender(alerts.SenderConfig{
+			AllowPrivate: cfg.alertsPrivate,
+			UserAgent:    "tarpit-alerts/" + telemetry.Version(),
+		})
+		apiCfg.AlertSender = sender
+		if cfg.alertsPrivate {
+			log.Warn("webhooks may reach private addresses; use this only for local development")
+		}
+		// Alerts are found in traffic, so without ClickHouse there is
+		// nothing to watch. Test deliveries still work.
+		if apiCfg.Analytics != nil {
+			leader := db.AlertLeader()
+			defer leader.Release()
+			watcher, err = alerts.NewWatcher(alerts.WatcherConfig{
+				Store: db, Source: apiCfg.Analytics, Sender: sender, Lead: leader.Lead,
+				Interval: cfg.alertsInterval, Cooldown: cfg.alertsCooldown,
+				Logger: log, Registry: reg,
+			})
+			if err != nil {
+				return err
+			}
+		}
 	}
 
 	if cfg.oidc.Issuer != "" {
@@ -216,7 +256,6 @@ func run() error {
 		ErrorLog:       slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		BaseContext:    func(net.Listener) context.Context { return ctx },
 	}
-	reg := telemetry.NewRegistry()
 	admin := &http.Server{
 		Addr:              cfg.adminAddr,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -245,6 +284,9 @@ func run() error {
 		maintain(ctx, log, api, db)
 		return nil
 	})
+	if watcher != nil {
+		g.Go(func() error { return watcher.Run(ctx) })
+	}
 
 	err = g.Wait()
 	log.Info("control plane stopped")
@@ -252,7 +294,8 @@ func run() error {
 }
 
 // maintain refreshes the configuration every 30 seconds, a safety net in
-// case a notification is ever missed, and clears expired sessions hourly.
+// case a notification is ever missed, and clears expired sessions and old
+// alert records hourly.
 func maintain(ctx context.Context, log *slog.Logger, api *controlplane.API, db *controlplane.DB) {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
@@ -276,6 +319,9 @@ func maintain(ctx context.Context, log *slog.Logger, api *controlplane.API, db *
 			log.Warn("session cleanup", "err", err)
 		case n > 0:
 			log.Info("removed expired sessions", "count", n)
+		}
+		if _, err := db.PruneAlerts(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("alert cleanup", "err", err)
 		}
 	}
 }
