@@ -31,6 +31,7 @@ func (e *Event) AppendJSON(b []byte) []byte {
 	b = strconv.AppendBool(b, e.Referer)
 	b = appendStringField(b, "action", e.Action)
 	b = appendStringField(b, "rule", e.Rule)
+	b = appendStringField(b, "monitored_rule", e.MonitoredRule)
 	b = append(b, `,"policy_version":`...)
 	b = strconv.AppendInt(b, e.PolicyVersion, 10)
 	b = append(b, `,"rate_per_minute":`...)

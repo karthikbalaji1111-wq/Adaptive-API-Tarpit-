@@ -604,3 +604,45 @@ func TestAddressLimitCatchesRotatingFingerprints(t *testing.T) {
 		t.Fatalf("other address got %d", rec.Code)
 	}
 }
+
+func TestMonitoredRulesAreRecordedNotActedOn(t *testing.T) {
+	p, err := policy.Parse([]byte(`{"rules": [
+		{"id": "try-block-curl", "monitor": true, "match": {"user_agent_regex": "^curl/"}, "action": "block"}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer upstream.Close()
+	sink := &eventCollector{}
+	metrics := NewMetrics(prometheus.NewRegistry())
+	ips, _ := fingerprint.NewIPResolver(nil)
+	px, err := New(Config{
+		Routes:       routesFor(t, p, upstream.URL),
+		Store:        state.NewMemory(),
+		Fingerprints: fingerprint.NewBuilder(ips, nil),
+		Metrics:      metrics,
+		Events:       sink,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set("User-Agent", "curl/8.0")
+	rec := httptest.NewRecorder()
+	px.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a monitored block rule refused the request: %d", rec.Code)
+	}
+	sink.mu.Lock()
+	evs := sink.got
+	sink.mu.Unlock()
+	if len(evs) != 1 || evs[0].MonitoredRule != "try-block-curl" || evs[0].Rule != "" || evs[0].Action != "allow" {
+		t.Fatalf("events = %+v", evs)
+	}
+	if got := testutil.ToFloat64(metrics.monitored.WithLabelValues("default", "try-block-curl")); got != 1 {
+		t.Fatalf("monitored matches = %v", got)
+	}
+}

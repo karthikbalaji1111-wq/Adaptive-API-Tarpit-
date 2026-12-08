@@ -27,6 +27,7 @@ type Event struct {
 	Referer       bool      `json:"has_referer"`
 	Action        string    `json:"action"`
 	Rule          string    `json:"rule"`
+	MonitoredRule string    `json:"monitored_rule"` // a monitor-mode rule that matched; it changed nothing
 	PolicyVersion int64     `json:"policy_version"`
 	RatePerMinute float64   `json:"rate_per_minute"`
 	RiskScore     float64   `json:"risk_score"`

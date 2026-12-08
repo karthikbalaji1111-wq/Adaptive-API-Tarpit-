@@ -143,7 +143,7 @@ func TestAppendJSONMatchesEncodingJSON(t *testing.T) {
 			Time: time.Date(2026, 3, 4, 5, 6, 7, 890_000_000, time.FixedZone("x", 3600)), ProxyID: "p", TenantID: "t",
 			ClientID: "c", IP: "2001:db8::1", Method: "GET", Path: "/a?b=<c>&d=\"e\"\\",
 			UserAgent: "bad \xff utf8 \u2028 \u00e9 \t\n\r\x01 ok", TLSHash: "h", HeaderShape: "s", ClientFlags: 0x1234, Referer: true,
-			Action: "deceive", Rule: "r", PolicyVersion: -3, RatePerMinute: 1e-7, RiskScore: 1e21,
+			Action: "deceive", Rule: "r", MonitoredRule: "m\"x", PolicyVersion: -3, RatePerMinute: 1e-7, RiskScore: 1e21,
 			Status: 499, BytesOut: 1 << 40, DurationMS: 0.125,
 		},
 		{RatePerMinute: 123456.789, RiskScore: -0.000001, DurationMS: 12},

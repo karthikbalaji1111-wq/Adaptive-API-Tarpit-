@@ -431,6 +431,10 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 
 	d := engine.Evaluate(&req)
 	ev.Rule = d.RuleID
+	if d.Monitored != "" {
+		ev.MonitoredRule = d.Monitored
+		p.cfg.Metrics.monitored.WithLabelValues(route.TenantID, d.Monitored).Inc()
+	}
 	logger := &requestLog{
 		base:    p.cfg.Logger,
 		ctx:     r.Context(),
