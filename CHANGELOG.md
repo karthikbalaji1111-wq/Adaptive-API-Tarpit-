@@ -38,6 +38,14 @@ Alerts
   keeps signing beside the new one for a day, or as long as the caller
   asks up to seven days, and can be ended at once if it leaked.
 
+Dashboard
+
+- The policy page can show what a draft changes against the live policy
+  before it is published, and what rolling back to an old version would
+  change, as a line diff.
+- Each webhook on the alerts page says when it last delivered, or why
+  its latest delivery failed, without opening it.
+
 Security
 
 - Session cookies are decoded strictly. A loose decoder accepted 16
