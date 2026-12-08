@@ -162,6 +162,13 @@ control:
     clientId: ""
     redirectUrl: ""
     label: ""
+  # Webhook alerts for new bots. One replica sends at a time. Finding bots
+  # needs the clickhouse-dsn secret; without it only test deliveries work.
+  alerts:
+    enabled: true
+    interval: 30s
+    # Quiet time before the same bot is reported to a webhook again.
+    cooldown: 6h
   ingress:
     enabled: false
     className: ""

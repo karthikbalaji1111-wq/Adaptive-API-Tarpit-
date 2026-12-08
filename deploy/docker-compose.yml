@@ -55,6 +55,10 @@ services:
       TARPIT_CLICKHOUSE_DSN: clickhouse://tarpit:tarpit@clickhouse:9000/tarpit
       # The local stack is served over plain HTTP.
       TARPIT_INSECURE_COOKIES: "true"
+      # Let webhooks reach receivers on this machine, for trying alerts.
+      TARPIT_ALERTS_ALLOW_PRIVATE: "true"
+      TARPIT_ALERTS_ALLOW_HTTP: "true"
+      TARPIT_ALERTS_INTERVAL: 10s
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports: ["8081:8081", "9091:9091"]
     depends_on:

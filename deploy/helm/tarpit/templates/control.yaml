@@ -65,6 +65,12 @@ spec:
               value: {{ not $v.secureCookies | quote }}
             - name: TARPIT_TRUSTED_PROXIES
               value: {{ join "," $v.trustedProxies | quote }}
+            - name: TARPIT_ALERTS
+              value: {{ $v.alerts.enabled | quote }}
+            - name: TARPIT_ALERTS_INTERVAL
+              value: {{ $v.alerts.interval | quote }}
+            - name: TARPIT_ALERTS_COOLDOWN
+              value: {{ $v.alerts.cooldown | quote }}
             {{- if $v.oidc.issuer }}
             - name: TARPIT_OIDC_ISSUER
               value: {{ $v.oidc.issuer | quote }}
