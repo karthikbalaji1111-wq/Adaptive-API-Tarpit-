@@ -45,6 +45,7 @@ type settings struct {
 	tlsKey          string
 	trustedProxies  []string
 	ja4Header       string
+	h2Header        string
 
 	redisAddrs    []string
 	redisPassword string
@@ -83,6 +84,7 @@ func loadSettings(env *config.Env) (*settings, error) {
 		tlsKey:          env.String("TARPIT_TLS_KEY_FILE", ""),
 		trustedProxies:  env.List("TARPIT_TRUSTED_PROXIES"),
 		ja4Header:       env.String("TARPIT_JA4_HEADER", ""),
+		h2Header:        env.String("TARPIT_H2_HEADER", ""),
 		redisAddrs:      env.List("TARPIT_REDIS_ADDRS"),
 		redisPassword:   env.String("TARPIT_REDIS_PASSWORD", ""),
 		redisCluster:    env.Bool("TARPIT_REDIS_CLUSTER", false),
@@ -120,6 +122,9 @@ func loadSettings(env *config.Env) (*settings, error) {
 	}
 	if s.ja4Header != "" && len(s.trustedProxies) == 0 {
 		env.Fail("TARPIT_JA4_HEADER needs TARPIT_TRUSTED_PROXIES, so only the edge can set it")
+	}
+	if s.h2Header != "" && len(s.trustedProxies) == 0 {
+		env.Fail("TARPIT_H2_HEADER needs TARPIT_TRUSTED_PROXIES, so only the edge can set it")
 	}
 	if (s.tlsCert == "") != (s.tlsKey == "") {
 		env.Fail("TARPIT_TLS_CERT_FILE and TARPIT_TLS_KEY_FILE must be set together")
@@ -255,6 +260,9 @@ func run() error {
 	var fpOpts []fingerprint.Option
 	if cfg.ja4Header != "" {
 		fpOpts = append(fpOpts, fingerprint.WithEdgeJA4(cfg.ja4Header))
+	}
+	if cfg.h2Header != "" {
+		fpOpts = append(fpOpts, fingerprint.WithEdgeH2(cfg.h2Header))
 	}
 
 	var sink events.Sink = events.Discard{}

@@ -108,6 +108,10 @@ proxy:
   # the header it uses, such as CloudFront-Viewer-JA4-Fingerprint. Only
   # read from trustedProxies.
   ja4Header: ""
+  # The header such an edge passes the client's HTTP/2 fingerprint in,
+  # in Akamai's format, such as X-Akamai-H2-Fingerprint. Only read from
+  # trustedProxies.
+  h2Header: ""
   # Answer gateways such as Envoy (ext_authz), ingress-nginx (auth-url)
   # and Traefik (ForwardAuth) on a separate port and Service. That port
   # trusts the gateway to describe the request, so only the peers listed

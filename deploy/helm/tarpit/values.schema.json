@@ -276,6 +276,9 @@
         "ja4Header": {
           "type": "string"
         },
+        "h2Header": {
+          "type": "string"
+        },
         "gatewayAuth": {
           "type": "object",
           "additionalProperties": false,

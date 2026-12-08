@@ -78,6 +78,10 @@ spec:
             - name: TARPIT_JA4_HEADER
               value: {{ $v.ja4Header | quote }}
             {{- end }}
+            {{- if $v.h2Header }}
+            - name: TARPIT_H2_HEADER
+              value: {{ $v.h2Header | quote }}
+            {{- end }}
             {{- if $v.gatewayAuth.enabled }}
             - name: TARPIT_AUTH_ADDR
               value: {{ printf ":%v" $v.gatewayAuth.port | quote }}
