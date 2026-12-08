@@ -56,6 +56,10 @@ func (fakeAnalytics) Chains(_ context.Context, tenant string, _ time.Duration, l
 	return []analytics.ChainSummary{{ChainID: "c1", Clients: uint64(limit), Members: []analytics.ChainMember{{ClientID: tenant}}}}, nil
 }
 
+func (fakeAnalytics) Cohorts(_ context.Context, tenant string, _ time.Duration, limit int) ([]analytics.Cohort, error) {
+	return []analytics.Cohort{{UserAgent: tenant, Addresses: uint64(limit)}}, nil
+}
+
 func (fakeAnalytics) Ping(context.Context) error { return nil }
 
 type env struct {
@@ -511,6 +515,13 @@ func TestCanariesAndAnalytics(t *testing.T) {
 		t.Fatalf("chains = %+v", chains)
 	}
 	admin.do("GET", "/v1/tenants/shop/analytics/chains?limit=0", nil, http.StatusBadRequest, nil)
+
+	var cohorts []analytics.Cohort
+	admin.do("GET", "/v1/tenants/shop/analytics/cohorts?limit=5&window=30m", nil, http.StatusOK, &cohorts)
+	if len(cohorts) != 1 || cohorts[0].Addresses != 5 || cohorts[0].UserAgent != "shop" {
+		t.Fatalf("cohorts = %+v", cohorts)
+	}
+	admin.do("GET", "/v1/tenants/shop/analytics/cohorts?window=forever", nil, http.StatusBadRequest, nil)
 }
 
 func TestNewAPIChecksTokens(t *testing.T) {

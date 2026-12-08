@@ -173,6 +173,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /v1/tenants/{tenant}/analytics/clients", a.tenant(RoleViewer, a.analyticsClients))
 	mux.Handle("GET /v1/tenants/{tenant}/analytics/clients/{client}", a.tenant(RoleViewer, a.analyticsClient))
 	mux.Handle("GET /v1/tenants/{tenant}/analytics/chains", a.tenant(RoleViewer, a.analyticsChains))
+	mux.Handle("GET /v1/tenants/{tenant}/analytics/cohorts", a.tenant(RoleViewer, a.analyticsCohorts))
 
 	mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")

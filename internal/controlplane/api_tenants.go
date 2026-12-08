@@ -522,6 +522,26 @@ func (a *API) analyticsChains(w http.ResponseWriter, r *http.Request, _ *princip
 	writeJSON(w, http.StatusOK, cs)
 }
 
+func (a *API) analyticsCohorts(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	if !a.analyticsReady(w) {
+		return
+	}
+	window, ok := queryDuration(w, r, "window", time.Hour, analytics.MaxWindow)
+	if !ok {
+		return
+	}
+	limit, ok := queryLimit(w, r, 20)
+	if !ok {
+		return
+	}
+	cs, err := a.cfg.Analytics.Cohorts(r.Context(), id, window, limit)
+	if err != nil {
+		a.internalError(w, "analytics cohorts", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cs)
+}
+
 func (a *API) analyticsClient(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
 	if !a.analyticsReady(w) {
 		return
