@@ -148,6 +148,9 @@ func TestWatcherSendsEachAlertOnce(t *testing.T) {
 	if n := testutil.ToFloat64(w.sent.WithLabelValues(EventClientFlagged, "ok")); n != 1 {
 		t.Errorf("metric: %v", n)
 	}
+	if n := testutil.ToFloat64(w.rounds.WithLabelValues("ok")); n != 3 {
+		t.Errorf("ok rounds = %v", n)
+	}
 }
 
 func TestWatcherHonoursEventsAndThreshold(t *testing.T) {
@@ -222,6 +225,16 @@ func TestWatcherFollowsTheLeader(t *testing.T) {
 	if n := len(rcv.types()); n != 0 {
 		t.Fatalf("a standby replica sent %d alerts", n)
 	}
+	if n := testutil.ToFloat64(w.rounds.WithLabelValues("standby")); n != 1 {
+		t.Fatalf("standby rounds = %v", n)
+	}
+	w.cfg.Lead = func(context.Context) (bool, error) { return false, errors.New("postgres down") }
+	if err := w.Round(context.Background()); err == nil {
+		t.Fatal("a failed leader check was ignored")
+	}
+	if n := testutil.ToFloat64(w.rounds.WithLabelValues("failed")); n != 1 {
+		t.Fatalf("failed rounds = %v", n)
+	}
 }
 
 func TestWatcherReportsSourceErrors(t *testing.T) {
@@ -231,6 +244,9 @@ func TestWatcherReportsSourceErrors(t *testing.T) {
 	w := newTestWatcher(t, store, fakeSource{err: errors.New("clickhouse down")}, nil)
 	if err := w.Round(context.Background()); err == nil {
 		t.Fatal("want an error")
+	}
+	if ok, failed := testutil.ToFloat64(w.rounds.WithLabelValues("ok")), testutil.ToFloat64(w.rounds.WithLabelValues("failed")); ok != 0 || failed != 1 {
+		t.Fatalf("rounds ok %v, failed %v", ok, failed)
 	}
 }
 

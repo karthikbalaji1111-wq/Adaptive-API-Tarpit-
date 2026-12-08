@@ -117,8 +117,9 @@ type WatcherConfig struct {
 
 // Watcher looks for new bots on a timer and tells each tenant's webhooks.
 type Watcher struct {
-	cfg  WatcherConfig
-	sent *prometheus.CounterVec
+	cfg    WatcherConfig
+	sent   *prometheus.CounterVec
+	rounds *prometheus.CounterVec
 }
 
 // NewWatcher checks cfg and fills in defaults.
@@ -148,8 +149,12 @@ func NewWatcher(cfg WatcherConfig) (*Watcher, error) {
 		Namespace: "tarpit", Name: "alerts_sent_total",
 		Help: "Alert deliveries, by event type and outcome.",
 	}, []string{"type", "outcome"})}
+	w.rounds = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "tarpit", Name: "alert_rounds_total",
+		Help: "Alert checks, by outcome: ok, failed, or standby on replicas that do not lead.",
+	}, []string{"outcome"})
 	if cfg.Registry != nil {
-		cfg.Registry.MustRegister(w.sent)
+		cfg.Registry.MustRegister(w.sent, w.rounds)
 	}
 	return w, nil
 }
@@ -180,13 +185,31 @@ func (w *Watcher) boundedRound(ctx context.Context) error {
 }
 
 // Round runs one check if this replica leads.
-func (w *Watcher) Round(ctx context.Context) error {
+func (w *Watcher) Round(ctx context.Context) (err error) {
+	defer func() {
+		if err != nil {
+			w.rounds.WithLabelValues("failed").Inc()
+		}
+	}()
 	if w.cfg.Lead != nil {
 		lead, err := w.cfg.Lead(ctx)
-		if err != nil || !lead {
+		if err != nil {
 			return err
 		}
+		if !lead {
+			w.rounds.WithLabelValues("standby").Inc()
+			return nil
+		}
 	}
+	if err := w.check(ctx); err != nil {
+		return err
+	}
+	w.rounds.WithLabelValues("ok").Inc()
+	return nil
+}
+
+// check looks for news in every tenant that has a webhook.
+func (w *Watcher) check(ctx context.Context) error {
 	hooks, err := w.cfg.Store.ActiveWebhooks(ctx)
 	if err != nil {
 		return err

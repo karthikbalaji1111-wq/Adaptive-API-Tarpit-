@@ -142,6 +142,13 @@ or no longer accepts the signature, and connection errors mean it is
 down or unreachable from the cluster. Alerts that failed are sent again
 once the receiver answers.
 
+TarpitAlertsStalled means no control plane replica has finished a check
+for new bots in ten minutes, so webhooks hear nothing at all, not even
+failures. tarpit_alert_rounds_total splits rounds into ok, failed and
+standby. Failed rounds point at ClickHouse or Postgres, and the logs
+name which. If every replica reports standby, none holds the sending
+lock: check for a stuck Postgres session holding advisory lock 7242003.
+
 TarpitControlPlaneErrors means more than 5% of control plane API requests
 have answered with a 5xx for ten minutes. Proxies keep serving with
 their last configuration, so traffic is not affected, but people cannot

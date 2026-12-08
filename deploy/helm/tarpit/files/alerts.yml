@@ -67,6 +67,13 @@ groups:
           summary: Most alert webhook deliveries are failing
           description: Teams are not hearing about new bots. The alerts page shows each webhook's latest answers.
 
+      - alert: TarpitAlertsStalled
+        expr: sum(rate(tarpit_alert_rounds_total{outcome="ok"}[10m])) == 0 and sum(rate(tarpit_alert_rounds_total[10m])) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: No control plane replica has checked for new bots in ten minutes
+          description: Webhooks hear nothing while this lasts. Rounds are failing, usually because ClickHouse or Postgres is unreachable, or no replica holds the sending lock. The control plane logs say which.
       - alert: TarpitControlPlaneErrors
         expr: sum(rate(tarpit_control_requests_total{code=~"5.."}[10m])) / clamp_min(sum(rate(tarpit_control_requests_total[10m])), 0.1) > 0.05
         for: 10m

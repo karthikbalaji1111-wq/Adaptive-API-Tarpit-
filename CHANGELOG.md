@@ -68,6 +68,8 @@ API
 
 Operations
 
+- Alert checks are counted by outcome, and a new alert,
+  TarpitAlertsStalled, fires when none has succeeded for ten minutes.
 - The control plane exports its API requests by route and status, and
   their answer times. A new alert, TarpitControlPlaneErrors, fires when
   more than 5% fail, and the Grafana dashboard charts both.
