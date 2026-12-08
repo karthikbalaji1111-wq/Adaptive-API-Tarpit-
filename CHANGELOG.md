@@ -9,6 +9,8 @@ Detection
   the follows_canary flag, which rules can match with follows_canary and
   the scorer counts. The check rides in the same Redis round trip as the
   rate counters. The sample policies hold such requests for five seconds.
+- The policy tester can mark a request as following a canary, so a rule
+  on follows_canary can be tried before it goes live.
 
 Alerts
 
@@ -20,13 +22,20 @@ Alerts
 - Webhooks can also hear about canary hits, with the client the canary
   was first served to, so a crawler's later visits from new addresses
   are tied back to the one that took the data. The clients page lists
-  recent canary hits.
+  recent canary hits, each linked to a lookup of who it was served to.
 - A webhook can ask for a one line Slack message instead of JSON, for
   posting straight into a chat channel.
 - One control plane replica sends at a time, chosen through a Postgres
   advisory lock. The same bot is reported at most once per quiet period.
 - Webhook URLs cannot reach loopback, private or link-local addresses,
-  checked on the address actually dialled.
+  checked on the address actually dialled. Test deliveries are limited
+  to five a minute per webhook.
+
+API
+
+- The control plane serves an OpenAPI 3.1 description of itself at
+  /v1/openapi.yaml. A test fails the build when a route is missing from
+  it, and CI validates it.
 
 ## 0.2.0
 
