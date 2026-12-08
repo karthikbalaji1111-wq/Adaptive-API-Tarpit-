@@ -430,6 +430,11 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 			ev.ClientFlags |= uint16(fingerprint.FlagFollowsCanary)
 			p.cfg.Metrics.canaryHits.WithLabelValues(route.TenantID).Inc()
 			p.cfg.Logger.Info("request follows a canary", "tenant", route.TenantID, "client", fp.ClientID, "ip", ev.IP, "canary", obs.Canary)
+		} else if obs.Tripped != "" {
+			// A client that followed a canary earlier still matches the
+			// rules for it. The event keeps the flag for the request that
+			// actually asked for one, so canary hits stay exact.
+			req.Contradictions |= fingerprint.FlagFollowsCanary
 		}
 	}
 	ev.RatePerMinute = req.RequestsPerMinute

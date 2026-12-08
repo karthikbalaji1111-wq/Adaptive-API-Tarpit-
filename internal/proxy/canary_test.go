@@ -107,6 +107,25 @@ func TestRequestingACanaryIsCaught(t *testing.T) {
 	if last.ClientFlags&uint16(fingerprint.FlagFollowsCanary) == 0 || last.Rule != "canary" {
 		t.Errorf("event = %+v", last)
 	}
+
+	// Having followed a canary, the client stays caught on ordinary ids,
+	// but only the canary request counts as a canary hit.
+	if rec := serveFrom(px, "/products/123456780", "198.51.100.77:1"); rec.Code != http.StatusForbidden {
+		t.Fatalf("a real id after the canary got %d, want 403", rec.Code)
+	}
+	if n := testutil.ToFloat64(metrics.canaryHits); n != 1 {
+		t.Errorf("canary hits after a follow-up = %v", n)
+	}
+	sink.mu.Lock()
+	last = sink.got[len(sink.got)-1]
+	sink.mu.Unlock()
+	if last.ClientFlags&uint16(fingerprint.FlagFollowsCanary) != 0 || last.Rule != "canary" {
+		t.Errorf("follow-up event = %+v", last)
+	}
+	// Another client is not affected.
+	if rec := serveFrom(px, "/products/123456780", "198.51.100.78:1"); rec.Code != http.StatusOK {
+		t.Fatalf("an unrelated client got %d", rec.Code)
+	}
 }
 
 func catalogUpstreamAny(w http.ResponseWriter, _ *http.Request) {
