@@ -133,3 +133,33 @@ func TestCertWatchStops(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestUpstreamTLS(t *testing.T) {
+	dir := t.TempDir()
+	writePair(t, dir, 1, time.Now())
+	crt, key := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+
+	if cfg, certs, err := UpstreamTLS("", "", ""); cfg != nil || certs != nil || err != nil {
+		t.Fatalf("nothing set = %v, %v, %v", cfg, certs, err)
+	}
+	if _, _, err := UpstreamTLS("", crt, ""); err == nil {
+		t.Fatal("a certificate without a key was accepted")
+	}
+	if _, _, err := UpstreamTLS(key, "", ""); err == nil {
+		t.Fatal("a key file was accepted as a CA")
+	}
+
+	// The self-signed certificate doubles as the CA and the client's own.
+	cfg, certs, err := UpstreamTLS(crt, crt, key)
+	if err != nil || certs == nil || cfg.RootCAs == nil {
+		t.Fatalf("full config = %v, %v, %v", cfg, certs, err)
+	}
+	got, err := cfg.GetClientCertificate(nil)
+	if err != nil || got.Leaf.SerialNumber.Int64() != 1 {
+		t.Fatalf("client certificate = %v, %v", got, err)
+	}
+	leaf, _ := certs.GetCertificate(nil)
+	if _, err := leaf.Leaf.Verify(x509.VerifyOptions{Roots: cfg.RootCAs, DNSName: "tarpit.test"}); err != nil {
+		t.Fatalf("the CA file did not make the certificate trusted: %v", err)
+	}
+}
