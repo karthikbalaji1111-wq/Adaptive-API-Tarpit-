@@ -27,6 +27,11 @@ jobs:
             echo "tag $GITHUB_REF_NAME does not match chart version $chart / appVersion $app" >&2
             exit 1
           fi
+          # The release notes come from the changelog, so it must say what changed.
+          if ! grep -qx "## $version" CHANGELOG.md; then
+            echo "CHANGELOG.md has no section for $version" >&2
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   images:
@@ -107,25 +112,37 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: chart
           path: dist
+      - name: Write release notes
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.repository }}
+        run: |
+          # The changelog section for this version, then how to install it.
+          awk -v v="## $VERSION" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          cat >> notes.md <<EOF
+
+          Install with Helm:
+
+              helm install tarpit oci://ghcr.io/$OWNER/charts/tarpit --version $VERSION
+
+          Images are signed with cosign keyless signing. Verify one with:
+
+              cosign verify ghcr.io/$OWNER/tarpit-proxy:$VERSION \\
+                --certificate-identity-regexp 'https://github.com/$REPO/' \\
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          EOF
       - uses: softprops/action-gh-release@v3.0.5
         with:
           draft: false
           generate_release_notes: true
           files: dist/*.tgz
-          body: |
-            Install with Helm:
-
-                helm install tarpit oci://ghcr.io/${{ github.repository_owner }}/charts/tarpit --version ${{ needs.check.outputs.version }}
-
-            Images are signed with cosign keyless signing. Verify one with:
-
-                cosign verify ghcr.io/${{ github.repository_owner }}/tarpit-proxy:${{ needs.check.outputs.version }} \
-                  --certificate-identity-regexp 'https://github.com/${{ github.repository }}/' \
-                  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          body_path: notes.md
 
   verify:
     needs: [check, release]
