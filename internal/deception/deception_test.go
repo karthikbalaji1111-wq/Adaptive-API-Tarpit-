@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -204,5 +205,38 @@ func BenchmarkMutate(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_, _ = m.Mutate(body, "client", "/api/products")
+	}
+}
+
+func TestEveryCanaryLooksLikeOne(t *testing.T) {
+	m, err := NewMutator([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodies := []string{
+		`[{"id": 1, "price": 5}, {"id": 2, "price": 6}]`,
+		`[{"id": "a1b2c3d4e5f6a7b8", "n": 1}]`,
+		`[{"id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301", "n": 1}]`,
+		`{"items": [{"_id": "0123abcd", "n": 2}]}`,
+		`[{"id": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "n": 1}]`,
+	}
+	for i := range 200 {
+		for _, b := range bodies {
+			res, err := m.Mutate([]byte(b), fmt.Sprintf("client-%d", i), "/items")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Canaries) != 1 {
+				t.Fatalf("%s: canaries %v", b, res.Canaries)
+			}
+			if c := res.Canaries[0]; !LooksLikeCanary(c) {
+				t.Fatalf("canary %q from %s does not look like one", c, b)
+			}
+		}
+	}
+	for _, s := range []string{"", "1234567", "products", "ABCDEF12", "3f2504e0-4f89-31d3-9a0c-0305e82c3301", "12345678g"} {
+		if LooksLikeCanary(s) {
+			t.Errorf("%q should not look like a canary", s)
+		}
 	}
 }

@@ -280,3 +280,30 @@ func deepCopy(v any) any {
 		return v
 	}
 }
+
+// LooksLikeCanary reports whether s has the shape of a canary id this
+// package makes: nine digits, lowercase hex of 8 to 64 characters, or a
+// version 4 UUID. Most real ids pass too; it only narrows down which ids
+// are worth checking with the registry.
+func LooksLikeCanary(s string) bool {
+	switch {
+	case len(s) == 9:
+		if s[0] >= '1' && s[0] <= '9' && allIn(s, "0123456789") {
+			return true
+		}
+	case looksLikeUUID(s):
+		return s[14] == '4' && s[19] == 'a' && allIn(strings.ReplaceAll(s, "-", ""), hexDigits)
+	}
+	return len(s) >= 8 && len(s) <= 64 && allIn(s, hexDigits)
+}
+
+const hexDigits = "0123456789abcdef"
+
+func allIn(s, set string) bool {
+	for i := range len(s) {
+		if strings.IndexByte(set, s[i]) < 0 {
+			return false
+		}
+	}
+	return true
+}
