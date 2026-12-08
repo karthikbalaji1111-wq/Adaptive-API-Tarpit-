@@ -12,6 +12,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -375,6 +376,12 @@ func TestRolesAndKeys(t *testing.T) {
 	viewer.do("POST", "/v1/tenants/shop/policy/test", draft, http.StatusOK, &res)
 	if res.Action != "deceive" || res.Rule != "fake-chrome" || len(res.Contradictions) == 0 {
 		t.Fatalf("draft test = %+v", res)
+	}
+	trip := `{"policy": {"rules": [{"id": "trip", "match": {"follows_canary": true}, "action": "tarpit", "tarpit": {"delay_ms": 5000, "max_seconds": 60}}]},
+		"request": {"follows_canary": true}}`
+	viewer.do("POST", "/v1/tenants/shop/policy/test", trip, http.StatusOK, &res)
+	if res.Action != "tarpit" || res.Rule != "trip" || !slices.Contains(res.Contradictions, "follows_canary") {
+		t.Fatalf("canary test = %+v", res)
 	}
 	viewer.do("POST", "/v1/tenants/shop/policy/test", `{"policy": {"rules": [{"id": "x", "action": "explode"}]}, "request": {}}`, http.StatusUnprocessableEntity, nil)
 	viewer.do("POST", "/v1/tenants/shop/policy/test", `{"request": {"ip": "not-an-ip"}}`, http.StatusBadRequest, nil)

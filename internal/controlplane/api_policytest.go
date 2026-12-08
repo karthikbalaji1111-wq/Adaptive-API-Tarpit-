@@ -39,6 +39,9 @@ type testRequest struct {
 	RiskScore           float64 `json:"risk_score"`
 	HasSession          bool    `json:"has_session"`
 	ClientAgeSeconds    float64 `json:"client_age_seconds"`
+	// FollowsCanary says the client asked for a canary record, which the
+	// proxy learns from its state store.
+	FollowsCanary bool `json:"follows_canary"`
 }
 
 type policyTestResult struct {
@@ -136,6 +139,9 @@ func (t *testRequest) toPolicyRequest() (*policy.Request, error) {
 		req.ClientIP = ip.Unmap()
 	}
 	req.Contradictions = fingerprint.CheckConsistency(h, req.UserAgent, t.HTTPS, t.JA4) | fingerprint.CheckH2(req.UserAgent, t.H2)
+	if t.FollowsCanary {
+		req.Contradictions |= fingerprint.FlagFollowsCanary
+	}
 	return req, nil
 }
 

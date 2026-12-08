@@ -617,6 +617,7 @@ components:
         risk_score: { type: number }
         has_session: { type: boolean }
         client_age_seconds: { type: number }
+        follows_canary: { type: boolean, description: "The client asked for a canary record." }
     PolicyTestResult:
       type: object
       properties:
