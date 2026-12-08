@@ -42,6 +42,19 @@ done
 
 mkdir -p "$OUT"
 go build -o "$OUT/tarpit-sim" ./cmd/tarpit-sim
+
+# A webhook receiver on this machine, to check that alerts arrive signed.
+# The control plane reaches it through the Docker host gateway.
+HOOK_PORT=${HOOK_PORT:-18999}
+rm -f "$OUT/webhooks.jsonl"
+python3 scripts/webhook-receiver.py serve "$HOOK_PORT" "$OUT/webhooks.jsonl" &
+receiver=$!
+hook=$(curl -sS --fail -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+	-d "{\"url\":\"http://host.docker.internal:$HOOK_PORT/hook\",\"events\":[\"chain.detected\"]}" \
+	"$CONTROL/v1/tenants/demo/webhooks")
+hook_id=$(jq -r .webhook.id <<<"$hook")
+hook_secret=$(jq -r .secret <<<"$hook")
+trap 'kill $receiver 2>/dev/null || true; curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $TOKEN" "$CONTROL/v1/tenants/demo/webhooks/$hook_id"' EXIT
 args=(
 	-target http://localhost:8080 -truth http://localhost:8000
 	-duration "${DURATION:-3m}"
@@ -81,4 +94,16 @@ if [ "$(jq '.kinds.botnet.addresses' "$OUT/report.json")" -gt 0 ]; then
 	largest=$(curl -sS --fail -H "Authorization: Bearer $TOKEN" "$CONTROL/v1/tenants/demo/analytics/chains?window=1h" | jq '[.[].clients] | max // 0')
 	[ "$largest" -ge 5 ] || { echo "FAIL: the largest linked crawl has only $largest addresses" >&2; exit 1; }
 	echo "the dashboard shows the botnet as one linked crawl of $largest addresses"
+
+	# The same crawl should have reached the webhook, correctly signed.
+	for _ in $(seq 1 30); do
+		python3 scripts/webhook-receiver.py check "$OUT/webhooks.jsonl" "$hook_secret" chain.detected && break
+		sleep 3
+	done
+	if ! python3 scripts/webhook-receiver.py check "$OUT/webhooks.jsonl" "$hook_secret" chain.detected; then
+		curl -sS -H "Authorization: Bearer $TOKEN" "$CONTROL/v1/tenants/demo/webhooks/$hook_id/deliveries" >&2
+		echo "FAIL: no signed chain.detected alert reached the webhook" >&2
+		exit 1
+	fi
+	echo "a signed alert for the linked crawl reached the webhook"
 fi

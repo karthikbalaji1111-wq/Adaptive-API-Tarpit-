@@ -61,6 +61,8 @@ services:
       TARPIT_ALERTS_INTERVAL: 10s
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports: ["8081:8081", "9091:9091"]
+    # Lets webhooks reach a receiver on the host, as make simulate does.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
