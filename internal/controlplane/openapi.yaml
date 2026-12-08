@@ -521,6 +521,13 @@ paths:
       summary: Fingerprints shared by three or more addresses (viewer)
       responses:
         "200": { description: "Cohorts", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Cohort" } } } } }
+  /v1/tenants/{tenant}/analytics/canaries:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Window" }, { $ref: "#/components/parameters/Limit" }]
+    get:
+      tags: [analytics]
+      summary: Requests for canary records, newest first (viewer)
+      responses:
+        "200": { description: "Requests", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/CanaryHit" } } } } }
 
 components:
   securitySchemes:
@@ -733,3 +740,12 @@ components:
         peak_risk: { type: number }
         acted_share: { type: number }
         last_seen: { type: string, format: date-time }
+    CanaryHit:
+      type: object
+      properties:
+        ts: { type: string, format: date-time }
+        client_id: { type: string }
+        ip: { type: string }
+        user_agent: { type: string }
+        path: { type: string }
+        action: { type: string }

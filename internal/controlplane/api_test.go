@@ -60,6 +60,10 @@ func (fakeAnalytics) Cohorts(_ context.Context, tenant string, _ time.Duration, 
 	return []analytics.Cohort{{UserAgent: tenant, Addresses: uint64(limit)}}, nil
 }
 
+func (fakeAnalytics) CanaryHits(_ context.Context, tenant string, _ time.Duration, limit int) ([]analytics.CanaryHit, error) {
+	return []analytics.CanaryHit{{ClientID: tenant, Path: "/p/" + strconv.Itoa(limit)}}, nil
+}
+
 func (fakeAnalytics) Ping(context.Context) error { return nil }
 
 type env struct {
@@ -522,6 +526,12 @@ func TestCanariesAndAnalytics(t *testing.T) {
 		t.Fatalf("cohorts = %+v", cohorts)
 	}
 	admin.do("GET", "/v1/tenants/shop/analytics/cohorts?window=forever", nil, http.StatusBadRequest, nil)
+
+	var hits []analytics.CanaryHit
+	admin.do("GET", "/v1/tenants/shop/analytics/canaries?limit=3", nil, http.StatusOK, &hits)
+	if len(hits) != 1 || hits[0].ClientID != "shop" || hits[0].Path != "/p/3" {
+		t.Fatalf("canary hits = %+v", hits)
+	}
 }
 
 func TestNewAPIChecksTokens(t *testing.T) {

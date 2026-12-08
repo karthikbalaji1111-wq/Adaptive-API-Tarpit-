@@ -542,6 +542,27 @@ func (a *API) analyticsCohorts(w http.ResponseWriter, r *http.Request, _ *princi
 	writeJSON(w, http.StatusOK, cs)
 }
 
+// analyticsCanaries lists requests for canary records, newest first.
+func (a *API) analyticsCanaries(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	if !a.analyticsReady(w) {
+		return
+	}
+	window, ok := queryDuration(w, r, "window", time.Hour, analytics.MaxWindow)
+	if !ok {
+		return
+	}
+	limit, ok := queryLimit(w, r, 50)
+	if !ok {
+		return
+	}
+	hits, err := a.cfg.Analytics.CanaryHits(r.Context(), id, window, limit)
+	if err != nil {
+		a.internalError(w, "analytics canaries", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, hits)
+}
+
 func (a *API) analyticsClient(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
 	if !a.analyticsReady(w) {
 		return
