@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/events"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policy"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/tarpit"
 )
@@ -51,6 +52,7 @@ func (p *Proxy) authorize(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "unknown host")
 		return
 	}
+	keptSession := p.authSession(orig, route.TenantID, route.Engine.Session(), &fp)
 	stateKey := route.TenantID + ":" + fp.ClientID
 
 	rec := &statusRecorder{ResponseWriter: w}
@@ -76,9 +78,7 @@ func (p *Proxy) authorize(w http.ResponseWriter, r *http.Request) {
 		annotateSpan(r.Context(), &ev)
 	}()
 
-	// A gateway does not pass the proxy's cookie on, so the session check
-	// cannot run here and every client passes it.
-	j, ok := p.judge(orig, route, fp, stateKey, true, start, &ev)
+	j, ok := p.judge(orig, route, fp, stateKey, keptSession, start, &ev)
 	if !ok {
 		writeJSONError(rec, http.StatusServiceUnavailable, "service temporarily unavailable")
 		return
@@ -127,6 +127,23 @@ func (p *Proxy) authorize(w http.ResponseWriter, r *http.Request) {
 		h.Set(HeaderRule, d.RuleID)
 	}
 	rec.WriteHeader(http.StatusOK)
+}
+
+// authSession runs the session check for a gateway. The gateway sends
+// the client's cookies along, so a valid session cookie names the client
+// here just as it does in the proxy. A gateway cannot set a cookie on the
+// answer, though, so a client can only earn one at the challenge paths,
+// which the gateway routes to the proxy itself. Without proof of work
+// there is nowhere to get a cookie, and every client passes the check.
+func (p *Proxy) authSession(orig *http.Request, tenant string, sc *policy.SessionConfig, fp *fingerprint.Fingerprint) bool {
+	if sc == nil || p.cfg.Sessions == nil {
+		return true
+	}
+	if id, ok := p.sessionFrom(orig, tenant, sc); ok {
+		fp.ClientID = sessionClientID(id)
+		return true
+	}
+	return sc.ProofOfWorkBits == 0
 }
 
 // Headers gateways use to describe the request they are asking about.

@@ -145,3 +145,43 @@ func TestSessionScriptIsServed(t *testing.T) {
 	plain.call(http.MethodGet, ChallengePrefix+"challenge", "", nil)
 	<-plain.seen
 }
+
+func TestGatewaysSeeSessionsEarnedAtTheProxy(t *testing.T) {
+	sp := newSessionProxy(t, proofOfWorkPolicy)
+	ask := func(d time.Duration, addr string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		sp.mu.Lock()
+		sp.now = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).Add(d)
+		sp.mu.Unlock()
+		req := httptest.NewRequest(http.MethodGet, "/api/products/1", nil)
+		req.RemoteAddr = addr + ":5555"
+		req.Header.Set("User-Agent", "Mozilla/5.0")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		sp.proxy.AuthHandler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	// The gateway routes the challenge paths to the proxy, where the
+	// browser earns its cookie.
+	c := sp.challenge(t, nil)
+	cookie := sessionCookie(t, sp.call(http.MethodPost, ChallengePrefix+"session", solution(c.Challenge, pow.Solve(c.Challenge, c.Bits)), nil))
+
+	first := ask(0, "198.51.100.20", cookie)
+	if first.Code != http.StatusOK {
+		t.Fatalf("browser with a cookie got %d", first.Code)
+	}
+	moved := ask(10*time.Second, "192.0.2.20", cookie)
+	if moved.Code != http.StatusOK || moved.Header().Get(HeaderClientID) != first.Header().Get(HeaderClientID) {
+		t.Fatal("a session should keep one client id across addresses behind a gateway too")
+	}
+
+	// A client with no cookie passes the grace period, then not.
+	if rec := ask(20*time.Second, "203.0.113.20", nil); rec.Code != http.StatusOK {
+		t.Fatalf("first request got %d", rec.Code)
+	}
+	if rec := ask(30*time.Second, "203.0.113.20", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("a client that never earned a cookie got %d, want 403", rec.Code)
+	}
+}
