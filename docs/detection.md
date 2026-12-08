@@ -46,37 +46,40 @@ or AI agents get real data. Run it locally with make simulate.
 
 ## Latest results
 
-From a four minute run of make simulate on four cores, including the
-first minute or two when the scorer has little history to go on:
+From the three minute run in CI for commit 6240b9f, on the web-app
+policy with session cookies turned on, including the first minute or two
+when the scorer has little history to go on:
 
     kind          requests   refused   slowed   fake records   flagged
-    people           1,606        0%       0%             0%    0 of 20
-    scrapers        14,521        0%       0%           100%     3 of 3
-    stealth          3,003        0%       0%           100%     3 of 3
-    botnet             109        0%       0%            15%   18 of 19
-    headless           629        0%       0%           100%     2 of 2
-    impersonator       235        0%     2.1%             3%   43 of 52
-    agents             950        0%       0%           100%     2 of 2
+    people           1,212        0%       0%             0%    0 of 20
+    scrapers        11,004        0%       0%           100%     3 of 3
+    stealth          2,256        0%       0%           100%     3 of 3
+    botnet             157        0%       0%            66%   27 of 27
+    headless           471        0%       0%           100%     2 of 2
+    impersonator       193        0%       0%            24%   36 of 44
+    agents             710        0%       0%           100%     2 of 2
 
 People came through untouched and none was flagged. Declared scrapers
 were caught by rules on their first request and fed fake data throughout.
 So was every bot that claims a browser it cannot back up: stealth
 crawlers, headless browsers and AI agents. Nobody was refused, because
-the default policy prefers to waste a bot's time and poison its data
-rather than tell it to switch addresses.
+the policy prefers to waste a bot's time and poison its data rather than
+tell it to switch addresses.
 
 The botnet's addresses leave out Chrome's client hints, so each of its
-requests is held for a second and a half. It made 109 requests in four
-minutes against 303 before, so its crawl moved at about a third of the
-speed, and nearly every address was spotted. Only 15% of its records were
-fake, which is the nature of a rotating botnet: an address is usually
-rated after it has moved on, and the rating only bites when it comes
-back. Scores last for fifteen minutes, so in a longer crawl the share of
-poisoned data rises as addresses return.
+requests is held for a second and a half, which slows its crawl to about
+a third of its speed. Every address was spotted, and the dashboard grouped
+the botnet into one linked crawl of 29 addresses.
 
-The impersonator is the one that mostly gets through. Most of its
-addresses were spotted after the fact, but it got real data 97% of the
-time; see Known limits.
+The session check is what moved the two rotating crawlers. On the default
+policy, without it, the botnet got fake data on 15% of its records and
+the impersonator on 3%, because an address was usually rated only after
+it had moved on. With it, any address that has been around for more than
+three seconds without sending back its cookie is fed fake data, so the
+botnet's share rose to 66% and the impersonator's to 24%. What it still
+gets for real is mostly each address's first few seconds, which the
+grace period leaves alone so that a browser always has time to return
+its cookie.
 
 ## Disguised browsers
 
