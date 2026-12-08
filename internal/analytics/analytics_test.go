@@ -3,6 +3,7 @@ package analytics
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -101,6 +102,31 @@ func TestQueries(t *testing.T) {
 	}
 	if o.LatencyP50 < 1.9 || o.LatencyP50 > 2.1 {
 		t.Fatalf("p50 = %v", o.LatencyP50)
+	}
+
+	// bot1 and person each send one fingerprint from one address, so
+	// neither spreads far enough to be a cohort.
+	cohorts, err := a.Cohorts(ctx, "shop", time.Hour, 10)
+	if err != nil || len(cohorts) != 0 {
+		t.Fatalf("cohorts = %+v, %v", cohorts, err)
+	}
+	swarm, err := conn.PrepareBatch(ctx, "INSERT INTO requests (ts, tenant_id, client_id, ip, path, user_agent, tls_hash, action)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 4 {
+		_ = swarm.Append(now, "swarm", fmt.Sprintf("c%d", i), fmt.Sprintf("192.0.2.%d", i), fmt.Sprintf("/p/%d", i), "Chrome", "t13x", "allow")
+	}
+	_ = swarm.Append(now, "swarm", "c0", "192.0.2.0", "/p/9", "Chrome", "t13x", "deceive")
+	if err := swarm.Send(); err != nil {
+		t.Fatal(err)
+	}
+	cohorts, err = a.Cohorts(ctx, "swarm", time.Hour, 10)
+	if err != nil || len(cohorts) != 1 {
+		t.Fatalf("cohorts = %+v, %v", cohorts, err)
+	}
+	if co := cohorts[0]; co.Addresses != 4 || co.Clients != 4 || co.Requests != 5 || co.Paths != 5 || co.ActedShare != 0.2 || co.TLSHash != "t13x" {
+		t.Fatalf("cohort = %+v", co)
 	}
 
 	clients, err := a.Clients(ctx, "shop", time.Hour, 10)

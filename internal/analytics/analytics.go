@@ -30,6 +30,7 @@ type Source interface {
 	Clients(ctx context.Context, tenantID string, window time.Duration, limit int) ([]ClientSummary, error)
 	Client(ctx context.Context, tenantID, clientID string, limit int) (*ClientDetail, error)
 	Chains(ctx context.Context, tenantID string, window time.Duration, limit int) ([]ChainSummary, error)
+	Cohorts(ctx context.Context, tenantID string, window time.Duration, limit int) ([]Cohort, error)
 	Ping(ctx context.Context) error
 }
 
@@ -70,6 +71,24 @@ type MonitoredRule struct {
 	Rule     string `json:"rule"`
 	Requests uint64 `json:"requests"`
 	Clients  uint64 `json:"clients"`
+}
+
+// Cohort is every client that shares one exact fingerprint: the same TLS
+// handshake, header set and user agent. Real browsers of one version form
+// large cohorts too, so a cohort is not a verdict. What stands out is a
+// cohort spread over many addresses with only a few requests from each,
+// the way a crawl rotating through a proxy pool looks.
+type Cohort struct {
+	TLSHash     string    `json:"tls_hash"`
+	HeaderShape string    `json:"header_shape"`
+	UserAgent   string    `json:"user_agent"`
+	Clients     uint64    `json:"clients"`
+	Addresses   uint64    `json:"addresses"`
+	Requests    uint64    `json:"requests"`
+	Paths       uint64    `json:"paths"`
+	PeakRisk    float64   `json:"peak_risk"`
+	ActedShare  float64   `json:"acted_share"` // share of requests not simply allowed
+	LastSeen    time.Time `json:"last_seen"`
 }
 
 // ClientSummary is one client's recent activity.
@@ -472,6 +491,41 @@ LIMIT `+strconv.Itoa(limit))
 		}
 		sort.Slice(s.Members, func(i, j int) bool { return s.Members[i].RiskScore > s.Members[j].RiskScore })
 		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// minCohortAddresses leaves out fingerprints seen from only one or two
+// addresses, which say nothing about spread.
+const minCohortAddresses = 3
+
+// Cohorts lists the fingerprints shared by the most addresses.
+func (c *ClickHouse) Cohorts(ctx context.Context, tenantID string, window time.Duration, limit int) ([]Cohort, error) {
+	ctx = params(ctx, map[string]string{"tenant": tenantID, "window": secs(window)})
+	rows, err := c.conn.Query(ctx, `SELECT tls_hash, header_shape, user_agent,
+			uniqExact(client_id), uniqExact(ip) AS addresses, count(), uniqExact(path),
+			max(risk_score), countIf(action != 'allow') / count(), max(ts)
+		FROM requests
+		WHERE tenant_id = {tenant:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})
+		GROUP BY tls_hash, header_shape, user_agent
+		HAVING addresses >= `+strconv.Itoa(minCohortAddresses)+`
+		ORDER BY addresses DESC
+		LIMIT `+strconv.Itoa(limit))
+	if err != nil {
+		return nil, fmt.Errorf("cohorts: %w", err)
+	}
+	defer rows.Close()
+	out := []Cohort{}
+	for rows.Next() {
+		var co Cohort
+		var peak float32
+		if err := rows.Scan(&co.TLSHash, &co.HeaderShape, &co.UserAgent, &co.Clients, &co.Addresses, &co.Requests,
+			&co.Paths, &peak, &co.ActedShare, &co.LastSeen); err != nil {
+			return nil, fmt.Errorf("cohorts: %w", err)
+		}
+		co.PeakRisk = float64(peak)
+		co.ActedShare = finite(co.ActedShare)
+		out = append(out, co)
 	}
 	return out, rows.Err()
 }
