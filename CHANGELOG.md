@@ -1,0 +1,61 @@
+# Changes
+
+## 0.2.0
+
+Detection
+
+- Fingerprints TLS with standard JA4, read from the handshake or from a
+  trusted edge header named by TARPIT_JA4_HEADER, so values can be
+  compared with what CDNs and threat feeds record.
+- Checks every request against the browser its user agent claims to be:
+  client hints, fetch metadata, Accept-Language, TLS version and ALPN.
+  Policies can act on contradictions from the first request, and the
+  scorer uses them as a tenth feature with a floor the model cannot lower.
+- Links rotating botnet addresses into chains by runs of sequential ids,
+  and shows each chain in the dashboard as one linked crawl.
+- Hands out signed per-tenant session cookies when a policy asks for
+  them. A valid cookie keeps one client identity across addresses, and a
+  drops_session rule catches clients that never send theirs back.
+- Can require proof of work for that cookie. Browsers earn it by running
+  a small script the proxy serves; clients that run no script never get
+  one, and crawlers that keep a cookie jar per address pay for every
+  address. Works behind gateways too.
+
+Security
+
+- Counts requests per address as well as per client, so rotating
+  fingerprints cannot dodge rate limits.
+- Clients can no longer hide decision headers or pull partial real data
+  while deceived.
+- Sign-in attempts are counted before they are checked, parallel password
+  hashing is capped, slow request bodies are bounded, and only
+  superadmins can redirect a tenant's traffic or set a member's first
+  password.
+
+Performance
+
+- Events are encoded by hand instead of through reflection, and the data
+  plane's cost per request and per held connection is lower. See
+  docs/performance.md for the measurements.
+
+Operations
+
+- Each release is installed into a fresh kind cluster from GHCR and its
+  image signatures are verified before it counts as published.
+- New metric tarpit_session_challenges_total, with a Grafana panel.
+- New optional secret TARPIT_SESSION_SECRET, session-secret in the Helm
+  chart.
+
+Simulator
+
+- New kinds: headless browsers, TLS impersonators and AI agents.
+- Reports which addresses the scorer flagged, and CI fails if people are
+  harmed or bots get real data.
+- The impersonator keeps one cookie jar per address, and simulated
+  browsers run the session script.
+
+## 0.1.0
+
+First release: the proxy, control plane, scorer and dashboard, with Helm
+and Terraform deployment, signed multi-architecture images and a bot
+simulator.
