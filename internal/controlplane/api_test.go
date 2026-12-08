@@ -352,6 +352,26 @@ func TestRolesAndKeys(t *testing.T) {
 		t.Fatalf("validate = %+v", check)
 	}
 
+	// Ask what the live policy would do with a request, and what a draft would.
+	var res policyTestResult
+	viewer.do("POST", "/v1/tenants/shop/policy/test", `{"request": {"path": "/x", "headers": {"User-Agent": "goodbot/1"}}}`, http.StatusOK, &res)
+	if res.Action != "block" || res.Rule != "bots" || res.PolicyVersion != 2 {
+		t.Fatalf("live test = %+v", res)
+	}
+	viewer.do("POST", "/v1/tenants/shop/policy/test", `{"request": {"headers": {"User-Agent": "Mozilla/5.0"}, "requests_per_minute": 150}}`, http.StatusOK, &res)
+	if res.Action != "throttle" || !res.OverLimit || res.RateLimit != 100 {
+		t.Fatalf("default limit test = %+v", res)
+	}
+	draft := `{"policy": {"rules": [{"id": "fake-chrome", "match": {"contradictions": ["any"]}, "action": "deceive"}]},
+		"request": {"https": true, "headers": {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}}}`
+	viewer.do("POST", "/v1/tenants/shop/policy/test", draft, http.StatusOK, &res)
+	if res.Action != "deceive" || res.Rule != "fake-chrome" || len(res.Contradictions) == 0 {
+		t.Fatalf("draft test = %+v", res)
+	}
+	viewer.do("POST", "/v1/tenants/shop/policy/test", `{"policy": {"rules": [{"id": "x", "action": "explode"}]}, "request": {}}`, http.StatusUnprocessableEntity, nil)
+	viewer.do("POST", "/v1/tenants/shop/policy/test", `{"request": {"ip": "not-an-ip"}}`, http.StatusBadRequest, nil)
+	viewer.do("POST", "/v1/tenants/shop/policy/test", `{"request": {}, "extra": 1}`, http.StatusBadRequest, nil)
+
 	ci.do("POST", "/v1/tenants/shop/policy/rollback", map[string]any{"version": 1}, http.StatusOK, &p)
 	if p["version"].(float64) != 3 {
 		t.Fatalf("rollback version = %v", p["version"])

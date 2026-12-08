@@ -153,6 +153,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /v1/tenants/{tenant}/policy", a.tenant(RoleViewer, a.getPolicy))
 	mux.Handle("PUT /v1/tenants/{tenant}/policy", a.tenant(RoleAdmin, a.putPolicy))
 	mux.Handle("POST /v1/tenants/{tenant}/policy/validate", a.tenant(RoleViewer, a.validatePolicy))
+	mux.Handle("POST /v1/tenants/{tenant}/policy/test", a.tenant(RoleViewer, a.testPolicy))
 	mux.Handle("GET /v1/tenants/{tenant}/policy/history", a.tenant(RoleViewer, a.policyHistory))
 	mux.Handle("GET /v1/tenants/{tenant}/policy/versions/{version}", a.tenant(RoleViewer, a.policyVersion))
 	mux.Handle("POST /v1/tenants/{tenant}/policy/rollback", a.tenant(RoleAdmin, a.rollbackPolicy))
