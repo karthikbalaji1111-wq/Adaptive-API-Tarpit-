@@ -253,7 +253,7 @@ func (w *Watcher) webhook(ctx context.Context, h Webhook, found []candidate) err
 // Deliver sends one message to a webhook now and records how it went.
 // The API uses it directly for test pings.
 func (w *Watcher) Deliver(ctx context.Context, h Webhook, event string, data any) Delivery {
-	msg := Message{ID: newID(), Type: event, Tenant: h.TenantID, At: time.Now().UTC(), Data: data}
+	msg := Message{ID: NewID(), Type: event, Tenant: h.TenantID, At: time.Now().UTC(), Data: data}
 	d := Delivery{WebhookID: h.ID, TenantID: h.TenantID, EventID: msg.ID, EventType: event, At: msg.At}
 	d.Result = w.cfg.Sender.Send(ctx, h.URL, h.Secret, msg)
 	outcome := "ok"
@@ -270,7 +270,8 @@ func (w *Watcher) Deliver(ctx context.Context, h Webhook, event string, data any
 	return d
 }
 
-func newID() string {
+// NewID returns a random delivery id.
+func NewID() string {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)

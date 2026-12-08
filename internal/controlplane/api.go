@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/alerts"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/analytics"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
 )
@@ -52,6 +53,13 @@ type APIConfig struct {
 
 	// Analytics answers traffic questions. Optional.
 	Analytics analytics.Source
+
+	// AlertSender sends test deliveries to webhooks. Optional; without it
+	// webhooks can still be managed but not tested.
+	AlertSender *alerts.Sender
+
+	// WebhookRules says which webhook URLs are accepted.
+	WebhookRules WebhookRules
 
 	// OIDC enables single sign-on. Optional.
 	OIDC *OIDC
@@ -165,6 +173,14 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /v1/tenants/{tenant}/keys", a.tenant(RoleAdmin, a.listKeys))
 	mux.Handle("POST /v1/tenants/{tenant}/keys", a.tenant(RoleAdmin, a.createKey))
 	mux.Handle("DELETE /v1/tenants/{tenant}/keys/{key}", a.tenant(RoleAdmin, a.revokeKey))
+
+	mux.Handle("GET /v1/tenants/{tenant}/webhooks", a.tenant(RoleAdmin, a.listWebhooks))
+	mux.Handle("POST /v1/tenants/{tenant}/webhooks", a.tenant(RoleAdmin, a.createWebhook))
+	mux.Handle("PATCH /v1/tenants/{tenant}/webhooks/{webhook}", a.tenant(RoleAdmin, a.patchWebhook))
+	mux.Handle("DELETE /v1/tenants/{tenant}/webhooks/{webhook}", a.tenant(RoleAdmin, a.deleteWebhook))
+	mux.Handle("POST /v1/tenants/{tenant}/webhooks/{webhook}/rotate", a.tenant(RoleAdmin, a.rotateWebhook))
+	mux.Handle("POST /v1/tenants/{tenant}/webhooks/{webhook}/test", a.tenant(RoleAdmin, a.pingWebhook))
+	mux.Handle("GET /v1/tenants/{tenant}/webhooks/{webhook}/deliveries", a.tenant(RoleAdmin, a.webhookDeliveries))
 
 	mux.Handle("GET /v1/tenants/{tenant}/audit", a.tenant(RoleAnalyst, a.auditLog))
 	mux.Handle("GET /v1/tenants/{tenant}/canaries/{token}", a.tenant(RoleAnalyst, a.lookupCanary))

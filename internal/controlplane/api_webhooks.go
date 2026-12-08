@@ -1,0 +1,112 @@
+package controlplane
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/alerts"
+)
+
+// pingTimeout caps a test delivery, retries included, so the caller is
+// not kept waiting on a slow receiver.
+const pingTimeout = 15 * time.Second
+
+func (a *API) listWebhooks(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	hooks, err := a.db.Webhooks(r.Context(), id)
+	if err != nil {
+		a.internalError(w, "webhooks", err)
+		return
+	}
+	if hooks == nil {
+		hooks = []WebhookInfo{}
+	}
+	writeJSON(w, http.StatusOK, hooks)
+}
+
+// createWebhook returns the signing secret once.
+func (a *API) createWebhook(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+	var in WebhookInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	secret, hook, err := a.db.CreateWebhook(r.Context(), id, in, a.cfg.WebhookRules, p.actor)
+	if err != nil {
+		a.storeError(w, "create webhook", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"webhook": hook, "secret": secret})
+}
+
+func (a *API) patchWebhook(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+	var in WebhookInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	hook, err := a.db.UpdateWebhook(r.Context(), id, r.PathValue("webhook"), in, a.cfg.WebhookRules, p.actor)
+	if err != nil {
+		a.storeError(w, "update webhook", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, hook)
+}
+
+func (a *API) deleteWebhook(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+	if err := a.db.DeleteWebhook(r.Context(), id, r.PathValue("webhook"), p.actor); err != nil {
+		a.storeError(w, "delete webhook", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) rotateWebhook(w http.ResponseWriter, r *http.Request, p *principal, id string) {
+	secret, err := a.db.RotateWebhookSecret(r.Context(), id, r.PathValue("webhook"), p.actor)
+	if err != nil {
+		a.storeError(w, "rotate webhook secret", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"secret": secret})
+}
+
+func (a *API) webhookDeliveries(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	limit, ok := queryLimit(w, r, 50)
+	if !ok {
+		return
+	}
+	ds, err := a.db.WebhookDeliveries(r.Context(), id, r.PathValue("webhook"), limit)
+	if err != nil {
+		a.storeError(w, "webhook deliveries", err)
+		return
+	}
+	if ds == nil {
+		ds = []DeliveryInfo{}
+	}
+	writeJSON(w, http.StatusOK, ds)
+}
+
+// pingWebhook sends a test message now, so people can check their
+// receiver before a real alert depends on it.
+func (a *API) pingWebhook(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
+	if a.cfg.AlertSender == nil {
+		writeError(w, http.StatusServiceUnavailable, "alerts are not set up on this control plane")
+		return
+	}
+	hook, err := a.db.Webhook(r.Context(), id, r.PathValue("webhook"))
+	if err != nil {
+		a.storeError(w, "webhook", err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), pingTimeout)
+	defer cancel()
+	msg := alerts.Message{ID: alerts.NewID(), Type: alerts.EventPing, Tenant: id, At: time.Now().UTC(),
+		Data: map[string]string{"message": "Test delivery from the tarpit control plane."}}
+	res := a.cfg.AlertSender.Send(ctx, hook.URL, hook.Secret, msg)
+	d := alerts.Delivery{WebhookID: hook.ID, TenantID: id, EventID: msg.ID, EventType: msg.Type, At: msg.At, Result: res}
+	if err := a.db.RecordDelivery(context.WithoutCancel(r.Context()), d); err != nil {
+		a.log.Warn("could not record test delivery", "err", err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": res.OK(), "status": res.Status, "attempts": res.Attempts, "error": res.Err,
+		"duration_ms": float64(res.Took.Microseconds()) / 1000,
+	})
+}
