@@ -11,10 +11,9 @@
     },
     {
       "id": "canary-followers",
-      "description": "Asked for a record that exists only in fake data we served. Only a scraper working through what it took does that, so keep it waiting.",
+      "description": "Asked for a record that exists only in fake data we served, now or in the last hour. Only a scraper working through what it took does that, so keep feeding it fake data. A tarpit would only slow it down while it still got real data.",
       "match": {"follows_canary": true},
-      "action": "tarpit",
-      "tarpit": {"delay_ms": 5000, "max_seconds": 60}
+      "action": "deceive"
     },
     {
       "id": "scraping-tools",
