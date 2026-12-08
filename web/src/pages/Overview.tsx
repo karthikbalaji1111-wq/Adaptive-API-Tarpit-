@@ -121,6 +121,34 @@ export function Overview() {
               <Link to={`/t/${tenant}/clients`}>Go to clients</Link>
             </div>
           </div>
+
+          {(d.monitored_rules ?? []).length > 0 && (
+            <div className="card">
+              <h2>Rules in monitor mode</h2>
+              <p className="muted" style={{ marginTop: 0 }}>
+                These rules only record what they match. Check that the clients they would have caught are bots before
+                turning monitor off in the policy.
+              </p>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Rule</th>
+                    <th className="num">Requests</th>
+                    <th className="num">Clients</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.monitored_rules.map((m) => (
+                    <tr key={m.rule}>
+                      <td className="mono">{m.rule}</td>
+                      <td className="num">{count(m.requests)}</td>
+                      <td className="num">{count(m.clients)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </>
       )}
     </div>

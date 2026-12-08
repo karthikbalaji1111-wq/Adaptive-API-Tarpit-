@@ -154,7 +154,8 @@ export function Policy() {
             Throttle takes rate_limit_per_minute per client, ip_rate_limit_per_minute per address, or both. A
             session block turns on signed session cookies, which drops_session needs; grace_seconds is how long a
             new client has to send its cookie back, and proof_of_work_bits makes clients earn the cookie by solving a
-            challenge in the page. See docs/sessions.md.
+            challenge in the page. See docs/sessions.md. Set monitor to true on a rule to try it out: it only records
+            what it matches, shown on the overview, and the rules after it decide.
           </div>
         </div>
         <div className="card">

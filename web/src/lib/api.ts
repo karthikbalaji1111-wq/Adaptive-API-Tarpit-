@@ -90,6 +90,7 @@ export interface Overview {
   by_action: Record<string, number>;
   series: Point[];
   top_rules: { rule: string; action: string; count: number }[];
+  monitored_rules: { rule: string; requests: number; clients: number }[];
   latency_p50_ms: number;
   latency_p95_ms: number;
   latency_p99_ms: number;
