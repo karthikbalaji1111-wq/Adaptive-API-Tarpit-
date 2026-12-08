@@ -277,8 +277,12 @@ mark sits next to the client's rate counters in Redis and is read by the
 same script, so it costs nothing on requests that never trip it. Only
 the request that asked for the canary carries the flag in its event, so
 canary hits on the dashboard and in alerts stay exact; the proxies count
-those later requests separately in tarpit_canary_marked_requests_total. The sample
-policies hold such requests for five seconds. In the simulator, the
+those later requests separately in tarpit_canary_marked_requests_total.
+The sample policies deceive such clients, so they stay on fake data for
+the whole hour. They first held them in a tarpit instead, and the
+simulator showed why that was wrong: a tarpit only slows a real answer
+down, so once every later request was held, headless crawlers went from
+all fake data to two thirds real data. In the simulator, the
 headless crawlers now click through the links on the pages they are
 served, and CI checks that the proxies catch them asking for a canary.
 

@@ -101,7 +101,10 @@ The proxy only asks it when some rule uses them.
 
 Refusing a bot tells it to switch addresses. Wasting its time or
 poisoning its data does not, which is why the sample policies prefer
-tarpit and deceive for anything that is clearly a bot.
+tarpit and deceive for anything that is clearly a bot. Keep in mind that
+a tarpit still hands over real data in the end. For a client you know is
+scraping, such as one that followed a canary, deceive is the stronger
+choice, with a tarpit block if it should also be slowed.
 
 ## Trying a rule out first
 

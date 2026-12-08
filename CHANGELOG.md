@@ -8,7 +8,7 @@ Detection
   by an id that exists only in fake data it was served, the request gets
   the follows_canary flag, which rules can match with follows_canary and
   the scorer counts. The check rides in the same Redis round trip as the
-  rate counters. The sample policies hold such requests for five seconds.
+  rate counters. The sample policies keep feeding such clients fake data.
 - A client that follows a canary stays marked for an hour, so
   follows_canary rules keep catching its later requests before the
   scorer has caught up. The mark is read in the same Redis script as the
