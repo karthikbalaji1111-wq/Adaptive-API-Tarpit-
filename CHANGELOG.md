@@ -57,6 +57,9 @@ Security
 - Session cookies are decoded strictly. A loose decoder accepted 16
   spellings of each cookie, each read as a separate client, which let a
   crawler turn one solved proof of work puzzle into 16 sessions.
+- Request events keep at most 2 KiB of path, 512 bytes of user agent and
+  32 of method. A client could otherwise make every request store up to
+  64 KiB of each in Kafka and ClickHouse.
 - Slack alerts escape the paths and ids that bots choose. A crawler
   could otherwise ask for a path like /items/<!channel> and ping a whole
   channel, or slip a disguised link into an alert.

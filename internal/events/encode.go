@@ -6,6 +6,27 @@ import (
 	"unicode/utf8"
 )
 
+// Longest method, path and user agent kept in an event, in bytes. A client
+// chooses all three and may send up to 64 KiB of each, so without a cap
+// every request could store that much in Kafka and ClickHouse. Real ones
+// are far shorter.
+const (
+	MaxMethod    = 32
+	MaxPath      = 2048
+	MaxUserAgent = 512
+)
+
+// clip cuts s to at most n bytes without splitting a UTF-8 character.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 // timeLayout is a form ClickHouse reads directly into a DateTime64.
 const timeLayout = "2006-01-02 15:04:05.000"
 
@@ -20,9 +41,9 @@ func (e *Event) AppendJSON(b []byte) []byte {
 	b = appendStringField(b, "tenant_id", e.TenantID)
 	b = appendStringField(b, "client_id", e.ClientID)
 	b = appendStringField(b, "ip", e.IP)
-	b = appendStringField(b, "method", e.Method)
-	b = appendStringField(b, "path", e.Path)
-	b = appendStringField(b, "user_agent", e.UserAgent)
+	b = appendStringField(b, "method", clip(e.Method, MaxMethod))
+	b = appendStringField(b, "path", clip(e.Path, MaxPath))
+	b = appendStringField(b, "user_agent", clip(e.UserAgent, MaxUserAgent))
 	b = appendStringField(b, "tls_hash", e.TLSHash)
 	b = appendStringField(b, "header_shape", e.HeaderShape)
 	b = append(b, `,"client_flags":`...)
