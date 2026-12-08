@@ -1,7 +1,7 @@
 {
   "version": 0,
   "default_rate_limit_per_minute": 600,
-  "session": {"grace_seconds": 3},
+  "session": {"grace_seconds": 3, "proof_of_work_bits": 16},
   "rules": [
     {
       "id": "health-checks",
@@ -29,7 +29,7 @@
     },
     {
       "id": "drops-session",
-      "description": "Claims to be a browser but never sends back the session cookie it was given. Browsers keep cookies; crawlers that hop between addresses usually do not.",
+      "description": "Claims to be a browser but has no session cookie a few seconds in. Browsers earn one by running the page's session script and keep it; crawlers that run no script, or hop between addresses, do not.",
       "match": {"drops_session": true, "user_agent_regex": "Mozilla/"},
       "action": "deceive"
     },
