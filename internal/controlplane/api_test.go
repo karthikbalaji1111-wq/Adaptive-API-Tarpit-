@@ -228,7 +228,7 @@ func TestLoginFailuresAreLimited(t *testing.T) {
 		t.Fatal("no Retry-After")
 	}
 	// Unknown users get the same answer as a wrong password.
-	e.api.limiter = newLoginLimiter(10, time.Minute)
+	e.api.limiter = newWindowLimiter(10, time.Minute)
 	r1 := anon.call("POST", "/v1/auth/login", map[string]string{"email": "ghost@example.com", "password": "whatever password"})
 	r2 := anon.call("POST", "/v1/auth/login", map[string]string{"email": rootEmail, "password": "whatever password"})
 	if r1.status != r2.status || string(r1.body) != string(r2.body) {
@@ -258,7 +258,7 @@ func TestLoginLimitHoldsUnderConcurrentAttempts(t *testing.T) {
 }
 
 func TestLoginLimiterRefundsSuccess(t *testing.T) {
-	l := newLoginLimiter(2, time.Minute)
+	l := newWindowLimiter(2, time.Minute)
 	if l.take("ip:a", "user:x") != 0 || l.take("ip:a", "user:y") != 0 {
 		t.Fatal("first two attempts should pass")
 	}
