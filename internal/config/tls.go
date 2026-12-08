@@ -25,7 +25,7 @@ func RootsWith(caFile string) (*x509.CertPool, error) {
 	if err != nil {
 		pool = x509.NewCertPool()
 	}
-	raw, err := os.ReadFile(caFile)
+	raw, err := os.ReadFile(caFile) //nolint:gosec // The operator names this file.
 	if err != nil {
 		return nil, fmt.Errorf("CA file: %w", err)
 	}
