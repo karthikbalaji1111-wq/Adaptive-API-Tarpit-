@@ -25,6 +25,8 @@ Policies
 
 - Rules can run in monitor mode: they record what they match, shown on
   the dashboard and in tarpit_monitored_matches_total, without acting.
+- A policy can be tested on a described request, from the dashboard or
+  at POST /v1/tenants/{t}/policy/test, before it is published.
 - docs/policy.md documents every field.
 
 Security

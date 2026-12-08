@@ -119,6 +119,13 @@ the matches per tenant and rule. Once the clients it would have caught
 look like bots, remove monitor and publish. Only the first monitored
 rule that matches a request is recorded.
 
+## Testing a rule
+
+The policy page in the dashboard has a card that runs the draft in the
+editor on a request described by hand, and says what would happen and
+which rule decided. The same check is available to scripts and CI at
+POST /v1/tenants/{t}/policy/test, described in api.md.
+
 ## Changing a live policy
 
 Every save creates a new version, and the API refuses a save based on

@@ -90,6 +90,7 @@ Policies:
     GET    /v1/tenants/{t}/policy                       viewer, returns an ETag
     PUT    /v1/tenants/{t}/policy                       admin, send If-Match
     POST   /v1/tenants/{t}/policy/validate              viewer, checks without saving
+    POST   /v1/tenants/{t}/policy/test                  viewer, what a policy does with one request
     GET    /v1/tenants/{t}/policy/history?limit=50      viewer
     GET    /v1/tenants/{t}/policy/versions/{version}    viewer
     POST   /v1/tenants/{t}/policy/rollback              admin, {"version"}
@@ -148,6 +149,36 @@ watch answers as soon as a bundle newer than after exists, or with 204
 when the timeout passes first. The timeout can be up to 60s. Proxies get
 the copy each replica keeps in memory. Superadmins get it read fresh from
 Postgres, so a change shows up at once whichever replica took it.
+
+## Testing a policy
+
+POST /v1/tenants/{t}/policy/test runs a policy on one request described
+in the body, without sending any traffic. It uses the live policy, or a
+draft given as policy:
+
+    {
+      "policy": { "rules": [ ... ] },
+      "request": {
+        "method": "GET",
+        "path": "/api/products/1",
+        "headers": { "User-Agent": "Mozilla/5.0 ..." },
+        "ip": "203.0.113.7",
+        "https": true,
+        "ja4": "t13d1516h2_8daaf6152771_02713d6af862",
+        "requests_per_minute": 40,
+        "ip_requests_per_minute": 40,
+        "risk_score": 72,
+        "has_session": false,
+        "client_age_seconds": 60
+      }
+    }
+
+Every field of request is optional. Rates, score, session and age stand
+in for what the proxy would know about the client from live traffic.
+The answer gives the action, the rule that decided (empty for the
+default), a monitored rule that matched, whether a throttle would answer
+429, and the browser contradictions the proxy would see. A draft that
+does not validate gets 422 with the list of problems.
 
 ## Limits
 
