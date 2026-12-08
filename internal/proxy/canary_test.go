@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -120,4 +121,23 @@ func serveFrom(px http.Handler, path, remote string) *httptest.ResponseRecorder 
 	rec := httptest.NewRecorder()
 	px.ServeHTTP(rec, req)
 	return rec
+}
+
+// FuzzCanaryCandidates checks that any path gives at most maxCanaryChecks
+// candidates, each one a single segment shaped like a canary.
+func FuzzCanaryCandidates(f *testing.F) {
+	f.Add("/api/products/734218650")
+	f.Add("/a/deadbeef/deadbeef/deadbeef/deadbeef")
+	f.Add("//3f2b9c1e-7d4a-4b2c-a1d3-9e8f7a6b5c4d/")
+	f.Fuzz(func(t *testing.T, path string) {
+		got := canaryCandidates(path)
+		if len(got) > maxCanaryChecks {
+			t.Fatalf("%d candidates for %q", len(got), path)
+		}
+		for _, c := range got {
+			if strings.Contains(c, "/") || !deception.LooksLikeCanary(c) {
+				t.Fatalf("bad candidate %q from %q", c, path)
+			}
+		}
+	})
 }
