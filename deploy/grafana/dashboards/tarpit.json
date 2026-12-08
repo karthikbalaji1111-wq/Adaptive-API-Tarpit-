@@ -947,6 +947,59 @@
     },
     {
       "type": "timeseries",
+      "title": "Canary hits",
+      "description": "Requests for records that exist only in fake data. Every one is a crawler working through what it took.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (tenant) (rate(tarpit_canary_hits_total{tenant=~\"$tenant\"}[5m]))",
+          "legendFormat": "{{tenant}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "stacking": {
+              "mode": "none"
+            },
+            "drawStyle": "line",
+            "barAlignment": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 18
+    },
+    {
+      "type": "timeseries",
       "title": "Alert deliveries",
       "description": "Webhook deliveries from the control plane. Failed deliveries are sent again on the next round.",
       "datasource": {
@@ -996,7 +1049,7 @@
           "sort": "desc"
         }
       },
-      "id": 18
+      "id": 19
     }
   ]
 }

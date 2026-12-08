@@ -17,6 +17,10 @@ Alerts
   signed with HMAC-SHA256 and a timestamp, retried on failure, and
   recorded for a week. Admins manage them from a new alerts page or the
   API, and can send a test delivery or rotate a secret at any time.
+- Webhooks can also hear about canary hits, with the client the canary
+  was first served to, so a crawler's later visits from new addresses
+  are tied back to the one that took the data. The clients page lists
+  recent canary hits.
 - A webhook can ask for a one line Slack message instead of JSON, for
   posting straight into a chat channel.
 - One control plane replica sends at a time, chosen through a Postgres

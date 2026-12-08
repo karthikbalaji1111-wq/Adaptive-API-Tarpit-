@@ -172,6 +172,12 @@ panels = [
         description="Proof-of-work challenges for session cookies. Many issued but few solved means clients that run no script.",
     ),
     timeseries(
+        "Canary hits",
+        [target(f"sum by (tenant) (rate(tarpit_canary_hits_total{{{TENANT}}}[5m]))", "{{tenant}}")],
+        0, 46, w=12, unit="ops",
+        description="Requests for records that exist only in fake data. Every one is a crawler working through what it took.",
+    ),
+    timeseries(
         "Alert deliveries",
         [target('sum by (type, outcome) (rate(tarpit_alerts_sent_total[5m]))', "{{type}} {{outcome}}")],
         12, 38, w=12, unit="ops",

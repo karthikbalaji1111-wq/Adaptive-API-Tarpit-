@@ -8,7 +8,8 @@ firewall.
 ## What gets sent
 
 Each tenant can have up to ten webhooks. Each one picks the events it
-wants and, for flagged clients, the risk score that counts as flagged.
+wants, all three by default, and, for flagged clients, the risk score
+that counts as flagged.
 
 client.flagged is sent when a client's latest score reaches the
 webhook's threshold, 80 by default. The data is the same summary the
@@ -21,8 +22,15 @@ addresses into one crawl that hands its work along, the way a rotating
 botnet does. The data lists the chain's size, its riskiest members and
 the address each was last seen on.
 
-The same bot or chain is reported to a webhook at most once every six
-hours, so a crawl that runs all day raises one alert, not one a minute.
+canary.followed is sent when a client asks for a record that exists only
+in fake data, by the canary id slipped into a fake list. The data names
+the client, its address and the path it asked for, and, when the canary
+registry knows it, the canary itself and the client, address and time
+it was first served to. That is often a different address, so this alert
+ties a crawler's later visits back to the one that took the data.
+
+The same bot, chain or canary follower is reported to a webhook at most
+once every six hours, so a crawl that runs all day raises one alert, not one a minute.
 TARPIT_ALERTS_COOLDOWN changes the quiet period.
 
 A webhook can also ask for a Slack message instead of the full JSON. The

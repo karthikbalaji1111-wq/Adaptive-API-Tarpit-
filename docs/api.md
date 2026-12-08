@@ -133,20 +133,23 @@ Traffic, when ClickHouse is configured:
 
     GET    /v1/tenants/{t}/analytics/overview?window=1h          viewer
     GET    /v1/tenants/{t}/analytics/clients?window=1h&limit=50  viewer
-    GET    /v1/tenants/{t}/analytics/clients/{client}?window=1h  viewer
+    GET    /v1/tenants/{t}/analytics/clients/{client}?limit=100  viewer
     GET    /v1/tenants/{t}/analytics/chains?window=1h            viewer
     GET    /v1/tenants/{t}/analytics/cohorts?window=1h           viewer
+    GET    /v1/tenants/{t}/analytics/canaries?window=1h          viewer
 
 The window is a duration up to 168h. The overview has request counts by
 action over time and the busiest rules. Clients are listed riskiest first
 with their latest score and reasons. One client's view adds its recent
-requests and how its score moved. Chains are groups of clients the scorer
+requests and how its score moved over the last day. Chains are groups of clients the scorer
 linked because each picked up a crawl where another stopped, largest
 first, each with its riskiest members and the address each was last seen
 on. Cohorts are request fingerprints shared by at least three addresses,
 busiest first, with how many requests each sent and what share the proxy
 acted on. A wide cohort the proxy mostly let through is worth a look: it
-is often one crawler spread over many addresses.
+is often one crawler spread over many addresses. Canaries lists the
+latest requests for canary records, newest first, with the client,
+address and path; the canary lookup says who each one was served to.
 
 Alert webhooks, for admins:
 
@@ -159,7 +162,8 @@ Alert webhooks, for admins:
     GET    /v1/tenants/{t}/webhooks/{id}/deliveries?limit=50
 
 Creating a webhook and rotating its secret are the only times the secret
-is returned. events defaults to both client.flagged and chain.detected,
+is returned. events defaults to client.flagged, chain.detected and
+canary.followed,
 min_score to 80, and format to json; slack sends one line of text for
 chat tools instead. test sends a ping event at once and answers with how
 the receiver replied, which is also recorded as a delivery. Every change
