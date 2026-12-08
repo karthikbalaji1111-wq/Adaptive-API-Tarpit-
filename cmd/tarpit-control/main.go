@@ -66,6 +66,9 @@ type settings struct {
 	alertsHTTP     bool
 	dashboardURL   string
 
+	// auditDays is how long audit entries are kept. 0 keeps them forever.
+	auditDays int
+
 	oidc controlplane.OIDCConfig
 }
 
@@ -95,6 +98,7 @@ func load(env *config.Env) (settings, error) {
 		alertsPrivate:     env.Bool("TARPIT_ALERTS_ALLOW_PRIVATE", false),
 		alertsHTTP:        env.Bool("TARPIT_ALERTS_ALLOW_HTTP", false),
 		dashboardURL:      env.String("TARPIT_DASHBOARD_URL", ""),
+		auditDays:         env.Int("TARPIT_AUDIT_RETENTION_DAYS", 0),
 		oidc: controlplane.OIDCConfig{
 			Issuer:       env.String("TARPIT_OIDC_ISSUER", ""),
 			ClientID:     env.String("TARPIT_OIDC_CLIENT_ID", ""),
@@ -107,6 +111,9 @@ func load(env *config.Env) (settings, error) {
 		if u, err := url.Parse(s.dashboardURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 			env.Fail("TARPIT_DASHBOARD_URL must be an absolute http or https URL, such as https://tarpit.example.com")
 		}
+	}
+	if s.auditDays < 0 || (s.auditDays > 0 && s.auditDays < 7) {
+		env.Fail("TARPIT_AUDIT_RETENTION_DAYS must be 0, to keep every entry, or at least 7")
 	}
 	if (s.bootstrapEmail == "") != (s.bootstrapPassword == "") {
 		env.Fail("TARPIT_BOOTSTRAP_ADMIN_EMAIL and TARPIT_BOOTSTRAP_ADMIN_PASSWORD must be set together")
@@ -292,7 +299,7 @@ func run() error {
 		return nil
 	})
 	g.Go(func() error {
-		maintain(ctx, log, api, db)
+		maintain(ctx, log, api, db, time.Duration(cfg.auditDays)*24*time.Hour)
 		return nil
 	})
 	if watcher != nil {
@@ -306,8 +313,9 @@ func run() error {
 
 // maintain refreshes the configuration every 30 seconds, a safety net in
 // case a notification is ever missed, and clears expired sessions and old
-// alert records hourly.
-func maintain(ctx context.Context, log *slog.Logger, api *controlplane.API, db *controlplane.DB) {
+// alert records hourly, along with audit entries older than keepAudit
+// when it is set.
+func maintain(ctx context.Context, log *slog.Logger, api *controlplane.API, db *controlplane.DB, keepAudit time.Duration) {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	lastSweep := time.Time{}
@@ -333,6 +341,15 @@ func maintain(ctx context.Context, log *slog.Logger, api *controlplane.API, db *
 		}
 		if _, err := db.PruneAlerts(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("alert cleanup", "err", err)
+		}
+		if keepAudit > 0 {
+			n, err := db.PruneAudit(ctx, keepAudit)
+			switch {
+			case err != nil && ctx.Err() == nil:
+				log.Warn("audit cleanup", "err", err)
+			case n > 0:
+				log.Info("removed old audit entries", "count", n)
+			}
 		}
 	}
 }

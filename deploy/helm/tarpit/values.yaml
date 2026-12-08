@@ -155,6 +155,8 @@ control:
   sessionTTL: 12h
   # Turn off only when the dashboard is served over plain HTTP.
   secureCookies: true
+  # Days of audit log to keep. 0 keeps every entry; otherwise at least 7.
+  auditRetentionDays: 0
   # Networks whose X-Forwarded-For is trusted, such as the ingress pods.
   trustedProxies: []
   oidc:

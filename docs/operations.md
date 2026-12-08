@@ -184,6 +184,14 @@ secret keeps signing beside the new one for a day, so receivers can be
 updated without missing an alert. If a secret has leaked, rotate it
 through the API with keep_old_secret_seconds set to zero instead.
 
+The audit log is kept forever by default. To keep it to a fixed window,
+set TARPIT_AUDIT_RETENTION_DAYS, or control.auditRetentionDays in the
+chart, to 7 or more. The control plane then deletes older entries once
+an hour, a few thousand rows at a time so the table is never locked for
+long. Export the log first if your auditors need more than that window.
+Expired dashboard sessions and week old webhook deliveries are cleared
+on the same hourly pass whatever the setting.
+
 ## Local tools
 
 make up and make seed start the full stack in Docker. make simulate plays

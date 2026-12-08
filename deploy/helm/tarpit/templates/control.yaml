@@ -63,6 +63,8 @@ spec:
               value: {{ $v.sessionTTL | quote }}
             - name: TARPIT_INSECURE_COOKIES
               value: {{ not $v.secureCookies | quote }}
+            - name: TARPIT_AUDIT_RETENTION_DAYS
+              value: {{ $v.auditRetentionDays | quote }}
             - name: TARPIT_TRUSTED_PROXIES
               value: {{ join "," $v.trustedProxies | quote }}
             - name: TARPIT_ALERTS

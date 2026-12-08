@@ -116,7 +116,8 @@ read the bundle. Both must be at least 32 characters, and must differ.
 
 Every change to a tenant, policy, member, key or user is written to the
 audit log in the same transaction as the change itself, so there is no
-change without a record.
+change without a record. The app never edits an entry. It deletes old
+ones only when TARPIT_AUDIT_RETENTION_DAYS asks it to.
 
 ## The dashboard
 
