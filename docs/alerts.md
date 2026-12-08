@@ -142,6 +142,14 @@ other secrets kept there.
 
 TARPIT_ALERTS turns the feature off when set to false. The Helm chart
 sets it from control.alerts.enabled, along with control.alerts.interval
-and control.alerts.cooldown. The tarpit_alerts_sent_total metric counts
+and control.alerts.cooldown.
+
+TARPIT_DASHBOARD_URL is where people open the dashboard, such as
+https://tarpit.example.com. When it is set, every message carries a url
+field that opens the page about what it reports: the client, the list
+of linked crawls, or the canary lookup with the id filled in. Slack
+messages end with a clickable link instead. The chart takes it from
+control.alerts.dashboardURL, or from the ingress host when that is empty
+and the ingress is on. The tarpit_alerts_sent_total metric counts
 deliveries by event type and outcome; a rising failed count means a
 receiver needs attention.

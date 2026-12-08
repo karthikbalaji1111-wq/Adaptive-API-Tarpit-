@@ -29,6 +29,8 @@ Alerts
   recent canary hits, each linked to a lookup of who it was served to.
 - A webhook can ask for a one line Slack message instead of JSON, for
   posting straight into a chat channel.
+- Alerts link to the dashboard page about each bot when
+  TARPIT_DASHBOARD_URL is set, which the chart fills in from the ingress.
 - One control plane replica sends at a time, chosen through a Postgres
   advisory lock. The same bot is reported at most once per quiet period.
 - Webhook URLs cannot reach loopback, private or link-local addresses,
