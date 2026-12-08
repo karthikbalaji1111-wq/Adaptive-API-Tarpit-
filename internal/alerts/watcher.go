@@ -139,7 +139,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 	t := time.NewTicker(w.cfg.Interval)
 	defer t.Stop()
 	for {
-		if err := w.Round(ctx); err != nil && ctx.Err() == nil {
+		if err := w.boundedRound(ctx); err != nil && ctx.Err() == nil {
 			w.cfg.Logger.Error("alert round failed", "err", err)
 		}
 		select {
@@ -148,6 +148,15 @@ func (w *Watcher) Run(ctx context.Context) error {
 		case <-t.C:
 		}
 	}
+}
+
+// boundedRound runs a round with a time limit, so a stuck query or a slow
+// receiver cannot stop later rounds. Alerts it did not reach are found
+// again next time.
+func (w *Watcher) boundedRound(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, max(2*w.cfg.Interval, time.Minute))
+	defer cancel()
+	return w.Round(ctx)
 }
 
 // Round runs one check if this replica leads.
