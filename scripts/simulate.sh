@@ -50,7 +50,7 @@ rm -f "$OUT/webhooks.jsonl"
 python3 scripts/webhook-receiver.py serve "$HOOK_PORT" "$OUT/webhooks.jsonl" &
 receiver=$!
 hook=$(curl -sS --fail -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-	-d "{\"url\":\"http://host.docker.internal:$HOOK_PORT/hook\",\"events\":[\"chain.detected\"]}" \
+	-d "{\"url\":\"http://host.docker.internal:$HOOK_PORT/hook\",\"events\":[\"chain.detected\",\"canary.followed\"]}" \
 	"$CONTROL/v1/tenants/demo/webhooks")
 hook_id=$(jq -r .webhook.id <<<"$hook")
 hook_secret=$(jq -r .secret <<<"$hook")
@@ -98,6 +98,15 @@ if [ "$(jq '.kinds.headless.requests // 0' "$OUT/report.json")" -gt 0 ]; then
 	done
 	[ "$hits" -ge 1 ] || { echo "FAIL: no request for a canary record was caught" >&2; exit 1; }
 	echo "the proxies caught $hits requests for canary records"
+
+	# And the webhook should have heard about it, signed.
+	for _ in $(seq 1 20); do
+		python3 scripts/webhook-receiver.py check "$OUT/webhooks.jsonl" "$hook_secret" canary.followed && break
+		sleep 3
+	done
+	python3 scripts/webhook-receiver.py check "$OUT/webhooks.jsonl" "$hook_secret" canary.followed ||
+		{ echo "FAIL: no signed canary.followed alert reached the webhook" >&2; exit 1; }
+	echo "a signed alert for the canary hit reached the webhook"
 fi
 
 # The botnet's addresses should show up together as one linked crawl in
