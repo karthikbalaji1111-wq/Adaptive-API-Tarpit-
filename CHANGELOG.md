@@ -21,6 +21,12 @@ Detection
   one, and crawlers that keep a cookie jar per address pay for every
   address. Works behind gateways too.
 
+Policies
+
+- Rules can run in monitor mode: they record what they match, shown on
+  the dashboard and in tarpit_monitored_matches_total, without acting.
+- docs/policy.md documents every field.
+
 Security
 
 - Counts requests per address as well as per client, so rotating
@@ -40,6 +46,9 @@ Performance
 
 Operations
 
+- Fixed: on installs upgraded from 0.1.0, recreating the Kafka queue
+  failed and events stopped reaching ClickHouse. The queue now lists its
+  own columns and ignores fields it does not know.
 - Each release is installed into a fresh kind cluster from GHCR and its
   image signatures are verified before it counts as published.
 - New metric tarpit_session_challenges_total, with a Grafana panel.
