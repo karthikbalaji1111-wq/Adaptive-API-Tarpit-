@@ -116,6 +116,9 @@ func TestRequestingACanaryIsCaught(t *testing.T) {
 	if n := testutil.ToFloat64(metrics.canaryHits); n != 1 {
 		t.Errorf("canary hits after a follow-up = %v", n)
 	}
+	if n := testutil.ToFloat64(metrics.canaryMarked); n != 1 {
+		t.Errorf("marked requests = %v, want 1", n)
+	}
 	sink.mu.Lock()
 	last = sink.got[len(sink.got)-1]
 	sink.mu.Unlock()

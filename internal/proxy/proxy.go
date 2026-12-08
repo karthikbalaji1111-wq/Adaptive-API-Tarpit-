@@ -435,6 +435,7 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 			// rules for it. The event keeps the flag for the request that
 			// actually asked for one, so canary hits stay exact.
 			req.Contradictions |= fingerprint.FlagFollowsCanary
+			p.cfg.Metrics.canaryMarked.WithLabelValues(route.TenantID).Inc()
 		}
 	}
 	ev.RatePerMinute = req.RequestsPerMinute
