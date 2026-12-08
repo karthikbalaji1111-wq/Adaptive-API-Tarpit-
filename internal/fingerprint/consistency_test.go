@@ -2,6 +2,7 @@ package fingerprint
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -113,5 +114,66 @@ func BenchmarkCheckConsistency(b *testing.B) {
 	h := chromeHeaders()
 	for b.Loop() {
 		CheckConsistency(h, chromeWin, true, jaChrome)
+	}
+}
+
+func TestCheckH2(t *testing.T) {
+	const (
+		chromeH2  = "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"
+		firefoxH2 = "1:65536;2:0;4:131072;5:16384|12517377|0|m,p,a,s"
+		safariH2  = "2:0;3:100;4:2097152;9:1|10420225|0|m,s,a,p"
+		libraryH2 = "3:100;4:65535|65535|0|m,s,a,p"
+	)
+	for _, tt := range []struct {
+		name, ua, h2 string
+		want         Flags
+	}{
+		{"chrome", chromeWin, chromeH2, 0},
+		{"firefox", firefox, firefoxH2, 0},
+		{"safari, either place for authority", safari, safariH2, 0},
+		{"safari, older order", safari, "2:0;4:4194304|10485760|0|m,s,p,a", 0},
+		{"chrome on ios is not checked", iosChrome, libraryH2, 0},
+		{"chrome claim with a library's order", chromeWin, libraryH2, FlagH2Mismatch},
+		{"firefox claim with chrome's order", firefox, chromeH2, FlagH2Mismatch},
+		{"safari claim with chrome's order", safari, chromeH2, FlagH2Mismatch},
+		{"not a browser", "python-requests/2.32", libraryH2, 0},
+		{"junk is ignored", chromeWin, "m,s,a,p", 0},
+		{"a repeated letter is ignored", chromeWin, "1:1|1|0|m,m,s,p", 0},
+		{"empty", chromeWin, "", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := CheckH2(tt.ua, tt.h2); got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEdgeH2IsOnlyBelievedFromTrustedProxies(t *testing.T) {
+	ips, err := NewIPResolver([]string{"10.0.0.0/8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := NewBuilder(ips, nil, WithEdgeH2("X-H2-Fingerprint"))
+	build := func(peer string) Fingerprint {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = peer + ":443"
+		r.Header.Set("User-Agent", chromeWin)
+		r.Header.Set("Accept-Language", "en")
+		r.Header.Set("X-H2-Fingerprint", "3:100;4:65535|65535|0|m,s,a,p")
+		return b.Build(r)
+	}
+	if fp := build("10.1.2.3"); fp.Flags&FlagH2Mismatch == 0 {
+		t.Fatal("the edge's HTTP/2 fingerprint should be checked")
+	}
+	if fp := build("203.0.113.9"); fp.Flags&FlagH2Mismatch != 0 {
+		t.Fatal("a client must not be able to send the header itself")
+	}
+	plain := httptest.NewRequest(http.MethodGet, "/", nil)
+	plain.RemoteAddr = "10.1.2.3:443"
+	plain.Header.Set("User-Agent", chromeWin)
+	plain.Header.Set("Accept-Language", "en")
+	if build("10.1.2.3").Headers != b.Build(plain).Headers {
+		t.Fatal("the edge header must not change the header shape")
 	}
 }

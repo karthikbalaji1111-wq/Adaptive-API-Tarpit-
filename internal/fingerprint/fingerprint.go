@@ -40,6 +40,7 @@ type Builder struct {
 	ips     *IPResolver
 	tls     *TLSRecorder
 	edgeJA4 string
+	edgeH2  string
 }
 
 // Option changes how a Builder works.
@@ -52,6 +53,13 @@ type Option func(*Builder)
 // client cannot claim a browser's fingerprint by sending it itself.
 func WithEdgeJA4(header string) Option {
 	return func(b *Builder) { b.edgeJA4 = http.CanonicalHeaderKey(header) }
+}
+
+// WithEdgeH2 reads the client's HTTP/2 fingerprint, in Akamai's format,
+// from the named header, for an edge that passes it on. Like the JA4
+// header, it is only believed from trusted proxies.
+func WithEdgeH2(header string) Option {
+	return func(b *Builder) { b.edgeH2 = http.CanonicalHeaderKey(header) }
 }
 
 // NewBuilder returns a Builder. The TLS recorder may be nil when the proxy
@@ -69,7 +77,7 @@ func (b *Builder) Build(r *http.Request) Fingerprint {
 	fp := Fingerprint{
 		IP:        b.ips.ClientIP(r),
 		UserAgent: r.UserAgent(),
-		Headers:   headerShape(r.Header, b.edgeJA4),
+		Headers:   headerShape(r.Header, b.edgeJA4, b.edgeH2),
 	}
 	fromTrusted := b.ips.isTrusted(peerAddr(r.RemoteAddr))
 	switch {
@@ -82,6 +90,9 @@ func (b *Builder) Build(r *http.Request) Fingerprint {
 	}
 	fp.Secure = r.TLS != nil || fromTrusted && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	fp.Flags = CheckConsistency(r.Header, fp.UserAgent, fp.Secure, fp.TLS)
+	if b.edgeH2 != "" && fromTrusted {
+		fp.Flags |= CheckH2(fp.UserAgent, r.Header.Get(b.edgeH2))
+	}
 
 	sum := sha256.New()
 	sum.Write([]byte(fp.IP.String()))
@@ -114,10 +125,10 @@ func validJA4(s string) bool {
 
 // headerShape hashes the names of the headers that were sent, ignoring
 // their values and ones that change per request or are added by proxies.
-func headerShape(h http.Header, edgeHeader string) string {
+func headerShape(h http.Header, edgeHeaders ...string) string {
 	names := make([]string, 0, len(h))
 	for name := range h {
-		if _, skip := volatileHeaders[name]; skip || name == edgeHeader {
+		if _, skip := volatileHeaders[name]; skip || slices.Contains(edgeHeaders, name) {
 			continue
 		}
 		names = append(names, strings.ToLower(name))

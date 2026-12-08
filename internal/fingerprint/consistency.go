@@ -37,6 +37,10 @@ const (
 	// FlagTLSMismatch: the TLS handshake cannot come from the claimed
 	// browser, because every modern browser offers TLS 1.3 and h2 first.
 	FlagTLSMismatch
+	// FlagH2Mismatch: the order of the HTTP/2 pseudo-headers is not the
+	// claimed browser's. Each engine has its own fixed order, and HTTP
+	// libraries that copy a browser's TLS handshake often keep their own.
+	FlagH2Mismatch
 )
 
 var flagNames = []struct {
@@ -49,6 +53,7 @@ var flagNames = []struct {
 	{FlagNoFetchMetadata, "no_fetch_metadata"},
 	{FlagNoLanguage, "no_accept_language"},
 	{FlagTLSMismatch, "tls_mismatch"},
+	{FlagH2Mismatch, "h2_mismatch"},
 }
 
 // Names lists the flags that are set, for logs and the dashboard.
@@ -222,4 +227,58 @@ func brandVersion(hints, name string) (int, bool) {
 		return n, err == nil
 	}
 	return 0, false
+}
+
+// h2Orders are the HTTP/2 pseudo-header orders each engine sends, in the
+// letters of the Akamai fingerprint: m for :method, a for :authority, s
+// for :scheme and p for :path. Safari has changed the place of :authority
+// over the years, so only its first two are fixed.
+var h2Orders = map[string]string{
+	"chromium": "m,a,s,p",
+	"firefox":  "m,p,a,s",
+	"safari":   "m,s,",
+}
+
+// CheckH2 compares the HTTP/2 fingerprint an edge saw, in Akamai's format
+// (SETTINGS|WINDOW_UPDATE|PRIORITY|pseudo-header order), with the browser
+// the user agent claims. Anything that does not parse is ignored.
+func CheckH2(ua, akamai string) Flags {
+	b := parseBrowser(ua)
+	if !b.modern() {
+		return 0
+	}
+	order, ok := h2Order(akamai)
+	if !ok {
+		return 0
+	}
+	want := h2Orders[b.engine]
+	if order == want || strings.HasSuffix(want, ",") && strings.HasPrefix(order, want) {
+		return 0
+	}
+	return FlagH2Mismatch
+}
+
+// h2Order returns the pseudo-header order of an Akamai HTTP/2
+// fingerprint, when it has all four pseudo-headers once each.
+func h2Order(akamai string) (string, bool) {
+	if len(akamai) > 512 {
+		return "", false
+	}
+	parts := strings.Split(akamai, "|")
+	if len(parts) != 4 {
+		return "", false
+	}
+	order := strings.TrimSpace(parts[3])
+	letters := strings.Split(order, ",")
+	if len(letters) != 4 {
+		return "", false
+	}
+	seen := map[string]bool{}
+	for _, l := range letters {
+		if valid := l == "m" || l == "a" || l == "s" || l == "p"; !valid || seen[l] {
+			return "", false
+		}
+		seen[l] = true
+	}
+	return order, true
 }
