@@ -165,6 +165,12 @@ panels = [
         ],
         16, 30, w=8, unit="ops",
     ),
+    timeseries(
+        "Session challenges",
+        [target(f"sum by (outcome) (rate(tarpit_session_challenges_total{{{TENANT}}}[5m]))", "{{outcome}}")],
+        0, 38, w=12, unit="ops",
+        description="Proof-of-work challenges for session cookies. Many issued but few solved means clients that run no script.",
+    ),
 ]
 
 for i, p in enumerate(panels, start=1):
