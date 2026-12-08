@@ -105,3 +105,24 @@ func TestSleep(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestMaxBytesCoversWhatTheWriterSends(t *testing.T) {
+	for _, tc := range []struct {
+		rate  int
+		limit time.Duration
+	}{
+		{64, 60 * time.Second},
+		{256, 45 * time.Second},
+		{5, 3 * time.Second}, // below one byte per tick
+		{2000, 250 * time.Millisecond},
+	} {
+		w, rec, _ := newTestWriter(tc.rate, tc.limit)
+		_, _ = w.Write([]byte(strings.Repeat("x", 1<<20)))
+		if got, max := int64(rec.Body.Len()), MaxBytes(tc.rate, tc.limit); got > max {
+			t.Errorf("rate %d for %v: sent %d bytes, MaxBytes says %d", tc.rate, tc.limit, got, max)
+		}
+	}
+	if MaxBytes(0, time.Minute) != -1 {
+		t.Error("an unlimited rate should have no byte limit")
+	}
+}

@@ -31,7 +31,7 @@ func SetupTracing(ctx context.Context, service, version string) (func(context.Co
 	// front of the proxy continue through it to the upstream.
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
 
-	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") == "" && os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") == "" {
+	if !TracingEnabled() {
 		return func(context.Context) error { return nil }, nil
 	}
 	exp, err := otlptracehttp.New(ctx)
@@ -52,6 +52,14 @@ func SetupTracing(ctx context.Context, service, version string) (func(context.Co
 	tp := sdktrace.NewTracerProvider(opts...)
 	otel.SetTracerProvider(tp)
 	return tp.Shutdown, nil
+}
+
+// TracingEnabled reports whether an OTLP endpoint is configured, so spans
+// are really exported. Busy services can skip the tracing wrappers when it
+// is false, because they cost a few percent of CPU even with nothing to
+// export.
+func TracingEnabled() bool {
+	return os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" || os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != ""
 }
 
 // TraceHandler wraps an HTTP handler so each request gets a server span.

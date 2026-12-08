@@ -238,6 +238,21 @@ func run() error {
 		log.Warn("no TARPIT_KAFKA_BROKERS set, request events are not recorded")
 	}
 
+	// The tracing wrappers cost CPU on every request, so they are only
+	// added when spans are exported. Without them, a caller's trace
+	// headers still reach the upstream untouched.
+	tracing := telemetry.TracingEnabled()
+	var upstream http.RoundTripper = proxy.NewTransport(cfg.upstreamTimeout)
+	if tracing {
+		upstream = otelhttp.NewTransport(upstream)
+	}
+	traced := func(h http.Handler, name string) http.Handler {
+		if !tracing {
+			return h
+		}
+		return telemetry.TraceHandler(h, name)
+	}
+
 	handler, err := proxy.New(proxy.Config{
 		PreserveHost: cfg.preserveHost,
 		Routes:       holder,
@@ -250,10 +265,9 @@ func run() error {
 		Canaries:     canaries,
 		Events:       sink,
 		ProxyID:      cfg.proxyID,
-		// The transport passes trace context on to the upstream.
-		Transport: otelhttp.NewTransport(proxy.NewTransport(cfg.upstreamTimeout)),
-		Logger:    log,
-		Metrics:   proxy.NewMetrics(reg),
+		Transport:    upstream,
+		Logger:       log,
+		Metrics:      proxy.NewMetrics(reg),
 	})
 	if err != nil {
 		return err
@@ -261,7 +275,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.listenAddr,
-		Handler:           telemetry.TraceHandler(handler, "proxy"),
+		Handler:           traced(handler, "proxy"),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
@@ -300,7 +314,7 @@ func run() error {
 		// Decisions for gateways such as Envoy, ingress-nginx and Traefik.
 		auth := &http.Server{
 			Addr:              cfg.authAddr,
-			Handler:           telemetry.TraceHandler(handler.AuthHandler(), "proxy-auth"),
+			Handler:           traced(handler.AuthHandler(), "proxy-auth"),
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       120 * time.Second,
 			MaxHeaderBytes:    64 << 10,
@@ -385,6 +399,10 @@ func newStores(ctx context.Context, cfg *settings, log *slog.Logger) (state.Stor
 		WriteTimeout:  cfg.stateTimeout,
 		PoolSize:      256,
 		MinIdleConns:  16,
+		// Every call here is a few hundred bytes, so the 32 KiB default
+		// buffers would only cost memory, 64 KiB for each pooled conn.
+		ReadBufferSize:  4 << 10,
+		WriteBufferSize: 4 << 10,
 	})
 
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

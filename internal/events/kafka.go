@@ -3,7 +3,6 @@ package events
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -100,11 +99,7 @@ func NewKafka(cfg KafkaConfig) (*Kafka, error) {
 
 // Emit queues an event. It returns at once whether or not there was room.
 func (k *Kafka) Emit(e Event) {
-	value, err := json.Marshal(e)
-	if err != nil {
-		k.dropped.WithLabelValues("encode").Inc()
-		return
-	}
+	value := e.AppendJSON(make([]byte, 0, 512))
 	// Keying by client keeps each client's events in order on one
 	// partition, which the scorer relies on for timing features.
 	rec := &kgo.Record{Key: []byte(e.ClientID), Value: value}

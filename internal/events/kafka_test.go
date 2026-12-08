@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,58 @@ func TestEnsureTopic(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		if err := EnsureTopic(ctx, cluster.ListenAddrs(), nil, "events", 3, 1); err != nil {
 			t.Fatalf("call %d: %v", i+1, err)
+		}
+	}
+}
+
+// The hand written encoding must match what encoding/json would write.
+func TestAppendJSONMatchesEncodingJSON(t *testing.T) {
+	type plain Event
+	reference := func(e Event) []byte {
+		b, err := json.Marshal(struct {
+			plain
+			Time string `json:"ts"`
+		}{plain(e), e.Time.UTC().Format(timeLayout)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	for _, e := range []Event{
+		{},
+		{
+			Time: time.Date(2026, 3, 4, 5, 6, 7, 890_000_000, time.FixedZone("x", 3600)), ProxyID: "p", TenantID: "t",
+			ClientID: "c", IP: "2001:db8::1", Method: "GET", Path: "/a?b=<c>&d=\"e\"\\",
+			UserAgent: "bad \xff utf8 \u2028 \u00e9 \t\n\r\x01 ok", TLSHash: "h", HeaderShape: "s", Referer: true,
+			Action: "deceive", Rule: "r", PolicyVersion: -3, RatePerMinute: 1e-7, RiskScore: 1e21,
+			Status: 499, BytesOut: 1 << 40, DurationMS: 0.125,
+		},
+		{RatePerMinute: 123456.789, RiskScore: -0.000001, DurationMS: 12},
+	} {
+		var got, want map[string]any
+		if err := json.Unmarshal(e.AppendJSON(nil), &got); err != nil {
+			t.Fatalf("invalid JSON %s: %v", e.AppendJSON(nil), err)
+		}
+		if err := json.Unmarshal(reference(e), &want); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got  %s\nwant %s", e.AppendJSON(nil), reference(e))
+		}
+	}
+}
+
+func TestAppendStringAndFloatMatchEncodingJSON(t *testing.T) {
+	for _, s := range []string{"", "plain", "<a&b>", "q\"\\", "\x00\x1f\x7f", "bad \xff\xfe", "\u2028\u2029", "\u00e9漢字🙂", "\t\n\r\b\f"} {
+		want, _ := json.Marshal(s)
+		if got := appendString(nil, s); string(got) != string(want) {
+			t.Errorf("%q: got %s want %s", s, got, want)
+		}
+	}
+	for _, f := range []float64{0, 1, -1, 0.1, 1e-6, 1e-7, 123456789.125, 1e20, 1e21, 1.5e300, -2.5e-9} {
+		want, _ := json.Marshal(f)
+		if got := appendFloat(nil, f); string(got) != string(want) {
+			t.Errorf("%v: got %s want %s", f, got, want)
 		}
 	}
 }

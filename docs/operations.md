@@ -58,11 +58,11 @@ merge that, then tag the commit.
 
 ## Sizing
 
-One proxy core handles roughly 9,000 allowed requests a second, and more
+One proxy core handles roughly 11,000 allowed requests a second, and more
 for blocked ones; see performance.md. The chart's autoscaler targets 65%
 CPU, which leaves room for a sudden attack while new pods start. Give each
-proxy memory for its tarpit pool: about 100 KiB per held connection, so the
-default cap of 10,000 needs about 1 GiB above normal use.
+proxy memory for its tarpit pool: about 50 KiB per held connection, so the
+default cap of 10,000 needs about 500 MiB above normal use.
 
 Redis load grows with requests, not clients: one small Lua call per
 request. A single shard of a modern instance handles well over 100,000

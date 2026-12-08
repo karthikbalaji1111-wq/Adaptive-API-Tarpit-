@@ -158,8 +158,11 @@ func New(cfg Config) (*Proxy, error) {
 		Transport:      cfg.Transport,
 		ErrorHandler:   p.upstreamError,
 		ModifyResponse: p.modifyResponse,
-		// Flush streamed responses straight away instead of buffering.
-		FlushInterval: -1,
+		// Leave flushing to the reverse proxy. It already flushes at once
+		// for streams, meaning event streams and bodies of unknown length.
+		// Flushing every answer would cost two extra writes to the socket
+		// for each one, about a fifth of the proxy's CPU.
+		FlushInterval: 0,
 		BufferPool:    copyBuffers{},
 	}
 	return p, nil
@@ -278,7 +281,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ev.Action = string(d.Action)
 	p.finish(start, route.TenantID, ev.Action, d.RuleID)
-	logger.Debug("request forwarded", "action", d.Action, "rate", req.RequestsPerMinute, "risk", req.RiskScore)
+	if logger.Enabled(slog.LevelDebug) {
+		logger.Debug("request forwarded", "action", d.Action, "rate", req.RequestsPerMinute, "risk", req.RiskScore)
+	}
 
 	if d.Action == policy.ActionDeceive {
 		r = r.WithContext(withDeceive(r.Context(), deceiveInfo{
@@ -290,22 +295,38 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}))
 	}
 
-	var out http.ResponseWriter = rec
-	if d.Tarpit != nil {
-		deadline := p.cfg.Now().Add(time.Duration(d.Tarpit.MaxSeconds) * time.Second)
-		if err := tarpit.Sleep(r.Context(), time.Duration(d.Tarpit.DelayMS)*time.Millisecond); err != nil {
-			return
-		}
-		out = tarpit.NewWriter(r.Context(), rec, d.Tarpit.BytesPerSecond, deadline)
-	}
-
 	r = r.WithContext(context.WithValue(r.Context(), forwardKey{}, forwardInfo{
 		route:    route,
 		clientID: fp.ClientID,
 		decision: d.Action,
 		ruleID:   d.RuleID,
 	}))
-	p.forward.ServeHTTP(out, r)
+	if d.Tarpit == nil {
+		p.forward.ServeHTTP(rec, r)
+		return
+	}
+	p.serveTarpit(rec, r, d.Tarpit)
+}
+
+// serveTarpit waits, then sends the answer slowly. When the answer is
+// small enough, it is fetched at full speed and kept in memory first, so
+// the upstream is free again before the drip starts.
+func (p *Proxy) serveTarpit(w http.ResponseWriter, r *http.Request, t *policy.Tarpit) {
+	limit := time.Duration(t.MaxSeconds) * time.Second
+	deadline := p.cfg.Now().Add(limit)
+	if err := tarpit.Sleep(r.Context(), time.Duration(t.DelayMS)*time.Millisecond); err != nil {
+		return
+	}
+	slow := tarpit.NewWriter(r.Context(), w, t.BytesPerSecond, deadline)
+
+	budget := tarpit.MaxBytes(t.BytesPerSecond, limit)
+	if budget < 0 || budget > maxHeldBytes || isUpgrade(r) {
+		p.forward.ServeHTTP(slow, r)
+		return
+	}
+	held := newHeldResponse(budget)
+	p.forward.ServeHTTP(held, r.WithContext(context.WithValue(r.Context(), heldKey{}, held)))
+	held.replay(r.Context(), slow)
 }
 
 // partialHeaders ask the upstream for part of a response, or for nothing
@@ -337,7 +358,7 @@ type judgement struct {
 	d         policy.Decision
 	req       policy.Request
 	rateKnown bool
-	logger    *slog.Logger
+	logger    *requestLog
 }
 
 // judge reads the client's rate and score if the policy needs them, then
@@ -389,15 +410,17 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 
 	d := engine.Evaluate(&req)
 	ev.Rule = d.RuleID
-	logger := p.cfg.Logger.With(
-		"tenant", route.TenantID,
-		"client_id", fp.ClientID,
-		"ip", ev.IP,
-		"method", r.Method,
-		"path", r.URL.Path,
-		"rule", d.RuleID,
-		"policy_version", engine.Version(),
-	)
+	logger := &requestLog{
+		base:    p.cfg.Logger,
+		ctx:     r.Context(),
+		tenant:  route.TenantID,
+		client:  fp.ClientID,
+		ip:      ev.IP,
+		method:  r.Method,
+		path:    r.URL.Path,
+		rule:    d.RuleID,
+		version: engine.Version(),
+	}
 	return judgement{d: d, req: req, rateKnown: rateKnown, logger: logger}, true
 }
 
@@ -453,8 +476,37 @@ func stripInternalHeaders(h http.Header) {
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
+	body, ok := errorBodies[msg]
+	if !ok {
+		body = errorBody(msg)
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	_, _ = w.Write(body)
 }
+
+// errorBody encodes {"error": msg}.
+func errorBody(msg string) []byte {
+	b, _ := json.Marshal(map[string]string{"error": msg})
+	return append(b, '\n')
+}
+
+// errorBodies holds the common error answers ready made, because they are
+// sent most often exactly when the proxy is busiest, during an attack.
+var errorBodies = func() map[string][]byte {
+	m := map[string][]byte{}
+	for _, msg := range []string{
+		"forbidden",
+		"too many requests",
+		"unknown host",
+		"service temporarily unavailable",
+		http.StatusText(http.StatusBadGateway),
+		http.StatusText(http.StatusGatewayTimeout),
+	} {
+		m[msg] = errorBody(msg)
+	}
+	return m
+}()

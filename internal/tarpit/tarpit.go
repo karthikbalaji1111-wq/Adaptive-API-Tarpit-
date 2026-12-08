@@ -78,18 +78,34 @@ type Writer struct {
 // NewWriter returns a Writer that sends at most bytesPerSecond and gives
 // up at deadline. A rate of zero sends at full speed.
 func NewWriter(ctx context.Context, w http.ResponseWriter, bytesPerSecond int, deadline time.Time) *Writer {
-	chunk := 0
-	if bytesPerSecond > 0 {
-		chunk = max(bytesPerSecond*int(tick)/int(time.Second), 1)
-	}
 	return &Writer{
 		ResponseWriter: w,
 		ctx:            ctx,
-		chunk:          chunk,
+		chunk:          chunkSize(bytesPerSecond),
 		deadline:       deadline,
 		sleep:          Sleep,
 		now:            time.Now,
 	}
+}
+
+// chunkSize is how many bytes go out on each tick. Zero means no limit.
+func chunkSize(bytesPerSecond int) int {
+	if bytesPerSecond <= 0 {
+		return 0
+	}
+	return max(bytesPerSecond*int(tick)/int(time.Second), 1)
+}
+
+// MaxBytes is the most a Writer at this rate can send within d. Anything
+// past it would never reach the client, so callers may drop it. It
+// returns -1 when the rate is unlimited.
+func MaxBytes(bytesPerSecond int, d time.Duration) int64 {
+	chunk := chunkSize(bytesPerSecond)
+	if chunk == 0 {
+		return -1
+	}
+	// One piece goes out at once, then one more after every tick.
+	return int64(chunk) * (int64(max(d, 0)/tick) + 1)
 }
 
 // Write sends p one small piece at a time, flushing after each piece so

@@ -72,6 +72,12 @@ func TestCanaryLookupRoute(t *testing.T) {
 	if rec := get("/healthz", ""); rec.Code != http.StatusOK {
 		t.Fatalf("health still works: %d", rec.Code)
 	}
+	if rec := get("/debug/pprof/goroutine", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("profiles need the token: %d", rec.Code)
+	}
+	if rec := get("/debug/pprof/goroutine?debug=1", "admin-api-token-123"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "goroutine profile") {
+		t.Fatalf("profile: %d", rec.Code)
+	}
 
 	// Without a token the route does not exist at all.
 	bare := adminRoutes(telemetry.NewRegistry(), nil, reg, "")
@@ -79,6 +85,11 @@ func TestCanaryLookupRoute(t *testing.T) {
 	bare.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/canaries/123456789", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("route should be absent: %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	bare.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/debug/pprof/heap", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("profiler should be absent: %d", rec.Code)
 	}
 }
 

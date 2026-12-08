@@ -35,7 +35,7 @@ const testPolicy = `{
 }`
 
 // routesFor serves one policy on every host, like a standalone proxy.
-func routesFor(t *testing.T, p *policy.Policy, upstream string) *policysync.Holder {
+func routesFor(t testing.TB, p *policy.Policy, upstream string) *policysync.Holder {
 	t.Helper()
 	rt, err := bundle.Compile(bundle.Single(p, upstream))
 	if err != nil {
