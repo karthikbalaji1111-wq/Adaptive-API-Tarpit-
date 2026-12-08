@@ -35,7 +35,9 @@ than passed through real.
 
 The proxy tells the upstream what it decided in a few X-Tarpit headers.
 It removes any such headers a client sent before adding its own, so the
-upstream can trust them.
+upstream can trust them. They are added after the reverse proxy drops the
+headers a client names in Connection, so a client cannot use that to
+strip them either.
 
 The admin port, which serves metrics and the canary lookup, is meant for
 the cluster network only. The chart puts it on a separate Service that
@@ -51,6 +53,11 @@ sees the same values, and nobody without the secret can tell which values
 are real. Identifiers, paging fields, text and flags are left alone so
 that following links keeps working and nothing reveals the rewrite.
 
+A deceived client must never see a real body. Its requests lose any
+Range or conditional headers, so the upstream always sends a whole answer
+that can be rewritten, and any success other than 200 or 204, such as 206
+Partial Content, is withheld.
+
 Each list gains one planted record whose id is a canary tied to that
 client. The registry of canaries lives in Redis. Looking one up through
 the control plane needs the analyst role in that tenant, another tenant's
@@ -65,7 +72,10 @@ Passwords are hashed with argon2id at the parameters OWASP recommends,
 and must be 12 to 256 characters. A sign in for an unknown email still
 runs a full hash, so response time does not reveal which emails exist.
 Failures are limited to ten in fifteen minutes per address and per
-account. The limit is kept in each control plane replica's memory, so
+account. Each attempt is counted before its password is checked, so a
+burst of requests sent at once cannot get more tries than that. Only a
+few password hashes run at a time, since each takes 19 MiB of memory and
+signing in needs no account. The limit is kept in each control plane replica's memory, so
 with several replicas an attacker gets that many tries per replica; put
 the control plane behind a rate limiting ingress if that matters.
 
@@ -85,6 +95,14 @@ Roles are checked on every request, per tenant. A tenant the caller has no
 role in answers 404, not 403, so tenant names do not leak. An API key can
 never be stronger than the person who made it, and can never be an
 owner. The last owner of a tenant cannot be removed or demoted.
+
+Some changes are kept for superadmins even inside a tenant. Hosts and
+upstream decide where proxies send traffic; a tenant admin who could set
+them could point the proxy at an internal address, such as a cloud
+metadata service, and read the answers, or claim hosts meant for others.
+Setting a first password for a new member is the other: whoever sets it
+knows it, and would keep a way into the account after the person is
+added to other tenants.
 
 The machine admin token acts as a superadmin and the read token can only
 read the bundle. Both must be at least 32 characters, and must differ.
@@ -119,6 +137,20 @@ capability, and uses the runtime's default seccomp profile, which the
 namespace enforces with the restricted Pod Security Standard. Pods do not
 mount a Kubernetes service account token, since none of them talk to the
 Kubernetes API.
+
+## Changing fingerprints
+
+Rates and scores are kept per client fingerprint, which includes the user
+agent and the set of headers sent. A client that changes either on every
+request looks new each time, so a per client limit alone never fires.
+Addresses are much harder to change, so a policy can also count requests
+per address, across every client behind it: ip_rate_limit_per_minute on a
+throttle rule, default_ip_rate_limit_per_minute for requests no rule
+matched, and min_ip_requests_per_minute to match busy addresses in any
+rule. Many people can share one address behind a company or carrier NAT,
+so address limits should sit well above the per client ones. Addresses
+are only counted when a rule uses them, so policies without these fields
+cost nothing extra.
 
 ## Reporting a problem
 

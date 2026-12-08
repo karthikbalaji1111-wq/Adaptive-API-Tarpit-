@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -38,7 +39,7 @@ return {curr, tonumber(prev) or 0, score or "0"}
 `)
 
 // Hit implements Store.
-func (r *Redis) Hit(ctx context.Context, clientID string, now time.Time) (Observation, error) {
+func (r *Redis) Hit(ctx context.Context, clientID, addrKey string, now time.Time) (Observation, error) {
 	b := bucketOf(now)
 	base := r.prefix + "rate:{" + clientID + "}:"
 	keys := []string{
@@ -51,10 +52,53 @@ func (r *Redis) Hit(ctx context.Context, clientID string, now time.Time) (Observ
 	// "last minute" during the next one.
 	ttl := strconv.FormatInt((2 * window).Milliseconds(), 10)
 
-	res, err := hitScript.Run(ctx, r.client, keys, ttl).Slice()
+	if addrKey == "" {
+		res, err := hitScript.Run(ctx, r.client, keys, ttl).Slice()
+		if err != nil {
+			return Observation{}, fmt.Errorf("redis hit: %w", err)
+		}
+		return parseHit(res, now)
+	}
+
+	// The address counter lives in another hash slot, so it cannot join
+	// the script. Sending both in one pipeline keeps it to one round trip.
+	addrBase := r.prefix + "addr:{" + addrKey + "}:"
+	curr := addrBase + strconv.FormatInt(b, 10)
+	pipe := r.client.Pipeline()
+	client := hitScript.EvalSha(ctx, pipe, keys, ttl)
+	addrCurr := pipe.Incr(ctx, curr)
+	pipe.PExpire(ctx, curr, 2*window)
+	addrPrev := pipe.Get(ctx, addrBase+strconv.FormatInt(b-1, 10))
+	_, _ = pipe.Exec(ctx) // each command's error is checked below
+
+	res, err := client.Slice()
+	if redis.HasErrorPrefix(err, "NOSCRIPT") {
+		// The node had not cached the script yet, for example after a
+		// restart. Run sends it in full. The address was already counted,
+		// so only the script is repeated.
+		res, err = hitScript.Run(ctx, r.client, keys, ttl).Slice()
+	}
 	if err != nil {
 		return Observation{}, fmt.Errorf("redis hit: %w", err)
 	}
+	obs, err := parseHit(res, now)
+	if err != nil {
+		return Observation{}, err
+	}
+	n, err := addrCurr.Result()
+	if err != nil {
+		return Observation{}, fmt.Errorf("redis hit: %w", err)
+	}
+	prev, err := addrPrev.Int64()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return Observation{}, fmt.Errorf("redis hit: %w", err)
+	}
+	obs.IPRate = slidingRate(prev, n, now)
+	return obs, nil
+}
+
+// parseHit reads the reply of hitScript.
+func parseHit(res []any, now time.Time) (Observation, error) {
 	if len(res) != 3 {
 		return Observation{}, fmt.Errorf("redis hit: unexpected reply length %d", len(res))
 	}

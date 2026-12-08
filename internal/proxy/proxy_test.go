@@ -53,7 +53,7 @@ type harness struct {
 
 type brokenStore struct{}
 
-func (brokenStore) Hit(context.Context, string, time.Time) (state.Observation, error) {
+func (brokenStore) Hit(context.Context, string, string, time.Time) (state.Observation, error) {
 	return state.Observation{}, errors.New("connection refused")
 }
 func (brokenStore) SetScores(context.Context, map[string]float64, time.Duration) error {
@@ -481,5 +481,107 @@ func TestTenantsAreRoutedAndIsolated(t *testing.T) {
 	}
 	if col.got[0].TenantID != "shop" || col.got[1].TenantID != "news" {
 		t.Fatalf("events carry the wrong tenant: %+v", col.got[:2])
+	}
+}
+
+func TestConnectionHeaderCannotDropDecisionHeaders(t *testing.T) {
+	h := newHarness(t, state.NewMemory(), true)
+	// Headers named in Connection are removed by the reverse proxy. A
+	// client must not be able to use that to hide the decision.
+	rec := h.do("/products", "Mozilla/5.0", http.Header{"Connection": {"X-Tarpit-Decision, X-Tarpit-Client-Id"}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d", rec.Code)
+	}
+	got := <-h.seen
+	if got.Get(HeaderDecision) != "allow" || got.Get(HeaderClientID) == "" {
+		t.Fatalf("decision headers were dropped: %v", got)
+	}
+}
+
+func TestDeceiveNeverServesPartialContent(t *testing.T) {
+	// This upstream honours Range, so a 206 would carry real data.
+	px, _, _, _ := newDeceptionHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Range") != "" || r.Header.Get("If-None-Match") != "" {
+			w.WriteHeader(http.StatusPartialContent)
+		}
+		_, _ = io.WriteString(w, catalogJSON)
+	}, nil)
+
+	for _, hdr := range []http.Header{
+		{"Range": {"bytes=0-50"}},
+		{"Connection": {"Accept-Encoding"}, "If-None-Match": {`"abc"`}},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/fake/products", nil)
+		req.RemoteAddr = "198.51.100.4:999"
+		req.Header.Set("User-Agent", "Mozilla/5.0")
+		for k, v := range hdr {
+			req.Header[k] = v
+		}
+		rec := httptest.NewRecorder()
+		px.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "10.50") {
+			t.Fatalf("%v: got %d %s", hdr, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestDeceiveWithholdsOtherSuccessStatuses(t *testing.T) {
+	px, _, _, _ := newDeceptionHarness(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = io.WriteString(w, catalogJSON)
+	}, nil)
+	rec := serve(px, "/fake/products")
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "price") {
+		t.Fatalf("real data leaked: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAddressLimitCatchesRotatingFingerprints(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer up.Close()
+	p, err := policy.Parse([]byte(`{"version":1,"rules":[
+		{"id":"per-client","action":"throttle","rate_limit_per_minute":5,"ip_rate_limit_per_minute":10}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ips, _ := fingerprint.NewIPResolver(nil)
+	px, err := New(Config{
+		Routes:       routesFor(t, p, up.URL),
+		Store:        state.NewMemory(),
+		Fingerprints: fingerprint.NewBuilder(ips, nil),
+		Metrics:      NewMetrics(prometheus.NewRegistry()),
+		Now:          func() time.Time { return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A new user agent on every request makes a new client each time, so
+	// only the address limit can stop it.
+	codes := map[int]int{}
+	for i := range 15 {
+		req := httptest.NewRequest(http.MethodGet, "/items", nil)
+		req.RemoteAddr = "203.0.113.50:4000"
+		req.Header.Set("User-Agent", "bot/"+strconv.Itoa(i))
+		rec := httptest.NewRecorder()
+		px.ServeHTTP(rec, req)
+		codes[rec.Code]++
+	}
+	if codes[http.StatusOK] != 10 || codes[http.StatusTooManyRequests] != 5 {
+		t.Fatalf("answers = %v", codes)
+	}
+
+	// Another address is not affected.
+	req := httptest.NewRequest(http.MethodGet, "/items", nil)
+	req.RemoteAddr = "203.0.113.51:4000"
+	rec := httptest.NewRecorder()
+	px.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("other address got %d", rec.Code)
 	}
 }

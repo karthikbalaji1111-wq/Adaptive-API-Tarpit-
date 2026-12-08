@@ -43,27 +43,41 @@ func NewMemory() *Memory {
 }
 
 // Hit implements Store.
-func (m *Memory) Hit(_ context.Context, clientID string, now time.Time) (Observation, error) {
-	s := m.shard(clientID)
+func (m *Memory) Hit(_ context.Context, clientID, addrKey string, now time.Time) (Observation, error) {
 	b := bucketOf(now)
-
-	s.mu.Lock()
-	c, ok := s.clients[clientID]
-	if !ok {
-		c = &counter{bucket: b}
-		s.clients[clientID] = c
+	prev, curr := m.count(clientID, b)
+	obs := Observation{Rate: slidingRate(prev, curr, now)}
+	if addrKey != "" {
+		// Address counters share the map, under a prefix no client id has.
+		prev, curr := m.count(addrPrefix+addrKey, b)
+		obs.IPRate = slidingRate(prev, curr, now)
 	}
-	c.roll(b)
-	c.curr++
-	prev, curr := c.prev, c.curr
+
+	s := m.shard(clientID)
+	s.mu.Lock()
 	sc := s.scores[clientID]
 	s.mu.Unlock()
-
-	obs := Observation{Rate: slidingRate(prev, curr, now)}
 	if now.Before(sc.expires) {
 		obs.RiskScore = sc.value
 	}
 	return obs, nil
+}
+
+const addrPrefix = "addr\x00"
+
+// count adds one request to key in bucket b and returns both buckets.
+func (m *Memory) count(key string, b int64) (prev, curr int64) {
+	s := m.shard(key)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.clients[key]
+	if !ok {
+		c = &counter{bucket: b}
+		s.clients[key] = c
+	}
+	c.roll(b)
+	c.curr++
+	return c.prev, c.curr
 }
 
 // SetScores implements Store.

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
@@ -30,6 +31,17 @@ const (
 	MaxPasswordLen = 256
 )
 
+// hashSlots caps how many argon2 hashes run at once. Each one takes
+// argonMemory, so without a cap a burst of sign in requests could use up
+// all of the server's memory. Callers past the cap wait their turn.
+var hashSlots = make(chan struct{}, max(4, runtime.GOMAXPROCS(0)))
+
+func argonKey(password, salt []byte, time, memory uint32, threads uint8, keyLen uint32) []byte {
+	hashSlots <- struct{}{}
+	defer func() { <-hashSlots }()
+	return argon2.IDKey(password, salt, time, memory, threads, keyLen)
+}
+
 // HashPassword returns an argon2id hash in the usual PHC string format.
 func HashPassword(password string) (string, error) {
 	if len(password) < MinPasswordLen || len(password) > MaxPasswordLen {
@@ -39,7 +51,7 @@ func HashPassword(password string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	key := argonKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	b64 := base64.RawStdEncoding
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version, argonMemory, argonTime, argonThreads, b64.EncodeToString(salt), b64.EncodeToString(key)), nil
@@ -73,7 +85,7 @@ func CheckPassword(hash, password string) bool {
 	if err1 != nil || err2 != nil || len(want) == 0 || len(want) > 64 {
 		return false
 	}
-	got := argon2.IDKey([]byte(password), salt, time, memory, threads, uint32(len(want))) //nolint:gosec // len checked above
+	got := argonKey([]byte(password), salt, time, memory, threads, uint32(len(want))) //nolint:gosec // len checked above
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 

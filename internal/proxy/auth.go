@@ -91,7 +91,7 @@ func (p *Proxy) authorize(w http.ResponseWriter, r *http.Request) {
 	case d.Action == policy.ActionBlock, d.Action == policy.ActionDeceive:
 		refuse("block", http.StatusForbidden, "forbidden")
 		return
-	case d.Action == policy.ActionThrottle && j.rateKnown && j.req.RequestsPerMinute > float64(d.RateLimit):
+	case j.rateKnown && d.OverLimit(&j.req):
 		ev.Action = "throttle"
 		p.finish(start, route.TenantID, ev.Action, d.RuleID)
 		p.tooManyRequests(rec, start)

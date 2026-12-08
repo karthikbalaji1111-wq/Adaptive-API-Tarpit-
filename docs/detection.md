@@ -105,6 +105,10 @@ three or more ids fixed both: 37 of 37 addresses flagged, and no person.
 
 ## Known limits
 
+A scraper that changes its user agent on every request is a new client to
+the scorer each time. The proxy's per address limits, described in
+security.md, are the answer to that, not the scorer.
+
 A botnet that sends a single request from each address leaves too little
 per address for any per-client feature, including chains, since clients
 with fewer than three requests are not scored. Crawling ids in a shuffled

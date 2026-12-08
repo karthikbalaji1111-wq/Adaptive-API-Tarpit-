@@ -206,11 +206,15 @@ func run() error {
 		Addr:              cfg.listenAddr,
 		Handler:           telemetry.TraceHandler(api.Handler(), "control"),
 		ReadHeaderTimeout: 10 * time.Second,
+		// Bodies are at most 1 MiB, so a client still sending after this
+		// long is only holding a connection open.
+		ReadTimeout: 30 * time.Second,
 		// Long polls hold a request open for up to a minute.
-		WriteTimeout: 75 * time.Second,
-		IdleTimeout:  120 * time.Second,
-		ErrorLog:     slog.NewLogLogger(log.Handler(), slog.LevelWarn),
-		BaseContext:  func(net.Listener) context.Context { return ctx },
+		WriteTimeout:   75 * time.Second,
+		IdleTimeout:    120 * time.Second,
+		MaxHeaderBytes: 64 << 10,
+		ErrorLog:       slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		BaseContext:    func(net.Listener) context.Context { return ctx },
 	}
 	reg := telemetry.NewRegistry()
 	admin := &http.Server{

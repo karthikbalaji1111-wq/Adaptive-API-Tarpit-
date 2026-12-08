@@ -223,6 +223,45 @@ func TestLoginFailuresAreLimited(t *testing.T) {
 	}
 }
 
+func TestLoginLimitHoldsUnderConcurrentAttempts(t *testing.T) {
+	e := newEnv(t, nil)
+	anon := e.bearer("")
+	var mu sync.Mutex
+	counts := map[int]int{}
+	var wg sync.WaitGroup
+	for range 40 {
+		wg.Go(func() {
+			r := anon.call("POST", "/v1/auth/login", map[string]string{"email": rootEmail, "password": "wrong password!!"})
+			mu.Lock()
+			counts[r.status]++
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	// Only the first ten may be checked; the rest must be refused.
+	if counts[http.StatusUnauthorized] != 10 || counts[http.StatusTooManyRequests] != 30 {
+		t.Fatalf("answers = %v", counts)
+	}
+}
+
+func TestLoginLimiterRefundsSuccess(t *testing.T) {
+	l := newLoginLimiter(2, time.Minute)
+	if l.take("ip:a", "user:x") != 0 || l.take("ip:a", "user:y") != 0 {
+		t.Fatal("first two attempts should pass")
+	}
+	l.refund("ip:a")
+	if l.take("ip:a", "user:z") != 0 {
+		t.Fatal("a refunded attempt should free a slot")
+	}
+	if l.take("ip:a", "user:w") == 0 {
+		t.Fatal("third counted attempt should wait")
+	}
+	// A refused attempt counts against nothing.
+	if l.seen["user:w"] != nil {
+		t.Fatal("refused attempt was counted")
+	}
+}
+
 func TestRolesAndKeys(t *testing.T) {
 	e := newEnv(t, nil)
 	admin := e.bearer(adminToken)
@@ -244,8 +283,10 @@ func TestRolesAndKeys(t *testing.T) {
 	owner := e.login("owner@example.com", "owner password 123")
 	owner.do("GET", "/v1/users", nil, http.StatusForbidden, nil)
 
-	// A new member can be given a first password when invited.
-	owner.do("PUT", "/v1/tenants/shop/members", map[string]any{"email": "dev@example.com", "role": "viewer", "password": "dev password 1234"}, http.StatusOK, nil)
+	// Only a superadmin can give a new member a first password. An owner
+	// who could would keep a way into that person's account.
+	owner.do("PUT", "/v1/tenants/shop/members", map[string]any{"email": "dev@example.com", "role": "viewer", "password": "dev password 1234"}, http.StatusForbidden, nil)
+	admin.do("PUT", "/v1/tenants/shop/members", map[string]any{"email": "dev@example.com", "role": "viewer", "password": "dev password 1234"}, http.StatusOK, nil)
 	dev := e.login("dev@example.com", "dev password 1234")
 	dev.do("GET", "/v1/tenants/shop/policy", nil, http.StatusOK, nil)
 
@@ -333,7 +374,17 @@ func TestRolesAndKeys(t *testing.T) {
 	if ti.Name != "Shop EU" || ti.Upstream != "http://shop:8000" {
 		t.Fatalf("patched = %+v", ti)
 	}
-	owner.do("PATCH", "/v1/tenants/shop", map[string]any{"hosts": []string{"api.blog.example"}}, http.StatusConflict, nil)
+	admin.do("PATCH", "/v1/tenants/shop", map[string]any{"hosts": []string{"api.blog.example"}}, http.StatusConflict, nil)
+
+	// Only superadmins may move traffic. Sending the current values, as
+	// the dashboard does when renaming, is still allowed.
+	owner.do("PATCH", "/v1/tenants/shop", map[string]any{"upstream": "http://169.254.169.254"}, http.StatusForbidden, nil)
+	owner.do("PATCH", "/v1/tenants/shop", map[string]any{"hosts": []string{"*"}}, http.StatusForbidden, nil)
+	owner.do("PATCH", "/v1/tenants/shop", map[string]any{"name": "Shop", "hosts": []string{"api.shop.example"}, "upstream": "http://shop:8000"}, http.StatusOK, nil)
+	admin.do("PATCH", "/v1/tenants/shop", map[string]any{"upstream": "http://shop-v2:8000"}, http.StatusOK, &ti)
+	if ti.Upstream != "http://shop-v2:8000" {
+		t.Fatalf("patched = %+v", ti)
+	}
 	owner.do("PATCH", "/v1/tenants/shop", map[string]any{"colour": "red"}, http.StatusBadRequest, nil)
 }
 

@@ -6,6 +6,7 @@ import { Empty, ErrorBanner, Loading, PageHead } from "../components/ui";
 import { api, atLeast, type Role } from "../lib/api";
 import { ago, dateTime } from "../lib/format";
 import { useAction, useLoad } from "../lib/hooks";
+import { useSession } from "../lib/session";
 
 const ROLE_HELP: Record<Role, string> = {
   owner: "everything, including members",
@@ -149,6 +150,9 @@ export function Members() {
   const { tenant = "" } = useParams();
   const { role } = useShell();
   const isOwner = atLeast(role, "owner");
+  const { me } = useSession();
+  // Only superadmins may set someone else's first password.
+  const canSetPassword = !!me?.user.superadmin;
   const members = useLoad(`members:${tenant}`, () => api.members(tenant));
   const [email, setEmail] = useState("");
   const [newRole, setNewRole] = useState<Role>("viewer");
@@ -195,10 +199,12 @@ export function Members() {
               ))}
             </select>
           </label>
-          <label className="field">
-            First password (optional, for new people without SSO)
-            <input type="password" minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
-          </label>
+          {canSetPassword && (
+            <label className="field">
+              First password (optional, for new people without SSO)
+              <input type="password" minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+            </label>
+          )}
           <button className="primary" type="submit" disabled={add.busy} style={{ alignSelf: "flex-end" }}>
             Add or update
           </button>

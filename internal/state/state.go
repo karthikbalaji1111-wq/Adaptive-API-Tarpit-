@@ -14,6 +14,10 @@ type Observation struct {
 	// Rate is requests per minute, counting the current request.
 	Rate float64
 
+	// IPRate is requests per minute from every client at the client's
+	// address. Zero unless Hit was given an address key.
+	IPRate float64
+
 	// RiskScore is the latest score from the scoring service, from 0 for
 	// clearly human to 100 for clearly a bot. Zero when there is none.
 	RiskScore float64
@@ -22,8 +26,10 @@ type Observation struct {
 // Store records requests and reports what is known about each client.
 type Store interface {
 	// Hit records one request from the client and returns its current
-	// rate and risk score, in a single round trip.
-	Hit(ctx context.Context, clientID string, now time.Time) (Observation, error)
+	// rate and risk score, in a single round trip. When addrKey is not
+	// empty the request is also counted for that address, and IPRate is
+	// filled in.
+	Hit(ctx context.Context, clientID, addrKey string, now time.Time) (Observation, error)
 
 	// SetScores saves risk scores from the scoring service. Scores expire
 	// after ttl, so a client the scorer stops seeing goes back to zero.

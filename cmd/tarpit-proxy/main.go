@@ -117,8 +117,8 @@ func loadSettings(env *config.Env) (*settings, error) {
 	if s.deceptionSecret != "" && len(s.deceptionSecret) < 32 {
 		env.Fail("TARPIT_DECEPTION_SECRET must be at least 32 characters")
 	}
-	if s.adminAPIToken != "" && len(s.adminAPIToken) < 16 {
-		env.Fail("TARPIT_ADMIN_API_TOKEN must be at least 16 characters")
+	if s.adminAPIToken != "" && len(s.adminAPIToken) < 32 {
+		env.Fail("TARPIT_ADMIN_API_TOKEN must be at least 32 characters")
 	}
 	if s.maxTarpitted < 1 {
 		env.Fail("TARPIT_MAX_TARPITTED must be at least 1")

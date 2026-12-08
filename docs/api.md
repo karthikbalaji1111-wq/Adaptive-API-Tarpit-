@@ -82,7 +82,8 @@ Creating a tenant takes {"id", "name", "hosts", "upstream",
 "owner_email"}. The id is a short slug. Hosts are the Host header values
 the tenant answers on, with an optional port; "*" matches every host no
 other tenant claims. A host can belong to one tenant only. The owner is invited by email and gets the owner role. PATCH takes
-any of name, hosts, upstream and disabled.
+any of name, hosts, upstream and disabled. Only a superadmin may change
+hosts or upstream, since they decide where traffic goes.
 
 Policies:
 
@@ -107,9 +108,9 @@ Members and keys:
     POST   /v1/tenants/{t}/keys                         admin, {"name", "role", "expires_in"}
     DELETE /v1/tenants/{t}/keys/{key}                   admin
 
-PUT on members adds a person or changes their role. The password is only
-used when the email belongs to nobody yet; otherwise the person keeps
-their own. A key can have any role up to admin, never stronger than the
+PUT on members adds a person or changes their role. Only a superadmin may
+send a password, and it is only used when the email belongs to nobody yet;
+otherwise the person keeps their own. A key can have any role up to admin, never stronger than the
 person who makes it, and expires_in is a duration such as 720h. The key
 itself is shown once, in the answer to POST, and only its hash is kept.
 

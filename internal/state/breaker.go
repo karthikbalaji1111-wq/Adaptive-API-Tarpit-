@@ -47,12 +47,12 @@ func NewBreaker(s Store, threshold int, cooldown time.Duration, onChange func(op
 }
 
 // Hit records a request unless the breaker is open.
-func (b *Breaker) Hit(ctx context.Context, clientID string, now time.Time) (Observation, error) {
+func (b *Breaker) Hit(ctx context.Context, clientID, addrKey string, now time.Time) (Observation, error) {
 	probe, ok := b.allow()
 	if !ok {
 		return Observation{}, ErrSkipped
 	}
-	obs, err := b.Store.Hit(ctx, clientID, now)
+	obs, err := b.Store.Hit(ctx, clientID, addrKey, now)
 	b.done(ctx, err, probe)
 	return obs, err
 }

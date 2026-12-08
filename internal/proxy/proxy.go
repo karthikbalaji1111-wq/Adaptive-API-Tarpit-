@@ -39,7 +39,16 @@ type RouteSource interface {
 	Current() *bundle.Runtime
 }
 
-type routeKey struct{}
+type forwardKey struct{}
+
+// forwardInfo is what the reverse proxy needs to build the upstream
+// request. It travels in the request context.
+type forwardInfo struct {
+	route    *bundle.Route
+	clientID string
+	decision policy.Action
+	ruleID   string
+}
 
 // Config holds everything the proxy needs.
 type Config struct {
@@ -135,12 +144,16 @@ func New(cfg Config) (*Proxy, error) {
 	p := &Proxy{cfg: cfg}
 	p.forward = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			route := pr.In.Context().Value(routeKey{}).(*bundle.Route)
-			pr.SetURL(route.Upstream)
+			info := pr.In.Context().Value(forwardKey{}).(forwardInfo)
+			pr.SetURL(info.route.Upstream)
 			pr.SetXForwarded()
 			if cfg.PreserveHost {
 				pr.Out.Host = pr.In.Host
 			}
+			// Headers are set here, after the reverse proxy has dropped the
+			// ones the client named in Connection. Set earlier, a client
+			// could make the proxy remove them with "Connection: X-Tarpit-Decision".
+			setForwardHeaders(pr.Out.Header, info)
 		},
 		Transport:      cfg.Transport,
 		ErrorHandler:   p.upstreamError,
@@ -239,10 +252,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(rec, http.StatusForbidden, "forbidden")
 		return
 
-	case d.Action == policy.ActionThrottle && rateKnown && req.RequestsPerMinute > float64(d.RateLimit):
+	case rateKnown && d.OverLimit(&req):
 		ev.Action = "throttle"
 		p.finish(start, route.TenantID, ev.Action, d.RuleID)
-		logger.Info("request throttled", "rate", req.RequestsPerMinute, "limit", d.RateLimit)
+		logger.Info("request throttled", "rate", req.RequestsPerMinute, "limit", d.RateLimit,
+			"ip_rate", req.IPRequestsPerMinute, "ip_limit", d.IPRateLimit)
 		p.tooManyRequests(rec, start)
 		return
 	}
@@ -274,8 +288,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ip:       ev.IP,
 			route:    r.URL.Path,
 		}))
-		// Ask for a plain body so it can be rewritten.
-		r.Header.Set("Accept-Encoding", "identity")
 	}
 
 	var out http.ResponseWriter = rec
@@ -287,14 +299,36 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = tarpit.NewWriter(r.Context(), rec, d.Tarpit.BytesPerSecond, deadline)
 	}
 
-	stripInternalHeaders(r.Header)
-	r.Header.Set(HeaderClientID, fp.ClientID)
-	r.Header.Set(HeaderDecision, string(d.Action))
-	if d.RuleID != "" {
-		r.Header.Set(HeaderRule, d.RuleID)
-	}
-	r = r.WithContext(context.WithValue(r.Context(), routeKey{}, route))
+	r = r.WithContext(context.WithValue(r.Context(), forwardKey{}, forwardInfo{
+		route:    route,
+		clientID: fp.ClientID,
+		decision: d.Action,
+		ruleID:   d.RuleID,
+	}))
 	p.forward.ServeHTTP(out, r)
+}
+
+// partialHeaders ask the upstream for part of a response, or for nothing
+// if it has not changed. A deceived client must always get a full body we
+// can rewrite, so these are removed from its requests.
+var partialHeaders = []string{"Range", "If-Range", "If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since"}
+
+// setForwardHeaders tells the upstream what the proxy decided. Copies a
+// client sent are removed first, so the upstream can trust them.
+func setForwardHeaders(h http.Header, info forwardInfo) {
+	stripInternalHeaders(h)
+	h.Set(HeaderClientID, info.clientID)
+	h.Set(HeaderDecision, string(info.decision))
+	if info.ruleID != "" {
+		h.Set(HeaderRule, info.ruleID)
+	}
+	if info.decision == policy.ActionDeceive {
+		// Ask for a plain, whole body so it can be rewritten.
+		h.Set("Accept-Encoding", "identity")
+		for _, name := range partialHeaders {
+			h.Del(name)
+		}
+	}
 }
 
 // judgement is what the policy decided about one request, with what it
@@ -324,7 +358,14 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 	// This keeps a network round trip off the hot path when it is not needed.
 	rateKnown := true
 	if engine.NeedsState() {
-		obs, err := p.hit(r.Context(), stateKey, start)
+		// Count the address too when a rule asks for it. A client can look
+		// new on every request by changing its user agent or headers, but
+		// it cannot change its address as easily.
+		addrKey := ""
+		if engine.NeedsIPRate() && fp.IP.IsValid() {
+			addrKey = route.TenantID + ":" + fp.IP.String()
+		}
+		obs, err := p.hit(r.Context(), stateKey, addrKey, start)
 		if err != nil {
 			p.cfg.Metrics.storeErrors.Inc()
 			if !errors.Is(err, state.ErrSkipped) {
@@ -340,6 +381,7 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 			rateKnown = false
 		}
 		req.RequestsPerMinute = obs.Rate
+		req.IPRequestsPerMinute = obs.IPRate
 		req.RiskScore = obs.RiskScore
 	}
 	ev.RatePerMinute = req.RequestsPerMinute
@@ -364,10 +406,10 @@ func (p *Proxy) tooManyRequests(w http.ResponseWriter, now time.Time) {
 	writeJSONError(w, http.StatusTooManyRequests, "too many requests")
 }
 
-func (p *Proxy) hit(ctx context.Context, clientID string, now time.Time) (state.Observation, error) {
+func (p *Proxy) hit(ctx context.Context, clientID, addrKey string, now time.Time) (state.Observation, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.StoreTimeout)
 	defer cancel()
-	return p.cfg.Store.Hit(ctx, clientID, now)
+	return p.cfg.Store.Hit(ctx, clientID, addrKey, now)
 }
 
 func (p *Proxy) finish(start time.Time, tenant, action, rule string) {

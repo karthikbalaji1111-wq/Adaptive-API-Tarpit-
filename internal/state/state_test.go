@@ -44,7 +44,7 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 		var obs Observation
 		for i := 0; i < 5; i++ {
 			var err error
-			obs, err = s.Hit(ctx, "a", start.Add(time.Duration(i)*time.Second))
+			obs, err = s.Hit(ctx, "a", "", start.Add(time.Duration(i)*time.Second))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -56,9 +56,9 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 
 	t.Run("clients are separate", func(t *testing.T) {
 		s := newStore(t)
-		_, _ = s.Hit(ctx, "a", start)
-		_, _ = s.Hit(ctx, "a", start)
-		obs, err := s.Hit(ctx, "b", start)
+		_, _ = s.Hit(ctx, "a", "", start)
+		_, _ = s.Hit(ctx, "a", "", start)
+		obs, err := s.Hit(ctx, "b", "", start)
 		if err != nil || obs.Rate != 1 {
 			t.Fatalf("got %v, %v", obs, err)
 		}
@@ -67,10 +67,10 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 	t.Run("last minute is weighted", func(t *testing.T) {
 		s := newStore(t)
 		for i := 0; i < 10; i++ {
-			_, _ = s.Hit(ctx, "a", start.Add(10*time.Second))
+			_, _ = s.Hit(ctx, "a", "", start.Add(10*time.Second))
 		}
 		// Half way through the next minute, 10 old requests count as 5.
-		obs, err := s.Hit(ctx, "a", start.Add(90*time.Second))
+		obs, err := s.Hit(ctx, "a", "", start.Add(90*time.Second))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,9 +82,9 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 	t.Run("old traffic is forgotten", func(t *testing.T) {
 		s := newStore(t)
 		for i := 0; i < 10; i++ {
-			_, _ = s.Hit(ctx, "a", start)
+			_, _ = s.Hit(ctx, "a", "", start)
 		}
-		obs, err := s.Hit(ctx, "a", start.Add(3*time.Minute))
+		obs, err := s.Hit(ctx, "a", "", start.Add(3*time.Minute))
 		if err != nil || obs.Rate != 1 {
 			t.Fatalf("got %v, %v", obs, err)
 		}
@@ -98,7 +98,7 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 			go func() {
 				defer wg.Done()
 				for i := 0; i < 50; i++ {
-					if _, err := s.Hit(ctx, "shared", start); err != nil {
+					if _, err := s.Hit(ctx, "shared", "", start); err != nil {
 						t.Error(err)
 						return
 					}
@@ -106,7 +106,7 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 			}()
 		}
 		wg.Wait()
-		obs, _ := s.Hit(ctx, "shared", start)
+		obs, _ := s.Hit(ctx, "shared", "", start)
 		if obs.Rate != 401 {
 			t.Fatalf("got %v, want 401", obs.Rate)
 		}
@@ -120,11 +120,11 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 		if err := s.SetScores(ctx, nil, time.Hour); err != nil {
 			t.Fatal(err)
 		}
-		obs, err := s.Hit(ctx, "bot", time.Now())
+		obs, err := s.Hit(ctx, "bot", "", time.Now())
 		if err != nil || obs.RiskScore != 87.5 {
 			t.Fatalf("got %+v, %v", obs, err)
 		}
-		obs, _ = s.Hit(ctx, "nobody", time.Now())
+		obs, _ = s.Hit(ctx, "nobody", "", time.Now())
 		if obs.RiskScore != 0 {
 			t.Fatalf("unknown client should score 0, got %v", obs.RiskScore)
 		}
@@ -137,8 +137,39 @@ func storeContract(t *testing.T, newStore func(t *testing.T) Store) {
 	})
 }
 
+// addrContract checks that requests are counted per address as well as
+// per client, so a client that changes its fingerprint every time is
+// still seen.
+func addrContract(t *testing.T, s Store) {
+	ctx := context.Background()
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	var obs Observation
+	var err error
+	for i := range 4 {
+		obs, err = s.Hit(ctx, fmt.Sprintf("acme:client%d", i), "acme:192.0.2.7", start)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if obs.Rate != 1 || obs.IPRate != 4 {
+		t.Fatalf("got %+v, want rate 1 and address rate 4", obs)
+	}
+	// Another address, and a hit without one, are counted apart.
+	if obs, _ = s.Hit(ctx, "acme:other", "acme:192.0.2.8", start); obs.IPRate != 1 {
+		t.Fatalf("other address = %+v", obs)
+	}
+	if obs, _ = s.Hit(ctx, "acme:client0", "", start); obs.IPRate != 0 || obs.Rate != 2 {
+		t.Fatalf("no address = %+v", obs)
+	}
+	// Half way through the next minute, half of the last one still counts.
+	if obs, _ = s.Hit(ctx, "acme:new", "acme:192.0.2.7", start.Add(90*time.Second)); obs.IPRate != 3 {
+		t.Fatalf("next minute = %+v, want address rate 3", obs)
+	}
+}
+
 func TestMemoryStore(t *testing.T) {
 	storeContract(t, func(*testing.T) Store { return NewMemory() })
+	addrContract(t, NewMemory())
 }
 
 func TestRedisStore(t *testing.T) {
@@ -148,6 +179,32 @@ func TestRedisStore(t *testing.T) {
 		t.Cleanup(func() { _ = client.Close() })
 		return NewRedis(client, "test:")
 	})
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	addrContract(t, NewRedis(client, "test:"))
+}
+
+func TestRedisAddressHitLoadsScript(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer client.Close()
+	s := NewRedis(client, "t:")
+	ctx := context.Background()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	// A fresh server has no cached script; the pipeline must recover.
+	if err := client.ScriptFlush(ctx).Err(); err != nil {
+		t.Fatal(err)
+	}
+	obs, err := s.Hit(ctx, "x", "acme:192.0.2.1", now)
+	if err != nil || obs.Rate != 1 || obs.IPRate != 1 {
+		t.Fatalf("got %+v, %v", obs, err)
+	}
+	key := fmt.Sprintf("t:addr:{acme:192.0.2.1}:%d", bucketOf(now))
+	if ttl := mr.TTL(key); ttl != 2*time.Minute {
+		t.Fatalf("address key ttl = %v, want 2m", ttl)
+	}
 }
 
 func TestRedisKeysExpire(t *testing.T) {
@@ -157,7 +214,7 @@ func TestRedisKeysExpire(t *testing.T) {
 	s := NewRedis(client, "t:")
 
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	if _, err := s.Hit(context.Background(), "x", now); err != nil {
+	if _, err := s.Hit(context.Background(), "x", "", now); err != nil {
 		t.Fatal(err)
 	}
 	key := fmt.Sprintf("t:rate:{x}:%d", bucketOf(now))
@@ -172,7 +229,7 @@ func TestRedisErrorIsReturned(t *testing.T) {
 	defer client.Close()
 	mr.Close()
 
-	if _, err := NewRedis(client, "").Hit(context.Background(), "x", time.Now()); err == nil {
+	if _, err := NewRedis(client, "").Hit(context.Background(), "x", "", time.Now()); err == nil {
 		t.Fatal("expected an error when redis is down")
 	}
 }
@@ -180,8 +237,8 @@ func TestRedisErrorIsReturned(t *testing.T) {
 func TestMemorySweep(t *testing.T) {
 	m := NewMemory()
 	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	_, _ = m.Hit(context.Background(), "old", start)
-	_, _ = m.Hit(context.Background(), "new", start.Add(2*time.Minute))
+	_, _ = m.Hit(context.Background(), "old", "", start)
+	_, _ = m.Hit(context.Background(), "new", "", start.Add(2*time.Minute))
 	m.Sweep(start.Add(2 * time.Minute))
 	if m.Len() != 1 {
 		t.Fatalf("got %d clients, want 1", m.Len())
@@ -196,7 +253,7 @@ func BenchmarkMemoryHit(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		i := 0
 		for pb.Next() {
-			_, _ = m.Hit(ctx, fmt.Sprintf("c%d", i%1024), now)
+			_, _ = m.Hit(ctx, fmt.Sprintf("c%d", i%1024), "", now)
 			i++
 		}
 	})

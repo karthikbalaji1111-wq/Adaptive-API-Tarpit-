@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -168,6 +169,16 @@ func (a *API) patchTenant(w http.ResponseWriter, r *http.Request, p *principal, 
 	if in.Disabled != nil {
 		next.Disabled = *in.Disabled
 	}
+	// Hosts and upstream decide where the proxies send traffic. A tenant
+	// admin who could point the upstream at an internal address, such as
+	// a cloud metadata service, would turn the proxy into a way into the
+	// private network, and one who could claim any host, or the * catch
+	// all, could take traffic meant for others. So only superadmins may
+	// change them. Sending the current values back is fine.
+	if !p.superadmin && (!slices.Equal(next.Hosts, cur.Hosts) || next.Upstream != cur.Upstream) {
+		writeError(w, http.StatusForbidden, "only superadmins can change a tenant's hosts or upstream")
+		return
+	}
 	t, err := a.db.UpdateTenant(r.Context(), next, p.actor)
 	if err != nil {
 		a.storeError(w, "patch tenant", err)
@@ -318,6 +329,13 @@ func (a *API) setMember(w http.ResponseWriter, r *http.Request, p *principal, id
 		Password string `json:"password"`
 	}
 	if !readJSON(w, r, &in) {
+		return
+	}
+	// Whoever sets a first password knows it. A tenant owner who did that
+	// for someone new would keep a way into that account, and into every
+	// tenant the person is added to later. So only superadmins may.
+	if in.Password != "" && !p.superadmin {
+		writeError(w, http.StatusForbidden, "only superadmins can set a password; new people sign in with SSO or get one from a superadmin")
 		return
 	}
 	m, err := a.db.SetMember(r.Context(), id, in.Email, in.Name, in.Role, in.Password, p.actor)
