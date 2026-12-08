@@ -13,6 +13,7 @@
 package sim
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -25,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/pow"
 )
 
 // Kind is a type of simulated client.
@@ -65,6 +68,11 @@ type Config struct {
 	// sent in, the way a TLS-terminating edge passes it on. Every request
 	// also says it arrived over HTTPS, as it would behind such an edge.
 	JA4Header string
+
+	// SessionScript says the site's pages load the proxy's session.js,
+	// so browsers solve its challenge for a session cookie before they
+	// start. Bots that run no script never do.
+	SessionScript bool
 
 	// Seed makes runs repeatable.
 	Seed uint64
@@ -168,17 +176,26 @@ type agent struct {
 	prof   profile
 	ip     string
 
-	// cookies holds what the server set, for clients that keep cookies.
-	// It sends every cookie back, Secure ones too, because the simulator
-	// plays the HTTPS edge as well.
-	cookies map[string]string
+	// jars hold what the server set, for clients that keep cookies, keyed
+	// by address for clients that keep one jar per address. Every cookie
+	// goes back, Secure ones too, because the simulator plays the HTTPS
+	// edge as well.
+	jars        map[string]map[string]string
+	jarPerAddr  bool
+	runsScripts bool
 }
 
-// keepsCookies says which kinds send cookies back as a browser does.
-// People and headless Chrome are real browsers. The other bots send each
-// request on its own, as curl_cffi, requests and Go do unless told to
+// keepsCookies says which kinds send cookies back. People and headless
+// Chrome are real browsers. The impersonator keeps one jar per exit
+// address, so a cookie never links two of its addresses. The other bots
+// send each request on its own, as requests and Go do unless told to
 // keep a session.
 func keepsCookies(kind Kind) bool {
+	return kind == Human || kind == Headless || kind == Impersonator
+}
+
+// isBrowser says which kinds run a page's scripts.
+func isBrowser(kind Kind) bool {
 	return kind == Human || kind == Headless
 }
 
@@ -199,10 +216,103 @@ func newAgent(cfg Config, kind Kind, n int, truth Truth, rep *Report) *agent {
 	}
 	a.prof = profileFor(kind, rng)
 	if keepsCookies(kind) {
-		a.cookies = map[string]string{}
+		a.jars = map[string]map[string]string{}
+		a.jarPerAddr = kind == Impersonator
 	}
+	a.runsScripts = cfg.SessionScript && isBrowser(kind)
 	return a
 }
+
+// do sends one request the way this client sends them, with its headers,
+// address and cookies, and keeps any cookies the answer sets.
+func (a *agent) do(ctx context.Context, method, path string, body []byte, referer string) (*http.Response, error) {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, a.cfg.Target+path, rd)
+	if err != nil {
+		return nil, err
+	}
+	if a.cfg.Host != "" {
+		req.Host = a.cfg.Host
+	}
+	for k, v := range a.prof.headers {
+		req.Header[k] = v
+	}
+	req.Header.Set("User-Agent", a.prof.ua)
+	req.Header.Set("X-Forwarded-For", a.ip)
+	if a.cfg.JA4Header != "" {
+		req.Header.Set(a.cfg.JA4Header, a.prof.ja4)
+		req.Header.Set("X-Forwarded-Proto", "https")
+	}
+	if referer != "" {
+		req.Header.Set("Referer", referer)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	jar := a.jar()
+	for name, value := range jar {
+		req.AddCookie(&http.Cookie{Name: name, Value: value}) //nolint:gosec // a request cookie carries no attributes
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if jar != nil {
+		for _, c := range resp.Cookies() {
+			jar[c.Name] = c.Value
+		}
+	}
+	return resp, nil
+}
+
+// jar returns the cookies for the current address, or nil for clients
+// that keep none.
+func (a *agent) jar() map[string]string {
+	if a.jars == nil {
+		return nil
+	}
+	key := ""
+	if a.jarPerAddr {
+		key = a.ip
+	}
+	j := a.jars[key]
+	if j == nil {
+		j = map[string]string{}
+		a.jars[key] = j
+	}
+	return j
+}
+
+// earnSession does what session.js does when a page loads: fetch a
+// challenge, solve it and trade the answer for a session cookie. The
+// time it takes counts against the client, as it would for a person.
+func (a *agent) earnSession(ctx context.Context) {
+	if !a.runsScripts {
+		return
+	}
+	var c struct {
+		Challenge string `json:"challenge"`
+		Bits      int    `json:"bits"`
+	}
+	resp, err := a.do(ctx, http.MethodGet, sessionPrefix+"challenge", nil, "")
+	if err != nil {
+		return
+	}
+	err = json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&c)
+	_ = resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK || c.Challenge == "" || c.Bits > 24 {
+		return
+	}
+	body, _ := json.Marshal(map[string]string{"challenge": c.Challenge, "nonce": pow.Solve(c.Challenge, c.Bits)})
+	if resp, err = a.do(ctx, http.MethodPost, sessionPrefix+"session", body, ""); err == nil {
+		_ = resp.Body.Close()
+	}
+}
+
+const sessionPrefix = "/.well-known/tarpit/"
 
 // Addresses come from 198.18.0.0/15, which is set aside for benchmarks,
 // so nothing real is named. Each kind gets its own block of 8192, so two
@@ -238,6 +348,7 @@ func kindIndex(kind Kind) uint32 {
 // browse acts like a person: short sessions on a few pages, with a
 // Referer and pauses to read.
 func (a *agent) browse(ctx context.Context, ids []int64) {
+	a.earnSession(ctx)
 	referer := ""
 	for ctx.Err() == nil {
 		var path string
@@ -296,6 +407,7 @@ func (a *agent) swarm(ctx context.Context, ids []int64, size int) {
 func (a *agent) click(ctx context.Context, ids []int64) {
 	const perPage = 20
 	pages := (len(ids) + perPage - 1) / perPage
+	a.earnSession(ctx)
 	for ctx.Err() == nil {
 		for _, p := range a.rng.Perm(pages) {
 			if ctx.Err() != nil {
@@ -355,41 +467,13 @@ func (a *agent) fetchForModel(ctx context.Context, ids []int64) {
 }
 
 func (a *agent) get(ctx context.Context, path, referer string) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.cfg.Target+path, nil)
-	if err != nil {
-		return
-	}
-	if a.cfg.Host != "" {
-		req.Host = a.cfg.Host
-	}
-	for k, v := range a.prof.headers {
-		req.Header[k] = v
-	}
-	req.Header.Set("User-Agent", a.prof.ua)
-	req.Header.Set("X-Forwarded-For", a.ip)
-	if a.cfg.JA4Header != "" {
-		req.Header.Set(a.cfg.JA4Header, a.prof.ja4)
-		req.Header.Set("X-Forwarded-Proto", "https")
-	}
-	if referer != "" {
-		req.Header.Set("Referer", referer)
-	}
-	for name, value := range a.cookies {
-		req.AddCookie(&http.Cookie{Name: name, Value: value}) //nolint:gosec // a request cookie carries no attributes
-	}
-
 	start := time.Now()
-	resp, err := a.client.Do(req)
+	resp, err := a.do(ctx, http.MethodGet, path, nil, referer)
 	if err != nil {
 		if ctx.Err() == nil {
 			a.rep.record(a.kind, outcome{ip: a.ip, failed: true, latency: time.Since(start)})
 		}
 		return
-	}
-	if a.cookies != nil {
-		for _, c := range resp.Cookies() {
-			a.cookies[c.Name] = c.Value
-		}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	_ = resp.Body.Close()

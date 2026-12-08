@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/pow"
 )
 
 // catalogServer serves a small catalog. When lie is true it plays a
@@ -246,9 +248,76 @@ func TestBrowsersSendCookiesBack(t *testing.T) {
 	if returned["person"] == 0 {
 		t.Fatalf("people never sent the cookie back: %v", returned)
 	}
-	for _, k := range []Kind{Scraper, Botnet, Stealth, Impersonator, Agent} {
+	for _, k := range []Kind{Scraper, Botnet, Stealth, Agent} {
 		if keepsCookies(k) {
 			t.Fatalf("%s should not keep cookies", k)
+		}
+	}
+}
+
+func TestImpersonatorKeepsOneJarPerAddress(t *testing.T) {
+	a := newAgent(Config{}, Impersonator, 0, nil, newReport())
+	a.ip = "198.18.1.1"
+	a.jar()["s"] = "one"
+	a.ip = "198.18.1.2"
+	if len(a.jar()) != 0 {
+		t.Fatal("a new address should start with an empty jar")
+	}
+	a.ip = "198.18.1.1"
+	if a.jar()["s"] != "one" {
+		t.Fatal("an address should keep its own cookies")
+	}
+	if newAgent(Config{}, Scraper, 0, nil, newReport()).jar() != nil {
+		t.Fatal("a scraper keeps no cookies")
+	}
+}
+
+func TestBrowsersEarnSessionsWhenThePageHasTheScript(t *testing.T) {
+	const challenge = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBB"
+	var mu sync.Mutex
+	redeemed := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case sessionPrefix + "challenge":
+			_, _ = w.Write([]byte(`{"challenge":"` + challenge + `","bits":12}`))
+		case sessionPrefix + "session":
+			var sol struct{ Challenge, Nonce string }
+			if json.NewDecoder(r.Body).Decode(&sol) != nil || pow.LeadingZeroBits(sol.Challenge, sol.Nonce) < 12 {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			mu.Lock()
+			redeemed[r.Header.Get("X-Forwarded-For")] = true
+			mu.Unlock()
+			http.SetCookie(w, &http.Cookie{Name: "s", Value: "1"})
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		kind   Kind
+		script bool
+		want   bool
+	}{
+		{Human, true, true},
+		{Headless, true, true},
+		{Human, false, false},
+		{Impersonator, true, false},
+		{Scraper, true, false},
+	} {
+		mu.Lock()
+		clear(redeemed)
+		mu.Unlock()
+		a := newAgent(Config{Target: srv.URL, SessionScript: tc.script}, tc.kind, 0, nil, newReport())
+		a.earnSession(context.Background())
+		mu.Lock()
+		got := redeemed[a.ip]
+		mu.Unlock()
+		if got != tc.want || (a.jar() != nil && (a.jar()["s"] == "1") != tc.want) {
+			t.Fatalf("%s with script %v: redeemed %v, want %v", tc.kind, tc.script, got, tc.want)
 		}
 	}
 }
