@@ -49,6 +49,7 @@ args=(
 	-botnets "${BOTNETS:-1}" -botnet-size "${BOTNET_SIZE:-200}"
 	-headless "${HEADLESS:-2}" -impersonators "${IMPERSONATORS:-1}" -agents "${AGENTS:-2}"
 	-ja4-header "$TARPIT_JA4_HEADER"
+	-session-script
 	-control "$CONTROL" -token "$TOKEN"
 )
 "$OUT/tarpit-sim" mix "${args[@]}" -json >"$OUT/report.json"

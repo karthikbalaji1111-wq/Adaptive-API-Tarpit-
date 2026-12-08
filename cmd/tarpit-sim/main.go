@@ -77,6 +77,7 @@ func runMix(ctx context.Context, args []string, out io.Writer) error {
 		imperson = fs.Int("impersonators", 1, "crawlers that copy Chrome exactly and rotate addresses")
 		agents   = fs.Int("agents", 2, "AI agents fetching pages for a language model")
 		ja4      = fs.String("ja4-header", "", "send each client's TLS fingerprint in this header, as a TLS-terminating edge would")
+		script   = fs.Bool("session-script", false, "browsers run the proxy's session.js before they start, as a page that loads it would")
 		seed     = fs.Uint64("seed", 1, "random seed, for repeatable runs")
 		asJSON   = fs.Bool("json", false, "print the report as JSON")
 		control  = fs.String("control", "", "control plane URL; when set, also report how many addresses the scorer flagged")
@@ -111,9 +112,10 @@ func runMix(ctx context.Context, args []string, out io.Writer) error {
 			sim.Impersonator: *imperson,
 			sim.Agent:        *agents,
 		},
-		BotnetSize: *size,
-		JA4Header:  *ja4,
-		Seed:       *seed,
+		BotnetSize:    *size,
+		JA4Header:     *ja4,
+		SessionScript: *script,
+		Seed:          *seed,
 	}, t)
 	if *control != "" {
 		select {
