@@ -25,6 +25,8 @@ func (e *Event) AppendJSON(b []byte) []byte {
 	b = appendStringField(b, "user_agent", e.UserAgent)
 	b = appendStringField(b, "tls_hash", e.TLSHash)
 	b = appendStringField(b, "header_shape", e.HeaderShape)
+	b = append(b, `,"client_flags":`...)
+	b = strconv.AppendUint(b, uint64(e.ClientFlags), 10)
 	b = append(b, `,"has_referer":`...)
 	b = strconv.AppendBool(b, e.Referer)
 	b = appendStringField(b, "action", e.Action)
