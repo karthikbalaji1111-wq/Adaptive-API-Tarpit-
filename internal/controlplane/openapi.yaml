@@ -427,10 +427,30 @@ paths:
     parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Webhook" }]
     post:
       tags: [alerts]
-      summary: Make a new signing secret; the old one stops at once (admin)
+      summary: Make a new signing secret (admin)
+      description: The old secret keeps signing deliveries beside the new one for keep_old_secret_seconds, a day unless set, up to seven days. Zero stops it at once.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                keep_old_secret_seconds: { type: number, minimum: 0, maximum: 604800 }
       responses:
-        "200": { description: "The new secret", content: { application/json: { schema: { type: object, properties: { secret: { type: string } } } } } }
+        "200":
+          description: The new secret, shown only this once
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: { type: string }
+                  old_secret_until: { type: [string, "null"], format: date-time }
+        "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/tenants/{tenant}/webhooks/{webhook}/test:
     parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Webhook" }]
     post:
@@ -672,6 +692,7 @@ components:
         disabled: { type: boolean }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
+        old_secret_until: { type: string, format: date-time, description: "When a replaced secret stops signing, while one still does." }
     Delivery:
       type: object
       properties:
