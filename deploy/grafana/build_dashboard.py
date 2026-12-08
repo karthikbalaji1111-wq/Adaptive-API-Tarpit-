@@ -183,6 +183,18 @@ panels = [
         12, 38, w=12, unit="ops",
         description="Webhook deliveries from the control plane. Failed deliveries are sent again on the next round.",
     ),
+    timeseries(
+        "Control plane requests",
+        [target('sum by (code) (rate(tarpit_control_requests_total[5m]))', "{{code}}")],
+        12, 46, w=12, unit="reqps",
+        description="Dashboard and API requests by status code. Proxies keep serving on their last configuration even when this fails.",
+    ),
+    timeseries(
+        "Control plane latency",
+        [target('histogram_quantile(0.95, sum by (le) (rate(tarpit_control_request_seconds_bucket{route!~".*/bundle/watch"}[5m])))', "p95")],
+        0, 54, w=12, unit="s",
+        description="95th percentile answer time, leaving out the bundle long polls that wait on purpose.",
+    ),
 ]
 
 for i, p in enumerate(panels, start=1):
