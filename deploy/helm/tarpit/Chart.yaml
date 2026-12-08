@@ -2,8 +2,8 @@ apiVersion: v2
 name: tarpit
 description: Adaptive API tarpit and scraper deception engine. Runs the proxy fleet, the control plane and the scorer.
 type: application
-version: 0.2.0
-appVersion: "0.2.0"
+version: 0.3.0
+appVersion: "0.3.0"
 kubeVersion: ">=1.30.0-0"
 home: https://github.com/karthikbalaji1111-wq/Adaptive-API-Tarpit-
 sources:
