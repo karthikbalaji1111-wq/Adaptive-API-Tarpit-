@@ -256,6 +256,25 @@ Each score is saved with the chain it belongs to, and the dashboard's
 client page lists these linked crawls with their addresses, so an
 operator sees one botnet rather than dozens of unrelated quiet visitors.
 
+## Canaries as tripwires
+
+Every fake list carries one extra record whose id exists nowhere in the
+real data. A person never sees it, because people are never fed fake
+data. A crawler that reads a list and then asks for each record on it, as
+most do, sooner or later asks for that id. When it does, the proxy knows
+for certain that this client is working through data it was deceived
+with, whatever address or disguise it has moved on to.
+
+The proxy picks the path segments shaped like the ids the deception
+engine makes, at most three a request, and asks the state store whether
+any of them was handed out as a canary. The question rides in the same
+Redis round trip as the rate counters, so it adds no extra trip. A hit
+sets the follows_canary flag on the request, which a rule can match, the
+event records, and the scorer counts like any other giveaway. The sample
+policies hold such a request for five seconds. In the simulator, the
+headless crawlers now click through the links on the pages they are
+served, and CI checks that the proxies catch them asking for a canary.
+
 ## Known limits
 
 A scraper that changes its user agent on every request is a new client to

@@ -68,8 +68,11 @@ empty match matches everything.
   high, from 0 to 100.
 - drops_session: the client has been around longer than the session
   grace period and has no session cookie. Needs the session block.
+- follows_canary: the request path holds the id of a canary record,
+  which exists only in fake data the proxy served. Only a client working
+  through deceived data asks for one. detection.md explains how it works.
 
-Conditions on rates, scores and sessions need the shared state store.
+Conditions on rates, scores, sessions and canaries need the shared state store.
 The proxy only asks it when some rule uses them.
 
 ## Actions

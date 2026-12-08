@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Detection
+
+- Canary records now work as tripwires. When a client asks for a record
+  by an id that exists only in fake data it was served, the request gets
+  the follows_canary flag, which rules can match with follows_canary and
+  the scorer counts. The check rides in the same Redis round trip as the
+  rate counters. The sample policies hold such requests for five seconds.
+
 Alerts
 
 - Tenants can add webhooks that hear about flagged clients and linked

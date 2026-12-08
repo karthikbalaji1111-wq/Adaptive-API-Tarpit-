@@ -28,7 +28,7 @@ Allow forwards the request untouched. Throttle answers 429 once a client goes ov
 
 Tarpit forwards the request but sends the real answer back a few bytes at a time. To the scraper it looks like a slow server rather than a ban, so it keeps waiting instead of switching addresses. Held connections come from a fixed pool with a hard time limit, so a flood of bots cannot exhaust the proxy.
 
-Deceive keeps the exact shape of the real JSON but nudges prices, counts and other numbers. The changes are seeded by the client's id, so the same client always sees the same fake values and nothing looks inconsistent. One extra record with a canary id is slipped into each list. If that id shows up anywhere else, the control plane can say which client took it, from which address, and when.
+Deceive keeps the exact shape of the real JSON but nudges prices, counts and other numbers. The changes are seeded by the client's id, so the same client always sees the same fake values and nothing looks inconsistent. One extra record with a canary id is slipped into each list. If that id shows up anywhere else, the control plane can say which client took it, from which address, and when. A crawler that comes back to ask for that record by id gives itself away on the spot, from whatever address it has moved to.
 
 A policy is a list of rules checked from top to bottom, where the first match wins. A rule can match on path, method, user agent, address range, missing headers, browser contradictions, request rate per client or per address, risk score, and whether a client dropped its session cookie. The default policy is in deploy/policies/default.json, and deploy/policies/web-app.json adds session cookies for APIs that browsers use.
 

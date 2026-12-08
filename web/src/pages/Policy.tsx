@@ -151,7 +151,8 @@ export function Policy() {
           <div className="muted">
             Rules are checked from top to bottom and the first match wins. Actions are allow, throttle, block, tarpit and
             deceive. A rule can match on path_prefix, methods, user_agent_regex, cidrs, missing_headers,
-            contradictions, drops_session, min_requests_per_minute, min_ip_requests_per_minute and min_risk_score.
+            contradictions, drops_session, follows_canary, min_requests_per_minute, min_ip_requests_per_minute and
+            min_risk_score.
             Throttle takes rate_limit_per_minute per client, ip_rate_limit_per_minute per address, or both. A
             session block turns on signed session cookies, which drops_session needs; grace_seconds is how long a
             new client has to send its cookie back, and proof_of_work_bits makes clients earn the cookie by solving a
