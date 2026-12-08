@@ -131,6 +131,13 @@ proxy:
   failOpen: true
   stateTimeout: 50ms
   upstreamTimeout: 30s
+  # For upstreams on HTTPS signed by a private CA, name a Secret holding
+  # it as ca.crt. With clientCertificate the proxy also presents tls.crt
+  # and tls.key, for upstreams that require mutual TLS. A cert-manager
+  # Certificate's Secret has all three. Renewals need no restart.
+  upstreamTLS:
+    secretName: ""
+    clientCertificate: false
   maxTarpitted: 10000
   extraEnv: []
   resources:

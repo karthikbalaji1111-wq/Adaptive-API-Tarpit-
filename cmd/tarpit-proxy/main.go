@@ -43,6 +43,9 @@ type settings struct {
 	upstreamTimeout time.Duration
 	tlsCert         string
 	tlsKey          string
+	upstreamCA      string
+	upstreamCert    string
+	upstreamKey     string
 	trustedProxies  []string
 	ja4Header       string
 	h2Header        string
@@ -82,6 +85,9 @@ func loadSettings(env *config.Env) (*settings, error) {
 		upstreamTimeout: env.Duration("TARPIT_UPSTREAM_TIMEOUT", 30*time.Second),
 		tlsCert:         env.String("TARPIT_TLS_CERT_FILE", ""),
 		tlsKey:          env.String("TARPIT_TLS_KEY_FILE", ""),
+		upstreamCA:      env.String("TARPIT_UPSTREAM_CA_FILE", ""),
+		upstreamCert:    env.String("TARPIT_UPSTREAM_CERT_FILE", ""),
+		upstreamKey:     env.String("TARPIT_UPSTREAM_KEY_FILE", ""),
 		trustedProxies:  env.List("TARPIT_TRUSTED_PROXIES"),
 		ja4Header:       env.String("TARPIT_JA4_HEADER", ""),
 		h2Header:        env.String("TARPIT_H2_HEADER", ""),
@@ -297,7 +303,18 @@ func run() error {
 	// added when spans are exported. Without them, a caller's trace
 	// headers still reach the upstream untouched.
 	tracing := telemetry.TracingEnabled()
-	var upstream http.RoundTripper = proxy.NewTransport(cfg.upstreamTimeout)
+	transport := proxy.NewTransport(cfg.upstreamTimeout)
+	upstreamTLS, clientCerts, err := config.UpstreamTLS(cfg.upstreamCA, cfg.upstreamCert, cfg.upstreamKey)
+	if err != nil {
+		return fmt.Errorf("upstream TLS: %w", err)
+	}
+	if upstreamTLS != nil {
+		transport.TLSClientConfig = upstreamTLS
+	}
+	if clientCerts != nil {
+		go clientCerts.Watch(ctx, time.Minute, log)
+	}
+	var upstream http.RoundTripper = transport
 	if tracing {
 		upstream = otelhttp.NewTransport(upstream)
 	}

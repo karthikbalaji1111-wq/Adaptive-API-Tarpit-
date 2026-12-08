@@ -286,6 +286,14 @@
             "secretName": { "type": "string" }
           }
         },
+        "upstreamTLS": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "secretName": { "type": "string" },
+            "clientCertificate": { "type": "boolean" }
+          }
+        },
         "gatewayAuth": {
           "type": "object",
           "additionalProperties": false,

@@ -84,6 +84,10 @@ Operations
   TarpitTLSCertExpiring, fires two weeks ahead. The chart can mount a
   certificate Secret, such as one from cert-manager, with
   proxy.tls.secretName.
+- The proxy can call upstreams signed by a private CA, and present a
+  client certificate to ones that require mutual TLS, with
+  TARPIT_UPSTREAM_CA_FILE, TARPIT_UPSTREAM_CERT_FILE and
+  TARPIT_UPSTREAM_KEY_FILE, or proxy.upstreamTLS in the chart.
 - TARPIT_AUDIT_RETENTION_DAYS, or control.auditRetentionDays in the
   chart, keeps the audit log to a fixed number of days. Old entries are
   deleted hourly in small batches. The default still keeps everything.

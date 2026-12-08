@@ -98,6 +98,16 @@ spec:
               value: {{ $v.stateTimeout | quote }}
             - name: TARPIT_UPSTREAM_TIMEOUT
               value: {{ $v.upstreamTimeout | quote }}
+            {{- if $v.upstreamTLS.secretName }}
+            - name: TARPIT_UPSTREAM_CA_FILE
+              value: /etc/tarpit/upstream-tls/ca.crt
+            {{- if $v.upstreamTLS.clientCertificate }}
+            - name: TARPIT_UPSTREAM_CERT_FILE
+              value: /etc/tarpit/upstream-tls/tls.crt
+            - name: TARPIT_UPSTREAM_KEY_FILE
+              value: /etc/tarpit/upstream-tls/tls.key
+            {{- end }}
+            {{- end }}
             - name: TARPIT_MAX_TARPITTED
               value: {{ $v.maxTarpitted | quote }}
             - name: GOMEMLIMIT
@@ -124,15 +134,27 @@ spec:
               sleep: { seconds: {{ $v.drainSeconds }} }
           resources:
             {{- toYaml $v.resources | nindent 12 }}
-          {{- if $v.tls.secretName }}
+          {{- if or $v.tls.secretName $v.upstreamTLS.secretName }}
           volumeMounts:
+            {{- if $v.tls.secretName }}
             - { name: tls, mountPath: /etc/tarpit/tls, readOnly: true }
+            {{- end }}
+            {{- if $v.upstreamTLS.secretName }}
+            - { name: upstream-tls, mountPath: /etc/tarpit/upstream-tls, readOnly: true }
+            {{- end }}
           {{- end }}
-      {{- if $v.tls.secretName }}
+      {{- if or $v.tls.secretName $v.upstreamTLS.secretName }}
       volumes:
+        {{- if $v.tls.secretName }}
         - name: tls
           secret:
             secretName: {{ $v.tls.secretName }}
+        {{- end }}
+        {{- if $v.upstreamTLS.secretName }}
+        - name: upstream-tls
+          secret:
+            secretName: {{ $v.upstreamTLS.secretName }}
+        {{- end }}
       {{- end }}
       {{- with $v.nodeSelector }}
       nodeSelector:

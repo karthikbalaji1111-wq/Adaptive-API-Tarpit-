@@ -38,6 +38,13 @@ Secret, such as one cert-manager issues, and set proxy.service.port to
 and tarpit_tls_cert_expiry_timestamp_seconds says when the one being
 served runs out.
 
+Upstreams on HTTPS are checked against the system roots. For one signed
+by a private CA, set TARPIT_UPSTREAM_CA_FILE, or proxy.upstreamTLS in
+the chart, to a PEM file holding that CA; public upstreams still verify
+as before. If the upstream requires mutual TLS, TARPIT_UPSTREAM_CERT_FILE
+and TARPIT_UPSTREAM_KEY_FILE give the certificate the proxy presents,
+which is reloaded within a minute of being renewed.
+
 ## Releases
 
 Pushing a tag such as v0.1.0 runs the release workflow. It refuses a tag

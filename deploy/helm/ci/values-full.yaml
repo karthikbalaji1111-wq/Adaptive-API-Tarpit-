@@ -20,6 +20,9 @@ proxy:
     enabled: true
   tls:
     secretName: proxy-tls
+  upstreamTLS:
+    secretName: upstream-mtls
+    clientCertificate: true
   service:
     type: LoadBalancer
     port: 443
