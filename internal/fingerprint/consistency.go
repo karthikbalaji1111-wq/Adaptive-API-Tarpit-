@@ -41,6 +41,11 @@ const (
 	// claimed browser's. Each engine has its own fixed order, and HTTP
 	// libraries that copy a browser's TLS handshake often keep their own.
 	FlagH2Mismatch
+	// FlagFollowsCanary: the request asks for a record that exists only in
+	// fake data the proxy served. It is not about the browser at all, but
+	// it is the clearest sign there is, so it travels with the others. The
+	// proxy sets it after checking the request's ids with the state store.
+	FlagFollowsCanary
 )
 
 var flagNames = []struct {
@@ -54,6 +59,7 @@ var flagNames = []struct {
 	{FlagNoLanguage, "no_accept_language"},
 	{FlagTLSMismatch, "tls_mismatch"},
 	{FlagH2Mismatch, "h2_mismatch"},
+	{FlagFollowsCanary, "follows_canary"},
 }
 
 // Names lists the flags that are set, for logs and the dashboard.

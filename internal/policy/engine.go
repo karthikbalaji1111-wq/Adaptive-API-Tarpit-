@@ -105,6 +105,7 @@ type compiledRule struct {
 	minIPRPM       float64
 	minRisk        float64
 	dropsSession   bool
+	followsCanary  bool // set when the rule names follows_canary itself
 	grace          time.Duration
 }
 
@@ -167,6 +168,13 @@ func Compile(p *Policy) (*Engine, error) {
 		for _, c := range r.Match.Contradictions {
 			bits, _ := contradictionBits(c) // Validate already checked the names.
 			cr.contradictions |= bits
+			if c == "follows_canary" {
+				cr.followsCanary = true
+			}
+		}
+		if r.Match.FollowsCanary {
+			cr.contradictions |= fingerprint.FlagFollowsCanary
+			cr.followsCanary = true
 		}
 		e.rules = append(e.rules, cr)
 	}
@@ -188,7 +196,19 @@ func (e *Engine) NeedsState() bool {
 	}
 	for i := range e.rules {
 		r := &e.rules[i]
-		if r.minRPM > 0 || r.minRisk > 0 || r.dropsSession || r.action == ActionThrottle {
+		if r.minRPM > 0 || r.minRisk > 0 || r.dropsSession || r.followsCanary || r.action == ActionThrottle {
+			return true
+		}
+	}
+	return false
+}
+
+// NeedsCanaries reports whether any rule names follows_canary. Rules that
+// match "any" contradiction still see the flag when the proxy checks ids
+// anyway, but do not make it check on their own.
+func (e *Engine) NeedsCanaries() bool {
+	for i := range e.rules {
+		if e.rules[i].followsCanary {
 			return true
 		}
 	}

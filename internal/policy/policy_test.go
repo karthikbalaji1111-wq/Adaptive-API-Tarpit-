@@ -311,6 +311,38 @@ func TestDropsSession(t *testing.T) {
 	}
 }
 
+func TestFollowsCanary(t *testing.T) {
+	e := mustEngine(t, `{"rules": [
+		{"id": "canary", "match": {"follows_canary": true}, "action": "block"}
+	]}`)
+	if !e.NeedsState() || !e.NeedsCanaries() {
+		t.Fatal("follows_canary needs the canary check, which rides on the state lookup")
+	}
+	r := browserRequest()
+	if got := e.Evaluate(r).RuleID; got != "" {
+		t.Fatalf("plain request matched %q", got)
+	}
+	r.Contradictions |= fingerprint.FlagFollowsCanary
+	if got := e.Evaluate(r).RuleID; got != "canary" {
+		t.Fatalf("canary request matched %q", got)
+	}
+
+	// Naming it among contradictions works the same way.
+	named := mustEngine(t, `{"rules": [{"id": "c", "match": {"contradictions": ["follows_canary"]}, "action": "block"}]}`)
+	if !named.NeedsCanaries() || named.Evaluate(r).RuleID != "c" {
+		t.Fatal("contradictions: [follows_canary] should check and match")
+	}
+	// "any" matches the flag when it is there, but does not turn the
+	// check on by itself, so existing policies cost nothing more.
+	anyRule := mustEngine(t, `{"rules": [{"id": "a", "match": {"contradictions": ["any"]}, "action": "deceive"}]}`)
+	if anyRule.NeedsCanaries() || anyRule.NeedsState() {
+		t.Fatal(`"any" should not make the proxy check canaries`)
+	}
+	if anyRule.Evaluate(r).RuleID != "a" {
+		t.Fatal(`"any" should match a canary request`)
+	}
+}
+
 func TestSessionValidation(t *testing.T) {
 	for raw, want := range map[string]string{
 		`{"rules": [{"id": "x", "match": {"drops_session": true}, "action": "block"}]}`: "needs the policy's session block",

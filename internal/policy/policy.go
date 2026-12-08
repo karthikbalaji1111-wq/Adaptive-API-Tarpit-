@@ -221,6 +221,11 @@ type Match struct {
 	// the session grace period without ever sending the session cookie
 	// back. Needs the policy's session block.
 	DropsSession bool `json:"drops_session,omitempty"`
+
+	// FollowsCanary matches requests whose path holds the id of a canary
+	// record, which only exists in fake data the proxy served. Only a
+	// client working through deceived data asks for one.
+	FollowsCanary bool `json:"follows_canary,omitempty"`
 }
 
 // Limits that keep a bad policy from hurting the proxy.
