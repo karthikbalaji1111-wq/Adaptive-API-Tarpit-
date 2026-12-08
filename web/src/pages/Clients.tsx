@@ -205,7 +205,14 @@ export function ClientView() {
                     <td>
                       <ActionPill action={e.action} />
                     </td>
-                    <td className="mono">{e.rule || "default"}</td>
+                    <td className="mono">
+                      {e.rule || "default"}
+                      {e.monitored_rule && (
+                        <div className="muted" title="A rule in monitor mode matched this request but did not act">
+                          monitor: {e.monitored_rule}
+                        </div>
+                      )}
+                    </td>
                     <td className="num">{e.status}</td>
                     <td className="num">{Math.round(e.risk_score)}</td>
                     <td className="num">{Math.round(e.rate_per_minute)}</td>

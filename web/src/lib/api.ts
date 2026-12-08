@@ -129,6 +129,7 @@ export interface ClientDetail extends ClientSummary {
     path: string;
     action: string;
     rule: string;
+    monitored_rule?: string;
     status: number;
     risk_score: number;
     rate_per_minute: number;

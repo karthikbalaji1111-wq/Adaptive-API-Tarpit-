@@ -113,6 +113,7 @@ type Event struct {
 	Path       string    `json:"path"`
 	Action     string    `json:"action"`
 	Rule       string    `json:"rule"`
+	Monitored  string    `json:"monitored_rule,omitempty"`
 	Status     uint16    `json:"status"`
 	RiskScore  float64   `json:"risk_score"`
 	RatePerMin float64   `json:"rate_per_minute"`
@@ -343,7 +344,7 @@ func (c *ClickHouse) Client(ctx context.Context, tenantID, clientID string, limi
 		d.Contradictions = names
 	}
 
-	rows, err := c.conn.Query(ctx, `SELECT ts, method, path, action, rule, status, risk_score, rate_per_minute, duration_ms, bytes_out
+	rows, err := c.conn.Query(ctx, `SELECT ts, method, path, action, rule, monitored_rule, status, risk_score, rate_per_minute, duration_ms, bytes_out
 		FROM requests WHERE `+where+` ORDER BY ts DESC LIMIT `+strconv.Itoa(limit))
 	if err != nil {
 		return nil, fmt.Errorf("client events: %w", err)
@@ -351,7 +352,7 @@ func (c *ClickHouse) Client(ctx context.Context, tenantID, clientID string, limi
 	for rows.Next() {
 		var e Event
 		var rs, rate, dur float32
-		if err := rows.Scan(&e.Time, &e.Method, &e.Path, &e.Action, &e.Rule, &e.Status, &rs, &rate, &dur, &e.BytesOut); err != nil {
+		if err := rows.Scan(&e.Time, &e.Method, &e.Path, &e.Action, &e.Rule, &e.Monitored, &e.Status, &rs, &rate, &dur, &e.BytesOut); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("client events: %w", err)
 		}
