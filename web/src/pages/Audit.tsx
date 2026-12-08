@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
+import { useShell } from "../components/Layout";
 import { Empty, ErrorBanner, Loading, PageHead } from "../components/ui";
-import { api, type AuditEntry, type Sighting } from "../lib/api";
+import { api, atLeast, type AuditEntry, type Sighting } from "../lib/api";
 import { ago, dateTime } from "../lib/format";
 import { useLoad } from "../lib/hooks";
 
 // AuditLog lists every change made to this tenant, newest first, with
-// paging back in time.
+// paging back in time. Admins can download the whole log.
 export function AuditLog() {
   const { tenant = "" } = useParams();
+  const { role } = useShell();
   const first = useLoad(`audit:${tenant}`, () => api.audit(tenant));
   const [older, setOlder] = useState<AuditEntry[]>([]);
   const [more, setMore] = useState(true);
@@ -30,7 +32,13 @@ export function AuditLog() {
 
   return (
     <div className="stack">
-      <PageHead title="Audit log" sub="Every change to this tenant, and who made it" />
+      <PageHead title="Audit log" sub="Every change to this tenant, and who made it">
+        {atLeast(role, "admin") && (
+          <a className="button" href={api.auditExportURL(tenant)} download>
+            Download all
+          </a>
+        )}
+      </PageHead>
       <ErrorBanner error={first.error ?? error} />
       <div className="card">
         {!first.data && first.loading ? (

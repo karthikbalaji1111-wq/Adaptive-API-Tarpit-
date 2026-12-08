@@ -378,6 +378,8 @@ export const api = {
     get<Delivery[]>(`${t(id)}/webhooks/${encodeURIComponent(hook)}/deliveries?limit=20`),
 
   audit: (id: string, before?: number) => get<AuditEntry[]>(`${t(id)}/audit?limit=100${before ? `&before=${before}` : ""}`),
+  // A plain link, so the browser streams the file straight to disk.
+  auditExportURL: (id: string) => `${t(id)}/audit/export`,
   canary: (id: string, token: string) => get<Sighting>(`${t(id)}/canaries/${encodeURIComponent(token)}`),
 
   overview: (id: string, window: string) => get<Overview>(`${t(id)}/analytics/overview?window=${window}`),

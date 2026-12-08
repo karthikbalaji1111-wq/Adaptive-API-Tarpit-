@@ -48,6 +48,9 @@ Dashboard
 - Each webhook on the alerts page says when it last delivered, or why
   its latest delivery failed, without opening it.
 - The overview counts canary hits in the chosen time range.
+- Admins can download a tenant's whole audit log from the audit page, as
+  JSON Lines streamed from a new export endpoint. Each export is itself
+  recorded in the log.
 
 Security
 
