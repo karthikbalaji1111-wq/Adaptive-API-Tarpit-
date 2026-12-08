@@ -35,9 +35,21 @@ type WebhookInfo struct {
 	Disabled  bool      `json:"disabled"`
 	CreatedBy string    `json:"created_by"`
 	CreatedAt time.Time `json:"created_at"`
+	// OldSecretUntil is when a replaced secret stops signing deliveries,
+	// if one still does.
+	OldSecretUntil *time.Time `json:"old_secret_until,omitempty"`
 }
 
-const webhookColumns = `id::text, tenant_id, url, events, min_score, format, disabled, created_by, created_at`
+const webhookColumns = `id::text, tenant_id, url, events, min_score, format, disabled, created_by, created_at,
+	CASE WHEN old_secret_until > now() THEN old_secret_until END`
+
+// fields lists where each of webhookColumns is scanned to.
+func (w *WebhookInfo) fields() []any {
+	return []any{&w.ID, &w.TenantID, &w.URL, &w.Events, &w.MinScore, &w.Format, &w.Disabled, &w.CreatedBy, &w.CreatedAt, &w.OldSecretUntil}
+}
+
+// liveOldSecret is the replaced secret while it still signs, else NULL.
+const liveOldSecret = `CASE WHEN old_secret_until > now() THEN old_secret END`
 
 // WebhookInput is what can be set on a webhook. Nil fields keep their
 // current value on update.
@@ -128,7 +140,7 @@ func (db *DB) CreateWebhook(ctx context.Context, tenantID string, in WebhookInpu
 		err := tx.QueryRow(ctx, `INSERT INTO webhooks (tenant_id, url, events, min_score, format, secret, disabled, created_by)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+webhookColumns,
 			tenantID, w.URL, w.Events, w.MinScore, w.Format, secret, w.Disabled, actor).
-			Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &w.MinScore, &w.Format, &w.Disabled, &w.CreatedBy, &w.CreatedAt)
+			Scan(w.fields()...)
 		if err != nil {
 			return err
 		}
@@ -158,8 +170,9 @@ func (db *DB) Webhook(ctx context.Context, tenantID, id string) (alerts.Webhook,
 	var w alerts.Webhook
 	var secret string
 	var score float32
-	err := db.pool.QueryRow(ctx, `SELECT id::text, tenant_id, url, events, min_score, format, secret FROM webhooks
-		WHERE id::text = $1 AND tenant_id = $2`, id, tenantID).Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &score, &w.Format, &secret)
+	var old *string
+	err := db.pool.QueryRow(ctx, `SELECT id::text, tenant_id, url, events, min_score, format, secret, `+liveOldSecret+` FROM webhooks
+		WHERE id::text = $1 AND tenant_id = $2`, id, tenantID).Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &score, &w.Format, &secret, &old)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return w, ErrNotFound
 	}
@@ -168,6 +181,9 @@ func (db *DB) Webhook(ctx context.Context, tenantID, id string) (alerts.Webhook,
 	}
 	w.MinScore = float64(score)
 	w.Secret = []byte(secret)
+	if old != nil {
+		w.OldSecret = []byte(*old)
+	}
 	return w, nil
 }
 
@@ -176,7 +192,7 @@ func (db *DB) UpdateWebhook(ctx context.Context, tenantID, id string, in Webhook
 	var w WebhookInfo
 	err := pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT `+webhookColumns+` FROM webhooks WHERE id::text = $1 AND tenant_id = $2 FOR UPDATE`, id, tenantID).
-			Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &w.MinScore, &w.Format, &w.Disabled, &w.CreatedBy, &w.CreatedAt)
+			Scan(w.fields()...)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -200,28 +216,41 @@ func (db *DB) UpdateWebhook(ctx context.Context, tenantID, id string, in Webhook
 	return w, nil
 }
 
+// MaxSecretGrace is the longest a replaced secret may keep signing.
+const MaxSecretGrace = 7 * 24 * time.Hour
+
 // RotateWebhookSecret gives a webhook a new secret and returns it. The
-// old one stops working at once.
-func (db *DB) RotateWebhookSecret(ctx context.Context, tenantID, id, actor string) (string, error) {
+// current secret keeps signing deliveries, beside the new one, for grace,
+// and the returned time says until when. With no grace it stops at once.
+// A secret replaced earlier and still in its grace period is dropped.
+func (db *DB) RotateWebhookSecret(ctx context.Context, tenantID, id string, grace time.Duration, actor string) (string, *time.Time, error) {
+	if grace < 0 || grace > MaxSecretGrace {
+		return "", nil, invalid(fmt.Errorf("the old secret can be kept for at most %s", MaxSecretGrace))
+	}
 	tok, err := newToken()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	secret := WebhookSecretPrefix + tok
+	var until *time.Time
 	err = pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE webhooks SET secret = $3 WHERE id::text = $1 AND tenant_id = $2`, id, tenantID, secret)
+		err := tx.QueryRow(ctx, `UPDATE webhooks SET
+				old_secret = CASE WHEN $4 > 0 THEN secret END,
+				old_secret_until = CASE WHEN $4 > 0 THEN now() + make_interval(secs => $4) END,
+				secret = $3
+			WHERE id::text = $1 AND tenant_id = $2 RETURNING old_secret_until`, id, tenantID, secret, grace.Seconds()).Scan(&until)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
-		}
-		return audit(ctx, tx, tenantID, actor, "webhook.rotate_secret", id, struct{}{})
+		return audit(ctx, tx, tenantID, actor, "webhook.rotate_secret", id, map[string]any{"grace_seconds": grace.Seconds()})
 	})
 	if err != nil {
-		return "", wrapStoreErr("rotate webhook secret", err)
+		return "", nil, wrapStoreErr("rotate webhook secret", err)
 	}
-	return secret, nil
+	return secret, until, nil
 }
 
 // DeleteWebhook removes a webhook with its history.
@@ -276,7 +305,8 @@ func (db *DB) WebhookDeliveries(ctx context.Context, tenantID, id string, limit 
 // ActiveWebhooks returns every webhook that is switched on, on tenants
 // that are switched on.
 func (db *DB) ActiveWebhooks(ctx context.Context) ([]alerts.Webhook, error) {
-	rows, err := db.pool.Query(ctx, `SELECT w.id::text, w.tenant_id, w.url, w.events, w.min_score, w.format, w.secret
+	rows, err := db.pool.Query(ctx, `SELECT w.id::text, w.tenant_id, w.url, w.events, w.min_score, w.format, w.secret,
+		CASE WHEN w.old_secret_until > now() THEN w.old_secret END
 		FROM webhooks w JOIN tenants t ON t.id = w.tenant_id
 		WHERE NOT w.disabled AND NOT t.disabled ORDER BY w.tenant_id, w.created_at`)
 	if err != nil {
@@ -286,9 +316,13 @@ func (db *DB) ActiveWebhooks(ctx context.Context) ([]alerts.Webhook, error) {
 		var w alerts.Webhook
 		var score float32
 		var secret string
-		err := r.Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &score, &w.Format, &secret)
+		var old *string
+		err := r.Scan(&w.ID, &w.TenantID, &w.URL, &w.Events, &score, &w.Format, &secret, &old)
 		w.MinScore = float64(score)
 		w.Secret = []byte(secret)
+		if old != nil {
+			w.OldSecret = []byte(*old)
+		}
 		return w, err
 	})
 }

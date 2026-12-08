@@ -50,14 +50,41 @@ func TestWebhookLifecycle(t *testing.T) {
 		t.Errorf("format not read back: %q", full.Format)
 	}
 
-	newSecret, err := db.RotateWebhookSecret(ctx, "shop", w.ID, "ana")
-	if err != nil || newSecret == secret {
-		t.Fatalf("rotate: %v", err)
+	// A rotation with a grace period keeps the old secret signing.
+	newSecret, until, err := db.RotateWebhookSecret(ctx, "shop", w.ID, time.Hour, "ana")
+	if err != nil || newSecret == secret || until == nil || time.Until(*until) < 59*time.Minute {
+		t.Fatalf("rotate: %v %v", until, err)
+	}
+	hooks, err := db.ActiveWebhooks(ctx)
+	if err != nil || len(hooks) != 1 || string(hooks[0].Secret) != newSecret || string(hooks[0].OldSecret) != secret ||
+		hooks[0].MinScore != 90 || hooks[0].Format != alerts.FormatSlack {
+		t.Fatalf("active: %+v %v", hooks, err)
+	}
+	if full, _ := db.Webhook(ctx, "shop", w.ID); string(full.OldSecret) != secret {
+		t.Errorf("old secret not read back for test deliveries")
+	}
+	if list, _ := db.Webhooks(ctx, "shop"); len(list) != 1 || list[0].OldSecretUntil == nil {
+		t.Errorf("list does not say when the old secret stops: %+v", list)
 	}
 
-	hooks, err := db.ActiveWebhooks(ctx)
-	if err != nil || len(hooks) != 1 || string(hooks[0].Secret) != newSecret || hooks[0].MinScore != 90 || hooks[0].Format != alerts.FormatSlack {
-		t.Fatalf("active: %+v %v", hooks, err)
+	// Once the grace period is over the old secret is not used.
+	if _, err := db.pool.Exec(ctx, `UPDATE webhooks SET old_secret_until = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	if hooks, _ := db.ActiveWebhooks(ctx); len(hooks) != 1 || hooks[0].OldSecret != nil {
+		t.Errorf("an expired old secret is still used: %+v", hooks)
+	}
+
+	// Without a grace period the old secret stops at once.
+	newest, until, err := db.RotateWebhookSecret(ctx, "shop", w.ID, 0, "ana")
+	if err != nil || until != nil {
+		t.Fatalf("rotate now: %v %v", until, err)
+	}
+	if hooks, _ := db.ActiveWebhooks(ctx); string(hooks[0].Secret) != newest || hooks[0].OldSecret != nil {
+		t.Errorf("rotate now: %+v", hooks)
+	}
+	if _, _, err := db.RotateWebhookSecret(ctx, "shop", w.ID, MaxSecretGrace+time.Second, "ana"); !errors.As(err, new(*InvalidError)) {
+		t.Errorf("too long a grace: %v", err)
 	}
 	if _, err := db.UpdateWebhook(ctx, "shop", w.ID, WebhookInput{Disabled: ptr(true)}, rules, "ana"); err != nil {
 		t.Fatal(err)
