@@ -151,8 +151,8 @@ is often one crawler spread over many addresses.
 Alert webhooks, for admins:
 
     GET    /v1/tenants/{t}/webhooks
-    POST   /v1/tenants/{t}/webhooks                        {url, events, min_score}
-    PATCH  /v1/tenants/{t}/webhooks/{id}                   any of url, events, min_score, disabled
+    POST   /v1/tenants/{t}/webhooks                        {url, events, min_score, format}
+    PATCH  /v1/tenants/{t}/webhooks/{id}                   any of url, events, min_score, format, disabled
     DELETE /v1/tenants/{t}/webhooks/{id}
     POST   /v1/tenants/{t}/webhooks/{id}/rotate
     POST   /v1/tenants/{t}/webhooks/{id}/test
@@ -160,7 +160,8 @@ Alert webhooks, for admins:
 
 Creating a webhook and rotating its secret are the only times the secret
 is returned. events defaults to both client.flagged and chain.detected,
-and min_score to 80. test sends a ping event at once and answers with how
+min_score to 80, and format to json; slack sends one line of text for
+chat tools instead. test sends a ping event at once and answers with how
 the receiver replied, which is also recorded as a delivery. Every change
 is written to the audit log. docs/alerts.md describes the payloads and
 how to check signatures.

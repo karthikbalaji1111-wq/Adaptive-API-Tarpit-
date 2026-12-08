@@ -25,6 +25,13 @@ The same bot or chain is reported to a webhook at most once every six
 hours, so a crawl that runs all day raises one alert, not one a minute.
 TARPIT_ALERTS_COOLDOWN changes the quiet period.
 
+A webhook can also ask for a Slack message instead of the full JSON. The
+body is then one line of text in the shape Slack incoming webhooks
+expect, which Mattermost and Rocket.Chat accept too, such as "Tarpit
+[shop]: linked crawl 3f9a across 37 addresses, peak risk 98." Point the
+webhook at the chat tool's incoming webhook URL and pick Slack message
+on the alerts page, or send format slack through the API.
+
 ## How it works
 
 One control plane replica at a time looks for news, every 30 seconds by
