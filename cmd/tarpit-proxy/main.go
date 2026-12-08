@@ -253,8 +253,18 @@ func run() error {
 		return err
 	}
 	var tlsRec *fingerprint.TLSRecorder
+	var certs *config.CertReloader
 	if cfg.tlsCert != "" {
 		tlsRec = fingerprint.NewTLSRecorder()
+		if certs, err = config.NewCertReloader(cfg.tlsCert, cfg.tlsKey); err != nil {
+			return err
+		}
+		// Renewed certificates are picked up within a minute.
+		go certs.Watch(ctx, time.Minute, log)
+		reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Namespace: "tarpit", Name: "tls_cert_expiry_timestamp_seconds",
+			Help: "When the TLS certificate being served expires, as a Unix time.",
+		}, func() float64 { return float64(certs.NotAfter().Unix()) }))
 	}
 
 	var fpOpts []fingerprint.Option
@@ -329,7 +339,7 @@ func run() error {
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	if tlsRec != nil {
-		srv.TLSConfig = tlsRec.Wrap(&tls.Config{MinVersion: tls.VersionTLS12})
+		srv.TLSConfig = tlsRec.Wrap(&tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate})
 		srv.ConnState = func(c net.Conn, s http.ConnState) {
 			if s == http.StateClosed || s == http.StateHijacked {
 				tlsRec.Forget(c.RemoteAddr().String())
@@ -348,7 +358,7 @@ func run() error {
 		log.Info("proxy listening", "addr", cfg.listenAddr, "tenants", holder.Current().Tenants(), "tls", tlsRec != nil)
 		return telemetry.Serve(ctx, srv, 25*time.Second, func() error {
 			if tlsRec != nil {
-				return srv.ListenAndServeTLS(cfg.tlsCert, cfg.tlsKey)
+				return srv.ListenAndServeTLS("", "")
 			}
 			return srv.ListenAndServe()
 		})
