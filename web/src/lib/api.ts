@@ -66,6 +66,45 @@ export interface ApiKey {
   revoked_at: string | null;
 }
 
+export type AlertEvent = "client.flagged" | "chain.detected";
+
+export interface Webhook {
+  id: string;
+  tenant_id: string;
+  url: string;
+  events: AlertEvent[];
+  min_score: number;
+  disabled: boolean;
+  created_by: string;
+  created_at: string;
+}
+
+export interface WebhookInput {
+  url?: string;
+  events?: AlertEvent[];
+  min_score?: number;
+  disabled?: boolean;
+}
+
+export interface Delivery {
+  id: number;
+  at: string;
+  event_id: string;
+  event_type: string;
+  status: number;
+  attempts: number;
+  error: string;
+  duration_ms: number;
+}
+
+export interface PingResult {
+  ok: boolean;
+  status: number;
+  attempts: number;
+  error: string;
+  duration_ms: number;
+}
+
 export interface AuditEntry {
   id: number;
   at: string;
@@ -301,6 +340,20 @@ export const api = {
     (await request<{ key: ApiKey; secret: string }>(`${t(id)}/keys`, { method: "POST", body })).data,
   revokeKey: (id: string, keyId: string) =>
     request<void>(`${t(id)}/keys/${encodeURIComponent(keyId)}`, { method: "DELETE" }),
+
+  webhooks: (id: string) => get<Webhook[]>(`${t(id)}/webhooks`),
+  createWebhook: async (id: string, body: WebhookInput) =>
+    (await request<{ webhook: Webhook; secret: string }>(`${t(id)}/webhooks`, { method: "POST", body })).data,
+  updateWebhook: (id: string, hook: string, body: WebhookInput) =>
+    request<Webhook>(`${t(id)}/webhooks/${encodeURIComponent(hook)}`, { method: "PATCH", body }),
+  deleteWebhook: (id: string, hook: string) =>
+    request<void>(`${t(id)}/webhooks/${encodeURIComponent(hook)}`, { method: "DELETE" }),
+  rotateWebhook: async (id: string, hook: string) =>
+    (await request<{ secret: string }>(`${t(id)}/webhooks/${encodeURIComponent(hook)}/rotate`, { method: "POST" })).data,
+  pingWebhook: async (id: string, hook: string) =>
+    (await request<PingResult>(`${t(id)}/webhooks/${encodeURIComponent(hook)}/test`, { method: "POST" })).data,
+  deliveries: (id: string, hook: string) =>
+    get<Delivery[]>(`${t(id)}/webhooks/${encodeURIComponent(hook)}/deliveries?limit=20`),
 
   audit: (id: string, before?: number) => get<AuditEntry[]>(`${t(id)}/audit?limit=100${before ? `&before=${before}` : ""}`),
   canary: (id: string, token: string) => get<Sighting>(`${t(id)}/canaries/${encodeURIComponent(token)}`),

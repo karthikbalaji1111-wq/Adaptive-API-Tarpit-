@@ -6,6 +6,7 @@ import { Layout } from "./components/Layout";
 import { Loading } from "./components/ui";
 import { useSession, SessionProvider } from "./lib/session";
 import { Keys, Members } from "./pages/Access";
+import { Alerts } from "./pages/Alerts";
 import { Account, AdminTenants, AdminUsers, Home, Settings } from "./pages/Admin";
 import { AuditLog, CanaryLookup } from "./pages/Audit";
 import { Clients, ClientView } from "./pages/Clients";
@@ -46,6 +47,7 @@ function App() {
           <Route path="policy" element={<Policy />} />
           <Route path="canaries" element={<CanaryLookup />} />
           <Route path="audit" element={<AuditLog />} />
+          <Route path="alerts" element={<Alerts />} />
           <Route path="keys" element={<Keys />} />
           <Route path="members" element={<Members />} />
           <Route path="settings" element={<Settings />} />

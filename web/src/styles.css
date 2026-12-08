@@ -312,12 +312,22 @@ button:focus-visible {
   outline-offset: 1px;
 }
 
-label.field {
+label.field,
+fieldset.field {
   display: flex;
   flex-direction: column;
   gap: 4px;
   font-size: 13px;
   color: var(--ink-2);
+}
+fieldset.field {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+fieldset.field legend {
+  padding: 0;
+  margin-bottom: 4px;
 }
 
 .segmented {

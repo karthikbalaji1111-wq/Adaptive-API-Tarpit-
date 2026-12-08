@@ -29,6 +29,7 @@ export function Layout() {
     { to: "policy", label: "Policy", min: "viewer" },
     { to: "canaries", label: "Canary lookup", min: "analyst" },
     { to: "audit", label: "Audit log", min: "analyst" },
+    { to: "alerts", label: "Alerts", min: "admin" },
     { to: "keys", label: "API keys", min: "admin" },
     { to: "members", label: "Members", min: "admin" },
     { to: "settings", label: "Settings", min: "admin" },
