@@ -48,7 +48,7 @@ CI runs unit tests, lint, the dashboard tests, a full Docker end to end test, th
 
 You need Docker and Go. Run make up to start two proxies, the control plane, the scorer, Redis, Postgres, Redpanda, ClickHouse and a small demo API, then make seed to create a demo tenant with the default policy. The proxies listen on ports 8080 and 8082. The control plane and dashboard are on port 8081, where you can sign in as admin@example.com with the password change-me-local-password. Send the same request once as a browser and once with a python-requests user agent, and compare the prices you get back.
 
-make test, make lint, make e2e, make simulate, make chaos and make loadtest run the same checks CI runs. make observe starts the stack with Prometheus, Grafana and Jaeger beside it.
+make test, make lint, make fuzz, make e2e, make simulate, make chaos and make loadtest run the same checks CI runs. make observe starts the stack with Prometheus, Grafana and Jaeger beside it.
 
 ## Running it in production
 
