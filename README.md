@@ -52,7 +52,7 @@ make test, make lint, make fuzz, make e2e, make simulate, make chaos and make lo
 
 ## Running it in production
 
-The Helm chart in deploy/helm/tarpit runs the three services with autoscaling proxies, disruption budgets, zone spreading, network policies, restricted pod security and optional Prometheus Operator resources. Each release publishes the chart and signed images for Intel and ARM to GHCR, so the chart can be installed from oci://ghcr.io/karthikbalaji1111-wq/charts/tarpit without cloning anything. deploy/terraform/aws builds a full AWS setup around it with EKS, ElastiCache, MSK, RDS and ClickHouse.
+The Helm chart in deploy/helm/tarpit runs the three services with autoscaling proxies, disruption budgets, zone spreading, network policies, restricted pod security, optional Prometheus Operator resources and a Grafana dashboard. The proxy can end TLS itself with a certificate from cert-manager, reloaded on renewal without a restart, and call upstreams that use a private CA or mutual TLS. Each release publishes the chart and signed images for Intel and ARM to GHCR, so the chart can be installed from oci://ghcr.io/karthikbalaji1111-wq/charts/tarpit without cloning anything. deploy/terraform/aws builds a full AWS setup around it with EKS, ElastiCache, MSK, RDS and ClickHouse.
 
 Teams that already run Envoy, nginx or Traefik can skip the extra hop. The proxy can answer those gateways' external authorization calls and tell them to allow, slow down or refuse each request. Fake data and slow trickling still need the full proxy. docs/gateways.md has working configuration for each.
 
