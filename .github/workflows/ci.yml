@@ -65,6 +65,27 @@ jobs:
         with:
           version: v2.15.0
 
+  # Short fuzz runs on the parsers that read untrusted input: policies,
+  # cookies, signatures, paths and browser headers.
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: scripts/fuzz.sh
+        env:
+          FUZZTIME: 20s
+      # A failing input is saved under testdata/fuzz; keep it so it can be
+      # added to the repository as a regression case.
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failures
+          path: "**/testdata/fuzz/**"
+          if-no-files-found: ignore
+
   web:
     runs-on: ubuntu-latest
     defaults:
