@@ -70,3 +70,13 @@ export function addresses(ips: string[], show = 4): string {
   const head = seen.slice(0, show).join(", ");
   return seen.length > show ? `${head} and ${seen.length - show} more` : head;
 }
+
+const canaryShape = /^(?:[1-9]\d{8}|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}|[0-9a-f]{8,64})$/;
+
+// canaryIn picks the last path segment shaped like a canary id, the same
+// shapes the proxy checks, or "" when there is none.
+export function canaryIn(path: string): string {
+  const [route = ""] = path.split("?");
+  const segs = route.split("/").reverse();
+  return segs.find((s) => canaryShape.test(s)) ?? "";
+}

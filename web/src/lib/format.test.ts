@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addresses, ago, bytes, count, ms, niceMax, percent } from "./format";
+import { addresses, ago, bytes, canaryIn, count, ms, niceMax, percent } from "./format";
 
 describe("format", () => {
   it("names a chain's addresses briefly", () => {
@@ -8,6 +8,16 @@ describe("format", () => {
     expect(addresses(["", ""])).toBe("no address recorded");
     expect(addresses(["1.1.1.1", "1.1.1.1", "2.2.2.2"])).toBe("1.1.1.1, 2.2.2.2");
     expect(addresses(["a", "b", "c", "d", "e", "f"], 4)).toBe("a, b, c, d and 2 more");
+  });
+
+  it("finds a canary id in a path", () => {
+    expect(canaryIn("/api/products/734218650")).toBe("734218650");
+    expect(canaryIn("/api/products/734218650/reviews?page=2")).toBe("734218650");
+    expect(canaryIn("/u/3f2b9c1e-7d4a-4b2c-a1d3-9e8f7a6b5c4d")).toBe("3f2b9c1e-7d4a-4b2c-a1d3-9e8f7a6b5c4d");
+    expect(canaryIn("/items/deadbeef01")).toBe("deadbeef01");
+    expect(canaryIn("/api/products/7")).toBe("");
+    expect(canaryIn("/api/products/DEADBEEF01")).toBe("");
+    expect(canaryIn("/api/products?id=734218650")).toBe("");
   });
 
   it("counts", () => {
