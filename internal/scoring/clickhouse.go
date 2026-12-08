@@ -48,6 +48,32 @@ type SchemaConfig struct {
 	KafkaTLS bool
 }
 
+// requestColumns are the columns of a request event, in the order the
+// proxies write them. They carry no defaults, so the Kafka queue can use
+// them as they are.
+const requestColumns = `
+	ts              DateTime64(3, 'UTC'),
+	proxy_id        LowCardinality(String),
+	tenant_id       LowCardinality(String),
+	client_id       String,
+	ip              String,
+	method          LowCardinality(String),
+	path            String,
+	user_agent      String,
+	tls_hash        LowCardinality(String),
+	header_shape    LowCardinality(String),
+	client_flags    UInt16,
+	has_referer     Bool,
+	action          LowCardinality(String),
+	rule            LowCardinality(String),
+	policy_version  Int64,
+	rate_per_minute Float32,
+	risk_score      Float32,
+	status          UInt16,
+	bytes_out       UInt64,
+	duration_ms     Float32
+`
+
 // Migrate creates the tables if they do not exist. It is safe to run on
 // every start.
 func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
@@ -57,31 +83,10 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 	stmts := []string{
 		// Raw events. Sorted by tenant, client and time, because almost
 		// every query asks "what has this client been doing lately".
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests (
-			ts              DateTime64(3, 'UTC'),
-			proxy_id        LowCardinality(String),
-			tenant_id       LowCardinality(String),
-			client_id       String,
-			ip              String,
-			method          LowCardinality(String),
-			path            String,
-			user_agent      String,
-			tls_hash        LowCardinality(String),
-			header_shape    LowCardinality(String),
-			client_flags    UInt16,
-			has_referer     Bool,
-			action          LowCardinality(String),
-			rule            LowCardinality(String),
-			policy_version  Int64,
-			rate_per_minute Float32,
-			risk_score      Float32,
-			status          UInt16,
-			bytes_out       UInt64,
-			duration_ms     Float32
-		) ENGINE = MergeTree
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests (%s) ENGINE = MergeTree
 		PARTITION BY toDate(ts)
 		ORDER BY (tenant_id, client_id, ts)
-		TTL toDateTime(ts) + INTERVAL %d DAY`, cfg.RetentionDays),
+		TTL toDateTime(ts) + INTERVAL %d DAY`, requestColumns, cfg.RetentionDays),
 
 		// Every score the scorer produces, with its reasons. The dashboard
 		// reads this to explain why a client was treated the way it was.
@@ -137,7 +142,10 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 		queue = append(queue, `DROP VIEW IF EXISTS requests_ingest`, `DROP TABLE IF EXISTS requests_queue`)
 	}
 	queue = append(queue,
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests_queue AS requests
+		// The queue lists its columns rather than copying them from
+		// requests, because a Kafka table refuses the DEFAULT that older
+		// installs have on columns added later.
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests_queue (%s)
 		ENGINE = Kafka
 		SETTINGS kafka_broker_list = %s,
 		         kafka_topic_list = %s,
@@ -145,8 +153,9 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 		         kafka_format = 'JSONEachRow',
 		         kafka_security_protocol = %s,
 		         kafka_skip_broken_messages = 1000,
+		         input_format_skip_unknown_fields = 1,
 		         kafka_num_consumers = 1`,
-			quote(strings.Join(cfg.KafkaBrokers, ",")), quote(cfg.KafkaTopic), quote(cfg.KafkaGroup), quote(protocol)),
+			requestColumns, quote(strings.Join(cfg.KafkaBrokers, ",")), quote(cfg.KafkaTopic), quote(cfg.KafkaGroup), quote(protocol)),
 		`CREATE MATERIALIZED VIEW IF NOT EXISTS requests_ingest TO requests AS SELECT * FROM requests_queue`,
 	)
 	return w.exec(ctx, queue)
