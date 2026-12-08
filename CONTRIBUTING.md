@@ -5,7 +5,7 @@ how to test a change, and what a change needs before it is merged.
 
 ## Building
 
-You need Go 1.26 or newer, Node 22 for the dashboard, and Docker for the
+You need Go 1.26 or newer, Node 26 for the dashboard, and Docker for the
 full local stack. make build builds the three services into bin. make
 dashboard builds the React dashboard into web/dist, where the control
 plane embeds it; without it the control plane serves a short notice in
