@@ -31,6 +31,12 @@ Alerts
   checked on the address actually dialled. Test deliveries are limited
   to five a minute per webhook.
 
+Security
+
+- Session cookies are decoded strictly. A loose decoder accepted 16
+  spellings of each cookie, each read as a separate client, which let a
+  crawler turn one solved proof of work puzzle into 16 sessions.
+
 API
 
 - The control plane serves an OpenAPI 3.1 description of itself at
