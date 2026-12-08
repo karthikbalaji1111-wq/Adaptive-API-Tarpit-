@@ -182,9 +182,12 @@ panels = [
     ),
     timeseries(
         "Alert deliveries",
-        [target('sum by (type, outcome) (rate(tarpit_alerts_sent_total[5m]))', "{{type}} {{outcome}}")],
+        [
+            target('sum by (type, outcome) (rate(tarpit_alerts_sent_total[5m]))', "{{type}} {{outcome}}"),
+            target('sum by (outcome) (rate(tarpit_alert_rounds_total{outcome!="standby"}[5m]))', "checks {{outcome}}", ref="B"),
+        ],
         12, 38, w=12, unit="ops",
-        description="Webhook deliveries from the control plane. Failed deliveries are sent again on the next round.",
+        description="Webhook deliveries from the control plane, and its checks for news. Failed deliveries are sent again on the next round.",
     ),
     timeseries(
         "Control plane requests",

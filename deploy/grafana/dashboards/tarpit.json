@@ -1010,7 +1010,7 @@
     {
       "type": "timeseries",
       "title": "Alert deliveries",
-      "description": "Webhook deliveries from the control plane. Failed deliveries are sent again on the next round.",
+      "description": "Webhook deliveries from the control plane, and its checks for news. Failed deliveries are sent again on the next round.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

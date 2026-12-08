@@ -49,8 +49,10 @@ A new control plane route needs an entry in
 internal/controlplane/openapi.yaml; a test fails until it has one. A
 new setting needs a line in the Helm chart's values.yaml, its schema in
 values.schema.json, and a mention in the docs that cover it. A change to
-the Prometheus rules or the Grafana dashboard goes into both copies, the
-one in deploy and the one the chart ships; CI checks they match.
+the Prometheus rules goes into both copies, the one in deploy and the
+one the chart ships; CI checks they match. The Grafana dashboard is
+generated: change deploy/grafana/build_dashboard.py, run it, and copy
+the result to deploy/helm/tarpit/files/dashboard.json.
 
 Comments say why code does what it does, briefly and in plain words.
 
