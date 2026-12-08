@@ -169,6 +169,10 @@ control:
     interval: 30s
     # Quiet time before the same bot is reported to a webhook again.
     cooldown: 6h
+    # Where people open the dashboard, such as https://tarpit.example.com.
+    # Alerts then link to the page about each bot. Left empty, it is taken
+    # from the ingress host when the ingress is on.
+    dashboardURL: ""
   ingress:
     enabled: false
     className: ""

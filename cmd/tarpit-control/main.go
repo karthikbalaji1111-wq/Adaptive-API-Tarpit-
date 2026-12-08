@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -63,6 +64,7 @@ type settings struct {
 	alertsCooldown time.Duration
 	alertsPrivate  bool
 	alertsHTTP     bool
+	dashboardURL   string
 
 	oidc controlplane.OIDCConfig
 }
@@ -92,6 +94,7 @@ func load(env *config.Env) (settings, error) {
 		alertsCooldown:    env.Duration("TARPIT_ALERTS_COOLDOWN", 6*time.Hour),
 		alertsPrivate:     env.Bool("TARPIT_ALERTS_ALLOW_PRIVATE", false),
 		alertsHTTP:        env.Bool("TARPIT_ALERTS_ALLOW_HTTP", false),
+		dashboardURL:      env.String("TARPIT_DASHBOARD_URL", ""),
 		oidc: controlplane.OIDCConfig{
 			Issuer:       env.String("TARPIT_OIDC_ISSUER", ""),
 			ClientID:     env.String("TARPIT_OIDC_CLIENT_ID", ""),
@@ -99,6 +102,11 @@ func load(env *config.Env) (settings, error) {
 			RedirectURL:  env.String("TARPIT_OIDC_REDIRECT_URL", ""),
 			Label:        env.String("TARPIT_OIDC_LABEL", ""),
 		},
+	}
+	if s.dashboardURL != "" {
+		if u, err := url.Parse(s.dashboardURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			env.Fail("TARPIT_DASHBOARD_URL must be an absolute http or https URL, such as https://tarpit.example.com")
+		}
 	}
 	if (s.bootstrapEmail == "") != (s.bootstrapPassword == "") {
 		env.Fail("TARPIT_BOOTSTRAP_ADMIN_EMAIL and TARPIT_BOOTSTRAP_ADMIN_PASSWORD must be set together")
@@ -203,6 +211,7 @@ func run() error {
 		sender := alerts.NewSender(alerts.SenderConfig{
 			AllowPrivate: cfg.alertsPrivate,
 			UserAgent:    "tarpit-alerts/" + telemetry.Version(),
+			DashboardURL: cfg.dashboardURL,
 		})
 		apiCfg.AlertSender = sender
 		if cfg.alertsPrivate {

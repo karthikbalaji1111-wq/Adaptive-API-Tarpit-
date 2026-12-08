@@ -71,6 +71,14 @@ spec:
               value: {{ $v.alerts.interval | quote }}
             - name: TARPIT_ALERTS_COOLDOWN
               value: {{ $v.alerts.cooldown | quote }}
+            {{- $dashboard := $v.alerts.dashboardURL }}
+            {{- if and (not $dashboard) $v.ingress.enabled }}
+            {{- $dashboard = printf "%s://%s" (ternary "https" "http" (gt (len $v.ingress.tls) 0)) $v.ingress.host }}
+            {{- end }}
+            {{- if $dashboard }}
+            - name: TARPIT_DASHBOARD_URL
+              value: {{ $dashboard | quote }}
+            {{- end }}
             {{- if $v.oidc.issuer }}
             - name: TARPIT_OIDC_ISSUER
               value: {{ $v.oidc.issuer | quote }}

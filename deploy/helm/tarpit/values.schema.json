@@ -463,6 +463,10 @@
             "cooldown": {
               "type": "string",
               "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+            },
+            "dashboardURL": {
+              "type": "string",
+              "pattern": "^(https?://[^\\s/]+.*)?$"
             }
           }
         },
