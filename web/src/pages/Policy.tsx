@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 
 import { useShell } from "../components/Layout";
+import { PolicyTester } from "../components/PolicyTester";
 import { ErrorBanner, Loading, PageHead } from "../components/ui";
 import { api, ApiError, atLeast } from "../lib/api";
 import { ago, dateTime } from "../lib/format";
@@ -183,6 +184,7 @@ export function Policy() {
           </table>
         </div>
       </div>
+      <PolicyTester tenant={tenant} draft={text} />
       {viewing && (
         <div className="card stack">
           <div className="page-head" style={{ marginBottom: 0 }}>

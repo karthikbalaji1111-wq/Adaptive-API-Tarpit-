@@ -176,6 +176,34 @@ interface RequestOptions {
   headers?: Record<string, string>;
 }
 
+// PolicyTest asks what a policy would do with one request. Leave policy
+// out to test the live one.
+export interface PolicyTest {
+  policy?: unknown;
+  request: {
+    method?: string;
+    path?: string;
+    headers?: Record<string, string>;
+    ip?: string;
+    https?: boolean;
+    requests_per_minute?: number;
+    risk_score?: number;
+    has_session?: boolean;
+    client_age_seconds?: number;
+  };
+}
+
+export interface PolicyTestResult {
+  action: string;
+  rule: string;
+  monitored_rule: string;
+  over_limit: boolean;
+  rate_limit_per_minute?: number;
+  ip_rate_limit_per_minute?: number;
+  contradictions: string[];
+  policy_version: number;
+}
+
 export interface Response<T> {
   data: T;
   etag: string | null;
@@ -240,6 +268,8 @@ export const api = {
     }),
   validatePolicy: async (id: string, raw: string) =>
     (await request<{ valid: boolean; errors: string[] }>(`${t(id)}/policy/validate`, { method: "POST", raw })).data,
+  testPolicy: async (id: string, body: PolicyTest) =>
+    (await request<PolicyTestResult>(`${t(id)}/policy/test`, { method: "POST", body })).data,
   policyHistory: (id: string) => get<Revision[]>(`${t(id)}/policy/history?limit=100`),
   policyVersion: (id: string, v: number) => get<Record<string, unknown>>(`${t(id)}/policy/versions/${v}`),
   rollback: (id: string, version: number) =>
