@@ -10,6 +10,13 @@
       "action": "allow"
     },
     {
+      "id": "canary-followers",
+      "description": "Asked for a record that exists only in fake data we served. Only a scraper working through what it took does that, so keep it waiting.",
+      "match": {"follows_canary": true},
+      "action": "tarpit",
+      "tarpit": {"delay_ms": 5000, "max_seconds": 60}
+    },
+    {
       "id": "scraping-tools",
       "description": "Common scraping libraries that do not hide who they are. They get fake data with a canary in it.",
       "match": {"user_agent_regex": "(?i)(scrapy|python-requests|go-http-client|curl|wget|httpclient|okhttp)"},
