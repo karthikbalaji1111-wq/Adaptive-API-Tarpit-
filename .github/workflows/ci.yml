@@ -93,6 +93,10 @@ jobs:
           check config /etc/prometheus/prometheus.yml
       - name: Check the Grafana dashboard matches its generator
         run: python3 deploy/grafana/build_dashboard.py && git diff --exit-code deploy/grafana/dashboards
+      - name: Check the OpenAPI document
+        run: |
+          pip install --quiet openapi-spec-validator==0.9.0
+          openapi-spec-validator internal/controlplane/openapi.yaml
       - name: Check the compose file
         run: docker compose -f deploy/docker-compose.yml --profile observability config -q
       - uses: actions/setup-go@v5

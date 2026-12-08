@@ -1,0 +1,733 @@
+openapi: 3.1.0
+info:
+  title: Tarpit control plane API
+  version: "1"
+  description: >
+    Manages tenants, policies, people, keys and alert webhooks, answers
+    traffic questions from ClickHouse, and serves the configuration bundle
+    to proxies. Callers send a bearer token (an API key or a machine token)
+    or a dashboard session cookie. Requests that change something with a
+    session cookie must also send the X-CSRF-Token header. Every error is a
+    JSON object with an error field.
+servers:
+  - url: /
+security:
+  - bearer: []
+  - session: []
+
+tags:
+  - name: proxies
+  - name: auth
+  - name: users
+  - name: tenants
+  - name: policy
+  - name: access
+  - name: alerts
+  - name: audit
+  - name: analytics
+
+paths:
+  /v1/bundle:
+    get:
+      tags: [proxies]
+      summary: The current configuration bundle
+      description: For proxies with the read token, and for superadmins.
+      responses:
+        "200": { description: "The bundle", content: { application/json: { schema: { $ref: "#/components/schemas/Bundle" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/bundle/watch:
+    get:
+      tags: [proxies]
+      summary: Wait for a bundle newer than a version
+      parameters:
+        - { name: after, in: query, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: timeout, in: query, schema: { type: string, example: 30s }, description: "Up to 60s." }
+      responses:
+        "200": { description: "A newer bundle", content: { application/json: { schema: { $ref: "#/components/schemas/Bundle" } } } }
+        "204": { description: "Nothing newer arrived before the timeout" }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/openapi.yaml:
+    get:
+      tags: [proxies]
+      summary: This document
+      security: []
+      responses:
+        "200": { description: "The OpenAPI document", content: { application/yaml: {} } }
+
+  /v1/auth/config:
+    get:
+      tags: [auth]
+      summary: Which sign in methods are on
+      security: []
+      responses:
+        "200":
+          description: Sign in methods
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  password: { type: boolean }
+                  sso: { type: boolean }
+                  sso_label: { type: string }
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Sign in with a password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200": { description: "Signed in; sets the session cookie", content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Sign out
+      responses:
+        "204": { description: "Signed out" }
+  /v1/auth/me:
+    get:
+      tags: [auth]
+      summary: Who is calling and what they may do
+      responses:
+        "200": { description: "The caller", content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/auth/password:
+    post:
+      tags: [auth]
+      summary: Change your own password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 12, maxLength: 256 }
+      responses:
+        "204": { description: "Changed; every session is signed out, this one included" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/auth/oidc/login:
+    get:
+      tags: [auth]
+      summary: Start single sign-on
+      security: []
+      parameters:
+        - { name: next, in: query, schema: { type: string }, description: "A path on this site to return to." }
+      responses:
+        "302": { description: "Off to the identity provider" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/auth/oidc/callback:
+    get:
+      tags: [auth]
+      summary: Finish single sign-on
+      security: []
+      responses:
+        "302": { description: "Signed in and sent back to the dashboard" }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/users:
+    get:
+      tags: [users]
+      summary: Every user, for superadmins
+      responses:
+        "200": { description: "Users", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/User" } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/users/{user}:
+    patch:
+      tags: [users]
+      summary: Change a user, for superadmins
+      parameters: [{ $ref: "#/components/parameters/User" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                disabled: { type: boolean }
+                superadmin: { type: boolean }
+                password: { type: string, minLength: 12 }
+      responses:
+        "200": { description: "The user", content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/tenants:
+    get:
+      tags: [tenants]
+      summary: Tenants the caller can see
+      responses:
+        "200": { description: "Tenants", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Tenant" } } } } }
+    post:
+      tags: [tenants]
+      summary: Create a tenant, for superadmins
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/TenantInput"
+                - type: object
+                  properties:
+                    owner_email: { type: string, format: email }
+      responses:
+        "201": { description: "Created with a default policy", content: { application/json: { schema: { $ref: "#/components/schemas/Tenant" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }]
+    get:
+      tags: [tenants]
+      summary: One tenant (viewer)
+      responses:
+        "200": { description: "The tenant", content: { application/json: { schema: { $ref: "#/components/schemas/Tenant" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [tenants]
+      summary: Change a tenant (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                hosts: { type: array, items: { type: string } }
+                upstream: { type: string, format: uri }
+                disabled: { type: boolean }
+      responses:
+        "200": { description: "The tenant", content: { application/json: { schema: { $ref: "#/components/schemas/Tenant" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/tenants/{tenant}/policy:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }]
+    get:
+      tags: [policy]
+      summary: The active policy (viewer)
+      description: The ETag header carries the version, for If-Match on PUT.
+      responses:
+        "200": { description: "The policy", content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } }
+    put:
+      tags: [policy]
+      summary: Publish a new policy (admin)
+      parameters:
+        - { name: If-Match, in: header, schema: { type: string }, description: "The ETag last read. A stale one is refused with 412." }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } }
+      responses:
+        "200": { description: "Published", content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } }
+        "412": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}/policy/validate:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }]
+    post:
+      tags: [policy]
+      summary: Check a policy without publishing it (viewer)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } }
+      responses:
+        "200":
+          description: Whether it is valid, and why not
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid: { type: boolean }
+                  errors: { type: array, items: { type: string } }
+  /v1/tenants/{tenant}/policy/test:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }]
+    post:
+      tags: [policy]
+      summary: Try a request against the live policy or a draft (viewer)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request]
+              properties:
+                policy: { $ref: "#/components/schemas/Policy" }
+                request: { $ref: "#/components/schemas/PolicyTestRequest" }
+      responses:
+        "200": { description: "What the proxy would do", content: { application/json: { schema: { $ref: "#/components/schemas/PolicyTestResult" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}/policy/history:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Limit" }]
+    get:
+      tags: [policy]
+      summary: Published versions, newest first (viewer)
+      responses:
+        "200": { description: "Revisions", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Revision" } } } } }
+  /v1/tenants/{tenant}/policy/versions/{version}:
+    parameters:
+      - { $ref: "#/components/parameters/Tenant" }
+      - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [policy]
+      summary: One published version (viewer)
+      responses:
+        "200": { description: "The policy", content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}/policy/rollback:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }]
+    post:
+      tags: [policy]
+      summary: Publish an earlier version again (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [version], properties: { version: { type: integer, minimum: 1 } } }
+      responses:
+        "200": { description: "Published", content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/tenants/{tenant}/members:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }]
+    get:
+      tags: [access]
+      summary: Who can sign in to the tenant (admin)
+      responses:
+        "200": { description: "Members", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Member" } } } } }
+    put:
+      tags: [access]
+      summary: Add a member or change their role (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: { type: string, format: email }
+                name: { type: string }
+                role: { $ref: "#/components/schemas/Role" }
+                password: { type: string, minLength: 12, description: "First password for a new person. Superadmins only." }
+      responses:
+        "200": { description: "The member", content: { application/json: { schema: { $ref: "#/components/schemas/Member" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}/members/{user}:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/User" }]
+    delete:
+      tags: [access]
+      summary: Remove a member (owner)
+      responses:
+        "204": { description: "Removed" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/tenants/{tenant}/keys:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }]
+    get:
+      tags: [access]
+      summary: API keys, revoked ones included (admin)
+      responses:
+        "200": { description: "Keys", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/APIKey" } } } } }
+    post:
+      tags: [access]
+      summary: Make a key; the secret is returned only here (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, role]
+              properties:
+                name: { type: string, maxLength: 100 }
+                role: { type: string, enum: [admin, analyst, viewer] }
+                expires_in: { type: string, example: 2160h }
+      responses:
+        "201":
+          description: The key and its secret
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key: { $ref: "#/components/schemas/APIKey" }
+                  secret: { type: string }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}/keys/{key}:
+    parameters:
+      - { $ref: "#/components/parameters/Tenant" }
+      - { name: key, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [access]
+      summary: Revoke a key (admin)
+      responses:
+        "204": { description: "Revoked" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/tenants/{tenant}/webhooks:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }]
+    get:
+      tags: [alerts]
+      summary: Alert webhooks (admin)
+      responses:
+        "200": { description: "Webhooks", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Webhook" } } } } }
+    post:
+      tags: [alerts]
+      summary: Add a webhook; the signing secret is returned only here (admin)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/WebhookInput" } } }
+      responses:
+        "201":
+          description: The webhook and its secret
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook: { $ref: "#/components/schemas/Webhook" }
+                  secret: { type: string }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}/webhooks/{webhook}:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Webhook" }]
+    patch:
+      tags: [alerts]
+      summary: Change a webhook (admin)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/WebhookInput" } } }
+      responses:
+        "200": { description: "The webhook", content: { application/json: { schema: { $ref: "#/components/schemas/Webhook" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [alerts]
+      summary: Delete a webhook and its history (admin)
+      responses:
+        "204": { description: "Deleted" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}/webhooks/{webhook}/rotate:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Webhook" }]
+    post:
+      tags: [alerts]
+      summary: Make a new signing secret; the old one stops at once (admin)
+      responses:
+        "200": { description: "The new secret", content: { application/json: { schema: { type: object, properties: { secret: { type: string } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}/webhooks/{webhook}/test:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Webhook" }]
+    post:
+      tags: [alerts]
+      summary: Send a ping delivery now (admin)
+      responses:
+        "200":
+          description: How the receiver answered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  status: { type: integer }
+                  attempts: { type: integer }
+                  error: { type: string }
+                  duration_ms: { type: number }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}/webhooks/{webhook}/deliveries:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Webhook" }, { $ref: "#/components/parameters/Limit" }]
+    get:
+      tags: [alerts]
+      summary: Recent deliveries, newest first (admin)
+      responses:
+        "200": { description: "Deliveries", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Delivery" } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/tenants/{tenant}/audit:
+    parameters:
+      - { $ref: "#/components/parameters/Tenant" }
+      - { $ref: "#/components/parameters/Limit" }
+      - { name: before, in: query, schema: { type: integer, minimum: 1 }, description: "Id of the last entry seen, to page back." }
+    get:
+      tags: [audit]
+      summary: Changes to the tenant, newest first (analyst)
+      responses:
+        "200": { description: "Entries", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/AuditEntry" } } } } }
+  /v1/tenants/{tenant}/canaries/{token}:
+    parameters:
+      - { $ref: "#/components/parameters/Tenant" }
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [audit]
+      summary: Who received a planted canary (analyst)
+      responses:
+        "200": { description: "The sighting", content: { application/json: { schema: { $ref: "#/components/schemas/Sighting" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/tenants/{tenant}/analytics/overview:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Window" }]
+    get:
+      tags: [analytics]
+      summary: Requests by action over time and the busiest rules (viewer)
+      responses:
+        "200": { description: "The overview", content: { application/json: { schema: { type: object } } } }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}/analytics/clients:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Window" }, { $ref: "#/components/parameters/Limit" }]
+    get:
+      tags: [analytics]
+      summary: Clients, riskiest first (viewer)
+      responses:
+        "200": { description: "Clients", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ClientSummary" } } } } }
+  /v1/tenants/{tenant}/analytics/clients/{client}:
+    parameters:
+      - { $ref: "#/components/parameters/Tenant" }
+      - { $ref: "#/components/parameters/Limit" }
+      - { name: client, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [analytics]
+      summary: One client's requests and score history (viewer)
+      responses:
+        "200": { description: "The client", content: { application/json: { schema: { type: object } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/tenants/{tenant}/analytics/chains:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Window" }, { $ref: "#/components/parameters/Limit" }]
+    get:
+      tags: [analytics]
+      summary: Linked crawls across rotating addresses, largest first (viewer)
+      responses:
+        "200": { description: "Chains", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Chain" } } } } }
+  /v1/tenants/{tenant}/analytics/cohorts:
+    parameters: [{ $ref: "#/components/parameters/Tenant" }, { $ref: "#/components/parameters/Window" }, { $ref: "#/components/parameters/Limit" }]
+    get:
+      tags: [analytics]
+      summary: Fingerprints shared by three or more addresses (viewer)
+      responses:
+        "200": { description: "Cohorts", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Cohort" } } } } }
+
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, description: "An API key, the admin token or the read token." }
+    session: { type: apiKey, in: cookie, name: tarpit_session }
+  parameters:
+    Tenant: { name: tenant, in: path, required: true, schema: { type: string } }
+    User: { name: user, in: path, required: true, schema: { type: string, format: uuid } }
+    Webhook: { name: webhook, in: path, required: true, schema: { type: string, format: uuid } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500 } }
+    Window: { name: window, in: query, schema: { type: string, example: 1h }, description: "A duration up to 168h." }
+  responses:
+    Error:
+      description: Something went wrong; the body says what
+      content:
+        application/json:
+          schema: { type: object, required: [error], properties: { error: { type: string } } }
+  schemas:
+    Role: { type: string, enum: [owner, admin, analyst, viewer] }
+    Bundle:
+      type: object
+      properties:
+        version: { type: integer }
+        tenants: { type: array, items: { type: object } }
+    Me:
+      type: object
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+        roles: { type: object, additionalProperties: { $ref: "#/components/schemas/Role" } }
+        csrf_token: { type: string }
+        expires_at: { type: string, format: date-time }
+        actor: { type: string, description: "Set instead of user for token callers." }
+        superadmin: { type: boolean }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        superadmin: { type: boolean }
+        disabled: { type: boolean }
+        has_password: { type: boolean }
+        sso: { type: boolean }
+        created_at: { type: string, format: date-time }
+        last_login_at: { type: [string, "null"], format: date-time }
+    TenantInput:
+      type: object
+      required: [id, name, hosts, upstream]
+      properties:
+        id: { type: string, pattern: "^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$" }
+        name: { type: string }
+        hosts: { type: array, items: { type: string } }
+        upstream: { type: string, format: uri }
+        disabled: { type: boolean }
+    Tenant:
+      allOf:
+        - $ref: "#/components/schemas/TenantInput"
+        - type: object
+          properties:
+            policy_version: { type: integer }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    Policy:
+      type: object
+      description: The policy document. docs/policy.md is the full reference.
+      properties:
+        rules: { type: array, items: { type: object } }
+        session: { type: object }
+    Revision:
+      type: object
+      properties:
+        version: { type: integer }
+        author: { type: string }
+        created_at: { type: string, format: date-time }
+    PolicyTestRequest:
+      type: object
+      properties:
+        method: { type: string }
+        path: { type: string }
+        headers: { type: object, additionalProperties: { type: string } }
+        ip: { type: string }
+        https: { type: boolean }
+        ja4: { type: string }
+        h2: { type: string }
+        requests_per_minute: { type: number }
+        ip_requests_per_minute: { type: number }
+        risk_score: { type: number }
+        has_session: { type: boolean }
+        client_age_seconds: { type: number }
+    PolicyTestResult:
+      type: object
+      properties:
+        action: { type: string, enum: [allow, throttle, tarpit, deceive, block] }
+        rule: { type: string }
+        monitored_rule: { type: string }
+        over_limit: { type: boolean }
+        rate_limit_per_minute: { type: integer }
+        ip_rate_limit_per_minute: { type: integer }
+        tarpit: { type: object }
+        contradictions: { type: array, items: { type: string } }
+        policy_version: { type: integer }
+    Member:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+    APIKey:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        name: { type: string }
+        prefix: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+    WebhookInput:
+      type: object
+      properties:
+        url: { type: string, format: uri, description: "Must use HTTPS." }
+        events: { type: array, items: { type: string, enum: [client.flagged, chain.detected] }, minItems: 1 }
+        min_score: { type: number, minimum: 0, maximum: 100, default: 80 }
+        disabled: { type: boolean }
+    Webhook:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        url: { type: string }
+        events: { type: array, items: { type: string } }
+        min_score: { type: number }
+        disabled: { type: boolean }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+    Delivery:
+      type: object
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        event_id: { type: string }
+        event_type: { type: string }
+        status: { type: integer, description: "0 when no answer came back." }
+        attempts: { type: integer }
+        error: { type: string }
+        duration_ms: { type: number }
+    AuditEntry:
+      type: object
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        tenant_id: { type: [string, "null"] }
+        actor: { type: string }
+        action: { type: string }
+        target: { type: string }
+        details: { type: object }
+    Sighting:
+      type: object
+      properties:
+        token: { type: string }
+        tenant_id: { type: string }
+        client_id: { type: string }
+        ip: { type: string }
+        route: { type: string }
+        first_seen: { type: string, format: date-time }
+    ClientSummary:
+      type: object
+      properties:
+        client_id: { type: string }
+        ip: { type: string }
+        user_agent: { type: string }
+        requests: { type: integer }
+        first_seen: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+        by_action: { type: object, additionalProperties: { type: integer } }
+        risk_score: { type: number }
+        peak_risk: { type: number }
+        reasons: { type: array, items: { type: string } }
+    Chain:
+      type: object
+      properties:
+        chain_id: { type: string }
+        clients: { type: integer }
+        peak_risk: { type: number }
+        last_seen: { type: string, format: date-time }
+        members:
+          type: array
+          items:
+            type: object
+            properties:
+              client_id: { type: string }
+              ip: { type: string }
+              risk_score: { type: number }
+    Cohort:
+      type: object
+      properties:
+        tls_hash: { type: string }
+        header_shape: { type: string }
+        user_agent: { type: string }
+        clients: { type: integer }
+        addresses: { type: integer }
+        requests: { type: integer }
+        paths: { type: integer }
+        peak_risk: { type: number }
+        acted_share: { type: number }
+        last_seen: { type: string, format: date-time }

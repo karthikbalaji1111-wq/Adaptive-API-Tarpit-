@@ -3,6 +3,7 @@ package controlplane
 import (
 	"context"
 	"crypto/subtle"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,11 @@ const (
 	defaultWatchWait = 30 * time.Second
 	maxListLimit     = 500
 )
+
+// openAPI describes every route below. A test keeps the two in step.
+//
+//go:embed openapi.yaml
+var openAPI []byte
 
 // SessionCookie holds the dashboard session token.
 const SessionCookie = "tarpit_session"
@@ -138,6 +144,12 @@ func (a *API) Handler() http.Handler {
 	// Proxies.
 	mux.Handle("GET /v1/bundle", a.authed(a.getBundle))
 	mux.Handle("GET /v1/bundle/watch", a.authed(a.watchBundle))
+
+	// The API's own description, open to anyone.
+	mux.HandleFunc("GET /v1/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml")
+		_, _ = w.Write(openAPI)
+	})
 
 	// Signing in and out.
 	mux.HandleFunc("GET /v1/auth/config", a.authConfig)

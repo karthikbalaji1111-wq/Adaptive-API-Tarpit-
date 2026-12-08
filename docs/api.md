@@ -4,6 +4,10 @@ The control plane serves a JSON API under /v1 and the dashboard everywhere
 else. The dashboard uses the same API as everyone else, so anything it can
 do, a script can do too.
 
+GET /v1/openapi.yaml returns an OpenAPI 3.1 description of every route,
+open to anyone, for generating clients or loading into an API explorer. A
+test fails the build if a route is added without it.
+
 ## Signing in
 
 There are four ways to call the API.
