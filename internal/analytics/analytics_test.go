@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/chconn"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/fingerprint"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/scoring"
 )
 
@@ -127,6 +128,21 @@ func TestQueries(t *testing.T) {
 	}
 	if co := cohorts[0]; co.Addresses != 4 || co.Clients != 4 || co.Requests != 5 || co.Paths != 5 || co.ActedShare != 0.2 || co.TLSHash != "t13x" {
 		t.Fatalf("cohort = %+v", co)
+	}
+
+	// One request asked for a canary record; only it is listed.
+	tripped, err := conn.PrepareBatch(ctx, "INSERT INTO requests (ts, tenant_id, client_id, ip, path, user_agent, client_flags, action)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = tripped.Append(now, "trip", "crawler", "192.0.2.50", "/api/products/123456789", "Chrome", uint16(fingerprint.FlagFollowsCanary|fingerprint.FlagHeadless), "tarpit")
+	_ = tripped.Append(now, "trip", "crawler", "192.0.2.50", "/api/products/1", "Chrome", uint16(fingerprint.FlagHeadless), "deceive")
+	if err := tripped.Send(); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := a.CanaryHits(ctx, "trip", time.Hour, 10)
+	if err != nil || len(hits) != 1 || hits[0].Path != "/api/products/123456789" || hits[0].ClientID != "crawler" || hits[0].Action != "tarpit" {
+		t.Fatalf("canary hits = %+v, %v", hits, err)
 	}
 
 	clients, err := a.Clients(ctx, "shop", time.Hour, 10)

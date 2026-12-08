@@ -31,6 +31,7 @@ type Source interface {
 	Client(ctx context.Context, tenantID, clientID string, limit int) (*ClientDetail, error)
 	Chains(ctx context.Context, tenantID string, window time.Duration, limit int) ([]ChainSummary, error)
 	Cohorts(ctx context.Context, tenantID string, window time.Duration, limit int) ([]Cohort, error)
+	CanaryHits(ctx context.Context, tenantID string, window time.Duration, limit int) ([]CanaryHit, error)
 	Ping(ctx context.Context) error
 }
 
@@ -89,6 +90,16 @@ type Cohort struct {
 	PeakRisk    float64   `json:"peak_risk"`
 	ActedShare  float64   `json:"acted_share"` // share of requests not simply allowed
 	LastSeen    time.Time `json:"last_seen"`
+}
+
+// CanaryHit is one request for a record that exists only in fake data.
+type CanaryHit struct {
+	Time      time.Time `json:"ts"`
+	ClientID  string    `json:"client_id"`
+	IP        string    `json:"ip"`
+	UserAgent string    `json:"user_agent"`
+	Path      string    `json:"path"`
+	Action    string    `json:"action"`
 }
 
 // ClientSummary is one client's recent activity.
@@ -526,6 +537,34 @@ func (c *ClickHouse) Cohorts(ctx context.Context, tenantID string, window time.D
 		co.PeakRisk = float64(peak)
 		co.ActedShare = finite(co.ActedShare)
 		out = append(out, co)
+	}
+	return out, rows.Err()
+}
+
+// CanaryHits lists the latest requests that asked for a canary record,
+// newest first.
+func (c *ClickHouse) CanaryHits(ctx context.Context, tenantID string, window time.Duration, limit int) ([]CanaryHit, error) {
+	ctx = params(ctx, map[string]string{
+		"tenant": tenantID, "window": secs(window),
+		"flag": strconv.Itoa(int(fingerprint.FlagFollowsCanary)),
+	})
+	rows, err := c.conn.Query(ctx, `SELECT ts, client_id, ip, user_agent, path, action
+		FROM requests
+		WHERE tenant_id = {tenant:String} AND ts >= now64(3) - toIntervalSecond({window:UInt32})
+			AND bitAnd(client_flags, {flag:UInt16}) != 0
+		ORDER BY ts DESC
+		LIMIT `+strconv.Itoa(limit))
+	if err != nil {
+		return nil, fmt.Errorf("canary hits: %w", err)
+	}
+	defer rows.Close()
+	out := []CanaryHit{}
+	for rows.Next() {
+		var h CanaryHit
+		if err := rows.Scan(&h.Time, &h.ClientID, &h.IP, &h.UserAgent, &h.Path, &h.Action); err != nil {
+			return nil, fmt.Errorf("canary hits: %w", err)
+		}
+		out = append(out, h)
 	}
 	return out, rows.Err()
 }
