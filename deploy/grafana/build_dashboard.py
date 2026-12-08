@@ -171,6 +171,12 @@ panels = [
         0, 38, w=12, unit="ops",
         description="Proof-of-work challenges for session cookies. Many issued but few solved means clients that run no script.",
     ),
+    timeseries(
+        "Alert deliveries",
+        [target('sum by (type, outcome) (rate(tarpit_alerts_sent_total[5m]))', "{{type}} {{outcome}}")],
+        12, 38, w=12, unit="ops",
+        description="Webhook deliveries from the control plane. Failed deliveries are sent again on the next round.",
+    ),
 ]
 
 for i, p in enumerate(panels, start=1):

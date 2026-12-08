@@ -123,6 +123,14 @@ TarpitSlowDecisions means the 99th percentile decision time is over 10 ms.
 The usual cause is a slow Redis. Check Redis latency and CPU, and whether
 one shard is much busier than the others.
 
+TarpitAlertDeliveriesFailing means more than half of webhook deliveries
+have failed for half an hour. Bots are still caught, but the people who
+should hear about them are not. The alerts page in the dashboard shows
+each webhook's recent answers; a 4xx usually means the receiver changed
+or no longer accepts the signature, and connection errors mean it is
+down or unreachable from the cluster. Alerts that failed are sent again
+once the receiver answers.
+
 ## Routine jobs
 
 Upgrading is a rolling update. Proxies never drop below their full count

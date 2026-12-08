@@ -58,3 +58,11 @@ groups:
         annotations:
           summary: The 99th percentile decision time is over 10 ms
           description: The proxy is adding noticeable latency. Usually this is Redis latency; check its CPU and network.
+
+      - alert: TarpitAlertDeliveriesFailing
+        expr: sum(rate(tarpit_alerts_sent_total{outcome="failed"}[15m])) / sum(rate(tarpit_alerts_sent_total[15m])) > 0.5
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: Most alert webhook deliveries are failing
+          description: Teams are not hearing about new bots. The alerts page shows each webhook's latest answers.
