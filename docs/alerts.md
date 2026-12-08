@@ -71,7 +71,8 @@ Every delivery is a JSON POST like this one.
     Tarpit-Signature: t=1797000000,v1=3b8f...
 
     {"id":"5f0c3e9a1b7d2c4e8a6f0b13","type":"client.flagged","tenant":"shop",
-     "at":"2026-12-08T09:00:00Z","data":{"client_id":"...","risk_score":94.2,...}}
+     "at":"2026-12-08T09:00:00Z","data":{"client_id":"...","risk_score":94.2,...},
+     "url":"https://tarpit.example.com/t/shop/clients/..."}
 
 The signature is an HMAC-SHA256, keyed with the webhook's secret, of the
 t value, a full stop and the raw body, written in hex. A receiver should
