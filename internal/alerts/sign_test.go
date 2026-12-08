@@ -51,3 +51,22 @@ func TestVerifyRejectsMalformedHeaders(t *testing.T) {
 		}
 	}
 }
+
+// FuzzVerify checks that no header makes Verify panic, that it accepts
+// whatever Sign makes, and that a changed body is turned down.
+func FuzzVerify(f *testing.F) {
+	now := time.Unix(1_800_000_000, 0)
+	f.Add([]byte("whsec_test"), "t=1800000000,v1=00", []byte(`{"type":"ping"}`))
+	f.Add([]byte("k"), "t=,v1=,v1=zz,,=", []byte(""))
+	f.Add([]byte(""), "v1=abcd, t = 1", []byte("x"))
+	f.Fuzz(func(t *testing.T, secret []byte, header string, body []byte) {
+		_ = Verify(secret, header, body, now, DefaultTolerance)
+		sig := Sign(secret, now, body)
+		if err := Verify(secret, sig, body, now, DefaultTolerance); err != nil {
+			t.Fatalf("Verify turned down its own signature: %v", err)
+		}
+		if err := Verify(secret, sig, append(body, 'x'), now, DefaultTolerance); !errors.Is(err, ErrBadSignature) {
+			t.Fatalf("a changed body got %v", err)
+		}
+	})
+}
