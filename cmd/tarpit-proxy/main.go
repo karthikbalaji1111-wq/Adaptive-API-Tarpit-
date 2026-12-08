@@ -62,6 +62,7 @@ type settings struct {
 
 	deceptionSecret string
 	sessionSecret   string
+	sessionPrevious string
 	maxTarpitted    int
 	adminAPIToken   string
 
@@ -96,6 +97,7 @@ func loadSettings(env *config.Env) (*settings, error) {
 		proxyID:         env.String("TARPIT_PROXY_ID", hostname()),
 		deceptionSecret: env.String("TARPIT_DECEPTION_SECRET", ""),
 		sessionSecret:   env.String("TARPIT_SESSION_SECRET", ""),
+		sessionPrevious: env.String("TARPIT_SESSION_SECRET_PREVIOUS", ""),
 		maxTarpitted:    env.Int("TARPIT_MAX_TARPITTED", 10_000),
 		adminAPIToken:   env.String("TARPIT_ADMIN_API_TOKEN", ""),
 		policyFile:      env.String("TARPIT_POLICY_FILE", ""),
@@ -127,6 +129,9 @@ func loadSettings(env *config.Env) (*settings, error) {
 	}
 	if s.sessionSecret != "" && len(s.sessionSecret) < 32 {
 		env.Fail("TARPIT_SESSION_SECRET must be at least 32 characters")
+	}
+	if s.sessionPrevious != "" && (len(s.sessionPrevious) < 32 || s.sessionSecret == "") {
+		env.Fail("TARPIT_SESSION_SECRET_PREVIOUS must be at least 32 characters and needs TARPIT_SESSION_SECRET")
 	}
 	if s.adminAPIToken != "" && len(s.adminAPIToken) < 32 {
 		env.Fail("TARPIT_ADMIN_API_TOKEN must be at least 32 characters")
@@ -227,7 +232,11 @@ func run() error {
 	// must share it, so a cookie from one is valid on all.
 	var sessions *proxy.Sessions
 	if secret := cmp.Or(cfg.sessionSecret, cfg.deceptionSecret); secret != "" {
-		if sessions, err = proxy.NewSessions([]byte(secret)); err != nil {
+		var previous [][]byte
+		if cfg.sessionPrevious != "" {
+			previous = append(previous, []byte(cfg.sessionPrevious))
+		}
+		if sessions, err = proxy.NewSessions([]byte(secret), previous...); err != nil {
 			return err
 		}
 	} else {

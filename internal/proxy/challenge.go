@@ -61,7 +61,7 @@ func (s *Sessions) newChallenge(tenant string, bits int, now time.Time) string {
 	binary.BigEndian.PutUint64(payload[challengeIDBytes:], uint64(now.Add(challengeTTL).Unix())) //nolint:gosec // a current time is positive
 	payload[len(payload)-1] = byte(min(max(bits, 0), 255))
 	enc := base64.RawURLEncoding
-	return enc.EncodeToString(payload) + "." + enc.EncodeToString(s.challengeMAC(tenant, payload))
+	return enc.EncodeToString(payload) + "." + enc.EncodeToString(s.challengeMAC(s.keys[0].challenge, tenant, payload))
 }
 
 // checkChallenge returns the id and difficulty of a challenge signed for
@@ -77,7 +77,7 @@ func (s *Sessions) checkChallenge(tenant, value string, now time.Time) (id strin
 		return "", 0, false
 	}
 	mac, err := enc.DecodeString(macPart)
-	if err != nil || !hmac.Equal(mac, s.challengeMAC(tenant, payload)) {
+	if err != nil || !s.anyChallengeKey(mac, tenant, payload) {
 		return "", 0, false
 	}
 	expires := int64(binary.BigEndian.Uint64(payload[challengeIDBytes:])) //nolint:gosec // signed by us
@@ -87,8 +87,17 @@ func (s *Sessions) checkChallenge(tenant, value string, now time.Time) (id strin
 	return enc.EncodeToString(payload[:challengeIDBytes]), int(payload[len(payload)-1]), true
 }
 
-func (s *Sessions) challengeMAC(tenant string, payload []byte) []byte {
-	m := hmac.New(sha256.New, s.challengeKey)
+func (s *Sessions) anyChallengeKey(mac []byte, tenant string, payload []byte) bool {
+	for _, k := range s.keys {
+		if hmac.Equal(mac, s.challengeMAC(k.challenge, tenant, payload)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Sessions) challengeMAC(key []byte, tenant string, payload []byte) []byte {
+	m := hmac.New(sha256.New, key)
 	m.Write([]byte(tenant))
 	m.Write([]byte{0})
 	m.Write(payload)

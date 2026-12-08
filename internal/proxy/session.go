@@ -25,23 +25,33 @@ const (
 )
 
 // Sessions signs and checks session cookies and the challenges that
-// earn them.
+// earn them. New cookies are signed with the current secret; cookies and
+// challenges signed with a previous one stay valid, so the secret can be
+// rotated without sending every browser back to the start.
 type Sessions struct {
-	key          []byte
-	challengeKey []byte
+	keys []sessionKeys // current first
 }
 
-// NewSessions derives the signing key from secret, which must be at least
-// 32 bytes. The key is labelled, so the same secret can safely serve other
-// purposes too.
-func NewSessions(secret []byte) (*Sessions, error) {
-	if len(secret) < 32 {
-		return nil, errors.New("session secret must be at least 32 bytes")
+type sessionKeys struct {
+	cookie    []byte
+	challenge []byte
+}
+
+// NewSessions derives the signing keys from secret, and from any previous
+// secrets still being phased out. Each must be at least 32 bytes. The keys
+// are labelled, so the same secret can safely serve other purposes too.
+func NewSessions(secret []byte, previous ...[]byte) (*Sessions, error) {
+	s := &Sessions{}
+	for _, sec := range append([][]byte{secret}, previous...) {
+		if len(sec) < 32 {
+			return nil, errors.New("session secret must be at least 32 bytes")
+		}
+		s.keys = append(s.keys, sessionKeys{
+			cookie:    labelKey(sec, "tarpit session cookie v1"),
+			challenge: labelKey(sec, "tarpit session challenge v1"),
+		})
 	}
-	return &Sessions{
-		key:          labelKey(secret, "tarpit session cookie v1"),
-		challengeKey: labelKey(secret, "tarpit session challenge v1"),
-	}, nil
+	return s, nil
 }
 
 func labelKey(secret []byte, label string) []byte {
@@ -55,7 +65,7 @@ func (s *Sessions) mint(tenant string) (value, id string) {
 	raw := make([]byte, sessionIDBytes)
 	_, _ = rand.Read(raw) // never fails on supported platforms
 	enc := base64.RawURLEncoding
-	return enc.EncodeToString(raw) + "." + enc.EncodeToString(s.mac(tenant, raw)), enc.EncodeToString(raw)
+	return enc.EncodeToString(raw) + "." + enc.EncodeToString(s.mac(s.keys[0].cookie, tenant, raw)), enc.EncodeToString(raw)
 }
 
 // verify returns the session id in value when value was signed for tenant.
@@ -71,14 +81,19 @@ func (s *Sessions) verify(tenant, value string) (string, bool) {
 		return "", false
 	}
 	mac, err := enc.DecodeString(macPart)
-	if err != nil || !hmac.Equal(mac, s.mac(tenant, raw)) {
+	if err != nil {
 		return "", false
 	}
-	return idPart, true
+	for _, k := range s.keys {
+		if hmac.Equal(mac, s.mac(k.cookie, tenant, raw)) {
+			return idPart, true
+		}
+	}
+	return "", false
 }
 
-func (s *Sessions) mac(tenant string, raw []byte) []byte {
-	m := hmac.New(sha256.New, s.key)
+func (s *Sessions) mac(key []byte, tenant string, raw []byte) []byte {
+	m := hmac.New(sha256.New, key)
 	m.Write([]byte(tenant))
 	m.Write([]byte{0})
 	m.Write(raw)

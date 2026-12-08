@@ -198,3 +198,33 @@ func TestSessionCookieIsSecureOverHTTPS(t *testing.T) {
 		t.Fatal("the cookie must be Secure when the client used HTTPS")
 	}
 }
+
+func TestSessionSecretsCanBeRotated(t *testing.T) {
+	oldSecret, newSecret := []byte(strings.Repeat("o", 32)), []byte(strings.Repeat("n", 32))
+	before, _ := NewSessions(oldSecret)
+	cookie, id := before.mint("shop")
+	challenge := before.newChallenge("shop", 16, time.Now())
+
+	during, err := NewSessions(newSecret, oldSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := during.verify("shop", cookie); !ok || got != id {
+		t.Fatal("a cookie signed with the previous secret should still work while it is phased out")
+	}
+	if _, _, ok := during.checkChallenge("shop", challenge, time.Now()); !ok {
+		t.Fatal("a challenge signed with the previous secret should still work")
+	}
+	fresh, _ := during.mint("shop")
+	if _, ok := before.verify("shop", fresh); ok {
+		t.Fatal("new cookies must be signed with the new secret")
+	}
+
+	after, _ := NewSessions(newSecret)
+	if _, ok := after.verify("shop", cookie); ok {
+		t.Fatal("once the old secret is dropped, its cookies must stop working")
+	}
+	if _, err := NewSessions(newSecret, []byte("short")); err == nil {
+		t.Fatal("a short previous secret should be refused")
+	}
+}
