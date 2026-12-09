@@ -103,24 +103,25 @@ func (c *Client) Vector() Vector {
 		v[FeatRegularity] = 1 / (1 + c.GapCV)
 	}
 	v[FeatSequential] = c.SequentialRatio
-	v[FeatHeaderRarity] = headerRarity(c.HeaderShare)
+	v[FeatHeaderRarity] = rarity(c.HeaderShare)
 	if c.TLSShare >= 0 {
-		v[FeatTLSMismatch] = 1 - c.TLSShare
+		v[FeatTLSMismatch] = rarity(c.TLSShare)
 	}
 	v[FeatInconsistent] = c.FlaggedRatio
 	return v
 }
 
-// rarestShare is the smallest header share told apart from the next.
-// Below one client in ten thousand, a header set is simply unique.
+// rarestShare is the smallest share told apart from the next. Below one
+// client in ten thousand, a header set or handshake is simply unique.
 const rarestShare = 1e-4
 
-// headerRarity measures how rare a header set is in powers of ten: 0 when
-// every client sends it, 1 when one in ten does, 2 for one in a hundred.
-// On a plain 1 - share scale a browser one person in fifty uses scores
-// 0.98 and a one-off script 0.9999, so people on less common browsers
-// looked as odd as scripts. Powers of ten keep those far apart.
-func headerRarity(share float64) float64 {
+// rarity measures how rare a header set or TLS handshake is in powers of
+// ten: 0 when every client sends it, 1 when one in ten does, 2 for one in
+// a hundred. On a plain 1 - share scale a browser one person in fifty uses
+// scores 0.98 and a one-off script 0.9999, so people on a less common
+// browser, or behind a company proxy that redoes TLS, looked as odd as
+// scripts. Powers of ten keep those far apart.
+func rarity(share float64) float64 {
 	return -math.Log10(min(max(share, rarestShare), 1))
 }
 

@@ -29,7 +29,7 @@ var minSpread = Vector{
 	FeatRegularity:   0.05,
 	FeatSequential:   0.05,
 	FeatHeaderRarity: 0.3, // powers of ten, so about twice as rare
-	FeatTLSMismatch:  0.05,
+	FeatTLSMismatch:  0.3, // powers of ten too
 	FeatHandoff:      0.05,
 	FeatInconsistent: 0.05,
 }
