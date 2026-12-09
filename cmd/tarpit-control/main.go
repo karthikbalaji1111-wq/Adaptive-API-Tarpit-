@@ -199,18 +199,24 @@ func run() error {
 		})
 		defer func() { _ = rc.Close() }()
 		apiCfg.Canaries = deception.NewRedisRegistry(rc, cfg.redisPrefix)
-		checks = append(checks, telemetry.Check{Name: "redis", Fn: func(ctx context.Context) error { return rc.Ping(ctx).Err() }})
+		checks = append(checks, telemetry.Check{Name: "redis", Fn: func(ctx context.Context) error { return rc.Ping(ctx).Err() }, Optional: true})
 	}
 
 	if cfg.clickhouseDSN != "" {
-		conn, err := chconn.Open(ctx, cfg.clickhouseDSN, 8)
+		// Analytics are optional: policies, accounts and the dashboard
+		// keep working while ClickHouse is down, and the analytics pages
+		// come back on their own once it answers again.
+		conn, err := chconn.Connect(cfg.clickhouseDSN, 8)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = conn.Close() }()
 		a := analytics.New(conn)
+		if err := a.Ping(ctx); err != nil {
+			log.Warn("clickhouse is not answering; analytics are unavailable until it does", "err", err)
+		}
 		apiCfg.Analytics = a
-		checks = append(checks, telemetry.Check{Name: "clickhouse", Fn: a.Ping})
+		checks = append(checks, telemetry.Check{Name: "clickhouse", Fn: a.Ping, Optional: true})
 	}
 
 	var watcher *alerts.Watcher
@@ -274,6 +280,7 @@ func run() error {
 		ErrorLog:       slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		BaseContext:    func(net.Listener) context.Context { return ctx },
 	}
+	telemetry.WatchDependencies(reg, checks...)
 	admin := &http.Server{
 		Addr:              cfg.adminAddr,
 		ReadHeaderTimeout: 5 * time.Second,

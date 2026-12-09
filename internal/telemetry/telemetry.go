@@ -49,15 +49,21 @@ func NewRegistry() *prometheus.Registry {
 }
 
 // Check is a named readiness check.
+//
+// An optional check names something the service can run without, such
+// as an analytics store. It is reported but never fails readiness, so
+// its outage degrades the service instead of taking every pod out of
+// the load balancer at once.
 type Check struct {
-	Name string
-	Fn   func(ctx context.Context) error
+	Name     string
+	Fn       func(ctx context.Context) error
+	Optional bool
 }
 
 // AdminHandler serves /healthz, /readyz and /metrics.
 //
 // /healthz only says the process is alive. /readyz runs every check, and a
-// load balancer should stop sending traffic while it fails.
+// load balancer should stop sending traffic while a required one fails.
 func AdminHandler(reg *prometheus.Registry, checks ...Check) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}))
@@ -69,21 +75,47 @@ func AdminHandler(reg *prometheus.Registry, checks ...Check) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 
-		var failed []string
+		var failed, degraded []string
 		for _, c := range checks {
-			if err := c.Fn(ctx); err != nil {
+			err := c.Fn(ctx)
+			switch {
+			case err == nil:
+			case c.Optional:
+				degraded = append(degraded, c.Name+": degraded: "+err.Error())
+			default:
 				failed = append(failed, c.Name+": "+err.Error())
 			}
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		if len(failed) > 0 {
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = io.WriteString(w, strings.Join(failed, "\n")+"\n")
+			_, _ = io.WriteString(w, strings.Join(append(failed, degraded...), "\n")+"\n")
 			return
 		}
-		_, _ = io.WriteString(w, "ready\n")
+		_, _ = io.WriteString(w, strings.Join(append(degraded, "ready"), "\n")+"\n")
 	})
 	return mux
+}
+
+// WatchDependencies adds tarpit_dependency_up, one series per check,
+// which is 1 while the check passes. It is checked on each scrape, so
+// an outage of an optional dependency still shows up and can alert.
+func WatchDependencies(reg prometheus.Registerer, checks ...Check) {
+	for _, c := range checks {
+		reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Namespace:   "tarpit",
+			Name:        "dependency_up",
+			Help:        "1 while the service can reach this dependency.",
+			ConstLabels: prometheus.Labels{"dependency": c.Name},
+		}, func() float64 {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if c.Fn(ctx) != nil {
+				return 0
+			}
+			return 1
+		}))
+	}
 }
 
 // Serve runs an HTTP server until ctx is cancelled, then gives in-flight

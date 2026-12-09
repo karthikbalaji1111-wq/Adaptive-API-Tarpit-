@@ -39,6 +39,52 @@ func TestAdminHandler(t *testing.T) {
 	}
 }
 
+func TestOptionalCheckOnlyDegrades(t *testing.T) {
+	down := errors.New("down")
+	dbUp, cacheUp := true, false
+	check := func(up *bool) func(context.Context) error {
+		return func(context.Context) error {
+			if *up {
+				return nil
+			}
+			return down
+		}
+	}
+	checks := []Check{
+		{Name: "db", Fn: check(&dbUp)},
+		{Name: "cache", Fn: check(&cacheUp), Optional: true},
+	}
+	reg := NewRegistry()
+	WatchDependencies(reg, checks...)
+	h := AdminHandler(reg, checks...)
+
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec
+	}
+
+	rec := get("/readyz")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "cache: degraded: down") {
+		t.Fatalf("optional outage should only degrade: %d %q", rec.Code, rec.Body.String())
+	}
+	metrics := get("/metrics").Body.String()
+	for _, want := range []string{
+		`tarpit_dependency_up{dependency="cache"} 0`,
+		`tarpit_dependency_up{dependency="db"} 1`,
+	} {
+		if !strings.Contains(metrics, want) {
+			t.Errorf("metrics lack %s", want)
+		}
+	}
+
+	dbUp = false
+	rec = get("/readyz")
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "db: down") {
+		t.Fatalf("required outage should fail: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestNewLogger(t *testing.T) {
 	var sb strings.Builder
 	log, err := NewLogger(&sb, "warn", "svc")

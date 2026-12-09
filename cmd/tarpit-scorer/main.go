@@ -114,13 +114,15 @@ func run() error {
 		return err
 	}
 
+	checks := []telemetry.Check{
+		{Name: "clickhouse", Fn: wh.Ping},
+		{Name: "redis", Fn: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
+	}
+	telemetry.WatchDependencies(reg, checks...)
 	admin := &http.Server{
 		Addr:              adminAddr,
 		ReadHeaderTimeout: 5 * time.Second,
-		Handler: telemetry.AdminHandler(reg,
-			telemetry.Check{Name: "clickhouse", Fn: wh.Ping},
-			telemetry.Check{Name: "redis", Fn: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
-		),
+		Handler:           telemetry.AdminHandler(reg, checks...),
 	}
 
 	g, ctx := errgroup.WithContext(ctx)
