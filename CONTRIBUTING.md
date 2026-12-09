@@ -22,7 +22,9 @@ password in deploy/docker-compose.yml.
 make test runs the Go unit tests with the race detector. Tests that need
 Postgres or ClickHouse skip themselves unless TARPIT_TEST_POSTGRES_DSN
 or TARPIT_TEST_CLICKHOUSE_DSN point at a server they may create
-databases on; each test gets a database of its own. make test-all runs
+databases on; each test gets a database of its own.
+TARPIT_TEST_REDIS_CLUSTER, a comma separated list of node addresses,
+runs the state store tests against a real Redis Cluster as well. make test-all runs
 with Postgres. In web, npm test runs the dashboard tests and npm run
 typecheck the type checker.
 
