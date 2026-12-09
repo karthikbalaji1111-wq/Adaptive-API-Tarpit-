@@ -62,7 +62,9 @@ that following links keeps working and nothing reveals the rewrite.
 A deceived client must never see a real body. Its requests lose any
 Range or conditional headers, so the upstream always sends a whole answer
 that can be rewritten, and any success other than 200 or 204, such as 206
-Partial Content, is withheld. A HEAD request gets the real status and
+Partial Content, is withheld. A fake answer carries no ETag,
+Last-Modified or content digest, which describe the real body and would
+give the rewrite away. A HEAD request gets the real status and
 type, but not the real body's length, ETag or Last-Modified, which would
 not match the fake a GET returns.
 

@@ -327,6 +327,7 @@ func catalogUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("ETag", `"abc"`)
+	w.Header().Set("Content-Digest", "sha-256=:YWJj:")
 	if r.URL.Path == "/fake/html" {
 		w.Header().Set("Content-Type", "text/html")
 	}
@@ -384,7 +385,7 @@ func TestDeceiveRewritesAndRecordsCanary(t *testing.T) {
 	if body == catalogJSON {
 		t.Fatal("body was not changed")
 	}
-	if rec.Header().Get("ETag") != "" || rec.Header().Get("Cache-Control") != "private, no-store" {
+	if rec.Header().Get("ETag") != "" || rec.Header().Get("Content-Digest") != "" || rec.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("bad headers %v", rec.Header())
 	}
 	if cl := rec.Header().Get("Content-Length"); cl != strconv.Itoa(len(body)) {
@@ -623,7 +624,7 @@ func TestDeceiveAnswersHead(t *testing.T) {
 		t.Fatalf("got %d", rec.Code)
 	}
 	h := rec.Header()
-	if h.Get("Content-Length") != "" || h.Get("ETag") != "" || h.Get("Cache-Control") != "private, no-store" {
+	if h.Get("Content-Length") != "" || h.Get("ETag") != "" || h.Get("Content-Digest") != "" || h.Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("headers = %v", h)
 	}
 	if !strings.HasPrefix(h.Get("Content-Type"), "application/json") {

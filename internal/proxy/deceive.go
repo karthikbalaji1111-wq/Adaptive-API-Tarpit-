@@ -108,12 +108,17 @@ func (p *Proxy) deceive(resp *http.Response) error {
 	return nil
 }
 
+// realBodyHeaders identify or check the real body, so they would not
+// match a fake one.
+var realBodyHeaders = []string{"ETag", "Last-Modified", "Content-Digest", "Repr-Digest", "Digest", "Content-MD5"}
+
 // hideRealVersion drops the headers that identify the real record and
 // keeps the fake out of shared caches, where someone else could get it.
 func hideRealVersion(h http.Header) {
 	h.Set("Cache-Control", "private, no-store")
-	h.Del("ETag")
-	h.Del("Last-Modified")
+	for _, k := range realBodyHeaders {
+		h.Del(k)
+	}
 }
 
 // recordCanaries saves who received each canary. A failure here is logged

@@ -57,6 +57,9 @@ Detection
 
 Security
 
+- Fake answers drop Content-Digest, Repr-Digest, Digest and Content-MD5,
+  which describe the real body, so a client checking them could tell
+  the body had been changed.
 - A deceived client's HEAD request gets an answer that matches its GET.
   It used to get 502, a difference a crawler could use to tell it was
   being deceived.
