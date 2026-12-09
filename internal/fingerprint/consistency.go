@@ -1,6 +1,7 @@
 package fingerprint
 
 import (
+	"math/bits"
 	"net/http"
 	"strconv"
 	"strings"
@@ -60,6 +61,15 @@ var flagNames = []struct {
 	{FlagTLSMismatch, "tls_mismatch"},
 	{FlagH2Mismatch, "h2_mismatch"},
 	{FlagFollowsCanary, "follows_canary"},
+}
+
+// BrowserFlags is every flag about the claimed browser, which is all of
+// them but FlagFollowsCanary.
+const BrowserFlags = FlagFollowsCanary - 1
+
+// Count says how many of the browser flags are set.
+func (f Flags) Count() int {
+	return bits.OnesCount16(uint16(f & BrowserFlags))
 }
 
 // Names lists the flags that are set, for logs and the dashboard.
