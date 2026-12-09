@@ -82,9 +82,9 @@ API, and a rule can match no_session: any request without a valid
 session cookie, the first one included. deploy/policies/web-app-strict.json
 is the web-app policy plus one rule that feeds fake data to API calls
 without a session. In the simulator it took the rotating impersonator
-from about a third of its records being fake to all of them, and the
-botnet from about half to all, while people, who wait for their session,
-were untouched.
+from a quarter of its records being fake to all of them, and the botnet
+from two thirds to all, while people, who wait for their session, were
+untouched. CI runs the simulation on both policies.
 
 Turn it on only after every page that calls the API waits for the
 promise, and check it first with observe or monitor. A page that does

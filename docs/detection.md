@@ -167,18 +167,24 @@ addresses, and a stealth crawler counted as flagged whenever the scraper
 on its address was. Each kind now gets its own block of addresses.
 
 With web-app-strict.json, where pages wait for their session before the
-first API call and the API needs one from the first request, a forty
-second local run of ten people, the botnet, a headless crawler and the
-impersonator, on one proxy without the scorer, gave:
+first API call and the API needs one from the first request, the CI run
+for commit ea4b771 gave:
 
-    kind          requests   fake records
-    people             151             0%
-    botnet              65           100%
-    headless            51           100%
-    impersonator        44           100%
+    kind          requests   refused   slowed   fake records   flagged
+    people           1,212        0%       0%             0%    0 of 20
+    scrapers        10,970        0%       0%           100%     3 of 3
+    stealth          2,256        0%       0%           100%     3 of 3
+    botnet             283        0%       0%           100%   49 of 49
+    headless           466        0%       0%           100%     2 of 2
+    impersonator       193        0%       0%           100%   36 of 44
+    agents             710        0%       0%           100%     2 of 2
 
-The same run on web-app.json gave the botnet 58% and the impersonator
-32%, all of it from each address's first seconds.
+The botnet and the impersonator, at 66% and 25% on web-app.json in the
+same run, got nothing real at all: each new address meets the rule on
+its first request instead of after three seconds. The botnet sent more
+requests than on web-app.json because it was no longer held for client
+hints it lacked; deceive answers at once, which also hides that it has
+been caught.
 
 ## Sessions across addresses
 
