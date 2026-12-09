@@ -19,17 +19,26 @@ import (
 )
 
 func TestCanaryCandidates(t *testing.T) {
-	cases := map[string][]string{
-		"/products/123456789": {"123456789"},
-		"/products/42":        nil,
-		"/users/3f2504e0-4f89-41d3-9f0c-0305e82c3301":     nil, // variant is not "a"
-		"/users/3f2504e0-4f89-41d3-a90c-0305e82c3301":     {"3f2504e0-4f89-41d3-a90c-0305e82c3301"},
-		"/a/deadbeef/b/123456789/c/abcdef0123/d/feedface": {"deadbeef", "123456789", "abcdef0123"},
-		"/search": nil,
+	cases := []struct {
+		path, query string
+		want        []string
+	}{
+		{"/products/123456789", "", []string{"123456789"}},
+		{"/products/42", "", nil},
+		{"/users/3f2504e0-4f89-41d3-9f0c-0305e82c3301", "", nil}, // variant is not "a"
+		{"/users/3f2504e0-4f89-41d3-a90c-0305e82c3301", "", []string{"3f2504e0-4f89-41d3-a90c-0305e82c3301"}},
+		{"/a/deadbeef/b/123456789/c/abcdef0123/d/feedface", "", []string{"deadbeef", "123456789", "abcdef0123"}},
+		{"/search", "", nil},
+		{"/product", "id=123456789", []string{"123456789"}},
+		{"/product", "id=%31%32%33%34%35%36%37%38%39", []string{"123456789"}},
+		{"/product", "q=shoes&page=2&id=deadbeef", []string{"deadbeef"}},
+		{"/product", "123456789&id&id=%zz", nil},
+		{"/products/123456789", "id=deadbeef", []string{"123456789", "deadbeef"}},
+		{"/a/deadbeef/b/123456789/c/abcdef0123", "id=feedface", []string{"deadbeef", "123456789", "abcdef0123"}},
 	}
-	for path, want := range cases {
-		if got := canaryCandidates(path); !slices.Equal(got, want) {
-			t.Errorf("%s: got %v, want %v", path, got, want)
+	for _, c := range cases {
+		if got := canaryCandidates(c.path, c.query); !slices.Equal(got, c.want) {
+			t.Errorf("%s?%s: got %v, want %v", c.path, c.query, got, c.want)
 		}
 	}
 }
@@ -129,6 +138,13 @@ func TestRequestingACanaryIsCaught(t *testing.T) {
 	if rec := serveFrom(px, "/products/123456780", "198.51.100.78:1"); rec.Code != http.StatusOK {
 		t.Fatalf("an unrelated client got %d", rec.Code)
 	}
+	// The same id in a query string gives a crawler away too.
+	if rec := serveFrom(px, "/product?id="+canary, "198.51.100.79:1"); rec.Code != http.StatusForbidden {
+		t.Fatalf("the canary id in a query got %d, want 403", rec.Code)
+	}
+	if n := testutil.ToFloat64(metrics.canaryHits); n != 2 {
+		t.Errorf("canary hits after a query = %v, want 2", n)
+	}
 }
 
 func catalogUpstreamAny(w http.ResponseWriter, _ *http.Request) {
@@ -145,20 +161,22 @@ func serveFrom(px http.Handler, path, remote string) *httptest.ResponseRecorder 
 	return rec
 }
 
-// FuzzCanaryCandidates checks that any path gives at most maxCanaryChecks
+// FuzzCanaryCandidates checks that any path and query give at most maxCanaryChecks
 // candidates, each one a single segment shaped like a canary.
 func FuzzCanaryCandidates(f *testing.F) {
 	f.Add("/api/products/734218650")
 	f.Add("/a/deadbeef/deadbeef/deadbeef/deadbeef")
 	f.Add("//3f2b9c1e-7d4a-4b2c-a1d3-9e8f7a6b5c4d/")
-	f.Fuzz(func(t *testing.T, path string) {
-		got := canaryCandidates(path)
+	f.Add("/item?id=%31%32%33%34%35%36%37%38%39&x=deadbeef")
+	f.Fuzz(func(t *testing.T, target string) {
+		path, query, _ := strings.Cut(target, "?")
+		got := canaryCandidates(path, query)
 		if len(got) > maxCanaryChecks {
-			t.Fatalf("%d candidates for %q", len(got), path)
+			t.Fatalf("%d candidates for %q", len(got), target)
 		}
 		for _, c := range got {
 			if strings.Contains(c, "/") || !deception.LooksLikeCanary(c) {
-				t.Fatalf("bad candidate %q from %q", c, path)
+				t.Fatalf("bad candidate %q from %q", c, target)
 			}
 		}
 	})

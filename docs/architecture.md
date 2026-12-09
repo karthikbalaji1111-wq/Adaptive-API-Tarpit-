@@ -46,9 +46,9 @@ within the quiet period even if the replica changes.
    and risk score together, in a small Lua script. The keys carry a hash
    tag, so in Redis Cluster all of one client's keys live on the same
    shard. The same script reads whether the client followed a canary in
-   the last hour. Path segments shaped like canary ids are checked against
-   the canary registry in the same pipeline. A policy that uses none of
-   this never touches Redis.
+   the last hour. Path segments and query values shaped like canary ids
+   are checked against the canary registry in the same pipeline. A policy
+   that uses none of this never touches Redis.
 4. The policy is run with the rate and score in hand. The first matching
    rule wins.
 5. The proxy acts: forward, throttle with 429, block with 403, hold and

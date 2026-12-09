@@ -82,9 +82,9 @@ empty match matches everything.
   request on, with no grace period. Only for paths a page calls after
   waiting for window.tarpitSession; sessions.md explains. Needs the
   session block.
-- follows_canary: the request path holds the id of a canary record,
-  which exists only in fake data the proxy served, or the client asked
-  for one in the last hour. Only a client working through deceived data
+- follows_canary: the request path or query holds the id of a canary
+  record, which exists only in fake data the proxy served, or the client
+  asked for one in the last hour. Only a client working through deceived data
   asks for one. detection.md explains how it works.
 
 Conditions on rates, scores, sessions and canaries need the shared state store.

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -429,7 +430,7 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 		if engine.NeedsIPRate() && fp.IP.IsValid() {
 			addrKey = route.TenantID + ":" + fp.IP.String()
 		}
-		obs, err := p.hit(r.Context(), stateKey, addrKey, start, canaryCandidates(r.URL.Path)...)
+		obs, err := p.hit(r.Context(), stateKey, addrKey, start, canaryCandidates(r.URL.Path, r.URL.RawQuery)...)
 		if err != nil {
 			p.cfg.Metrics.storeErrors.Inc()
 			if !errors.Is(err, state.ErrSkipped) {
@@ -499,16 +500,39 @@ func (p *Proxy) hit(ctx context.Context, clientID, addrKey string, now time.Time
 // maxCanaryChecks caps how many ids one request has checked.
 const maxCanaryChecks = 3
 
-// canaryCandidates picks the path segments that could be canary ids. A
-// crawler that reads a list of records usually asks for each record next,
-// by id, so a canary from a fake list turns up here.
-func canaryCandidates(path string) []string {
+// canaryCandidates picks the path segments and query values that could
+// be canary ids. A crawler that reads a list of records usually asks for
+// each record next, by id, as /items/{id} or /item?id={id}, so a canary
+// from a fake list turns up here. Path segments come first.
+func canaryCandidates(path, rawQuery string) []string {
 	var out []string
 	for seg := range strings.SplitSeq(path, "/") {
 		if deception.LooksLikeCanary(seg) {
 			out = append(out, seg)
 			if len(out) == maxCanaryChecks {
-				break
+				return out
+			}
+		}
+	}
+	if rawQuery == "" {
+		return out
+	}
+	for pair := range strings.SplitSeq(rawQuery, "&") {
+		_, v, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		// Ids need no escaping, but a client could escape one anyway.
+		if strings.ContainsAny(v, "%+") {
+			var err error
+			if v, err = url.QueryUnescape(v); err != nil {
+				continue
+			}
+		}
+		if deception.LooksLikeCanary(v) {
+			out = append(out, v)
+			if len(out) == maxCanaryChecks {
+				return out
 			}
 		}
 	}

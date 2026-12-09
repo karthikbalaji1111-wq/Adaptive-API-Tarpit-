@@ -242,9 +242,9 @@ it once a day, and both are cheaper than a proxied request.
 
 ## Canary lookups
 
-A request whose path holds something shaped like a canary id (nine
-digits, a version 4 UUID or a long hex string) also asks the state store
-whether that id was ever handed out. At most three path segments are
+A request whose path or query holds something shaped like a canary id
+(nine digits, a version 4 UUID or a long hex string) also asks the state
+store whether that id was ever handed out. At most three ids are
 checked. BenchmarkRedisHit in internal/state times one state lookup
 against a real Redis on the same machine, on 4 cores, three runs each:
 
