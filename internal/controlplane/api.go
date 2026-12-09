@@ -96,7 +96,7 @@ type API struct {
 	cfg     APIConfig
 	db      *DB
 	log     *slog.Logger
-	limiter *windowLimiter
+	logins  *loginLimiter
 	pings   *windowLimiter
 	queries *windowLimiter
 	metrics *httpMetrics
@@ -128,7 +128,7 @@ func NewAPI(cfg APIConfig) (*API, error) {
 			return host
 		}
 	}
-	return &API{cfg: cfg, db: cfg.DB, log: cfg.Logger, limiter: newWindowLimiter(10, 15*time.Minute),
+	return &API{cfg: cfg, db: cfg.DB, log: cfg.Logger, logins: &loginLimiter{db: cfg.DB, limit: 10, window: 15 * time.Minute},
 		pings: newWindowLimiter(pingsPerMinute, time.Minute), queries: newWindowLimiter(analyticsPerMinute, time.Minute),
 		metrics: newHTTPMetrics(cfg.Registry)}, nil
 }

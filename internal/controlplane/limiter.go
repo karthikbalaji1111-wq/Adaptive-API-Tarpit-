@@ -5,10 +5,11 @@ import (
 	"time"
 )
 
-// windowLimiter counts attempts per key in fixed windows. Sign in uses it
-// for failed passwords and webhooks for test pings. It lives in memory, so
-// each replica counts on its own; with N replicas a caller gets at most N
-// times the limit, which is still tiny.
+// windowLimiter counts attempts per key in fixed windows, for webhook test
+// pings and analytics queries. It lives in memory, so each replica counts
+// on its own; with N replicas a caller gets at most N times the limit,
+// which is fine for these. Sign in shares its count through Postgres
+// instead, in loginLimiter.
 type windowLimiter struct {
 	mu     sync.Mutex
 	limit  int
@@ -61,19 +62,4 @@ func (l *windowLimiter) take(keys ...string) time.Duration {
 		a.count++
 	}
 	return 0
-}
-
-// refund gives back one attempt, for one that turned out to succeed.
-func (l *windowLimiter) refund(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if a, ok := l.seen[key]; ok && a.count > 0 {
-		a.count--
-	}
-}
-
-func (l *windowLimiter) reset(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.seen, key)
 }

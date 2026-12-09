@@ -33,7 +33,12 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	// The attempt is counted before the password is checked. Checking
 	// first would let many requests sent at once all get through before
 	// any of their failures were counted.
-	if wait := a.limiter.take(ipKey, userKey); wait > 0 {
+	wait, err := a.logins.take(r.Context(), ipKey, userKey)
+	if err != nil {
+		a.internalError(w, "login", err)
+		return
+	}
+	if wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeError(w, http.StatusTooManyRequests, "too many failed sign in attempts, try again later")
 		return
@@ -54,8 +59,12 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Only failures count, so give back what this attempt took.
-	a.limiter.reset(userKey)
-	a.limiter.refund(ipKey)
+	if err := a.logins.reset(r.Context(), userKey); err != nil {
+		a.log.Warn("login limit reset", "err", err)
+	}
+	if err := a.logins.refund(r.Context(), ipKey); err != nil {
+		a.log.Warn("login limit refund", "err", err)
+	}
 
 	s, err := a.startSession(w, r, u.ID)
 	if err != nil {
