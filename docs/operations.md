@@ -27,7 +27,7 @@ Anywhere else, install the published chart and give it Redis, Kafka,
 ClickHouse and Postgres of your own:
 
     helm install tarpit oci://ghcr.io/karthikbalaji1111-wq/charts/tarpit \
-      --version 0.3.0 -n tarpit --create-namespace -f my-values.yaml
+      --version 0.4.0 -n tarpit --create-namespace -f my-values.yaml
 
 The values file in deploy/helm/tarpit explains every setting. Create the
 Secret yourself in production rather than passing credentials as values,
@@ -76,7 +76,7 @@ attached. The chart runs the images of its own appVersion, so installing
 a chart version always gets the matching code. Check a signature before
 you trust an image:
 
-    cosign verify ghcr.io/karthikbalaji1111-wq/tarpit-proxy:0.3.0 \
+    cosign verify ghcr.io/karthikbalaji1111-wq/tarpit-proxy:0.4.0 \
       --certificate-identity-regexp 'https://github.com/karthikbalaji1111-wq/Adaptive-API-Tarpit-/' \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
@@ -88,7 +88,7 @@ user would meet it. It checks that every image carries a signature from
 the release workflow, installs the chart from GHCR into a fresh kind
 cluster with the published images, and sends traffic through it. The
 same check can be run for any version from the verify-release workflow,
-or locally with RELEASE=0.3.0 make kind-e2e.
+or locally with RELEASE=0.4.0 make kind-e2e.
 
 To cut a release, bump version and appVersion in Chart.yaml together,
 merge that, then tag the commit.

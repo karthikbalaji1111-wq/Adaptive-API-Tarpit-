@@ -117,7 +117,7 @@ variable "clickhouse_volume_gb" {
 variable "image_tag" {
   description = "Tag of the tarpit images to run."
   type        = string
-  default     = "0.3.0"
+  default     = "0.4.0"
 }
 
 variable "bootstrap_admin_email" {
