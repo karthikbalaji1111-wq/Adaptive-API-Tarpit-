@@ -33,6 +33,8 @@ func TestCanaryCandidates(t *testing.T) {
 		{"/product", "id=%31%32%33%34%35%36%37%38%39", []string{"123456789"}},
 		{"/product", "q=shoes&page=2&id=deadbeef", []string{"deadbeef"}},
 		{"/product", "123456789&id&id=%zz", nil},
+		{"/products", "ids=42,deadbeef,7", []string{"deadbeef"}},
+		{"/products", "ids=123456789%2Cdeadbeef", []string{"123456789", "deadbeef"}},
 		{"/products/123456789", "id=deadbeef", []string{"123456789", "deadbeef"}},
 		{"/a/deadbeef/b/123456789/c/abcdef0123", "id=feedface", []string{"deadbeef", "123456789", "abcdef0123"}},
 	}

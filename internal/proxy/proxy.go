@@ -502,8 +502,9 @@ const maxCanaryChecks = 3
 
 // canaryCandidates picks the path segments and query values that could
 // be canary ids. A crawler that reads a list of records usually asks for
-// each record next, by id, as /items/{id} or /item?id={id}, so a canary
-// from a fake list turns up here. Path segments come first.
+// each record next, by id, as /items/{id}, /item?id={id} or
+// /items?ids={id},{id}, so a canary from a fake list turns up here. Path
+// segments come first.
 func canaryCandidates(path, rawQuery string) []string {
 	var out []string
 	for seg := range strings.SplitSeq(path, "/") {
@@ -529,10 +530,13 @@ func canaryCandidates(path, rawQuery string) []string {
 				continue
 			}
 		}
-		if deception.LooksLikeCanary(v) {
-			out = append(out, v)
-			if len(out) == maxCanaryChecks {
-				return out
+		// Batch lookups list several ids, as ids=1,2,3.
+		for id := range strings.SplitSeq(v, ",") {
+			if deception.LooksLikeCanary(id) {
+				out = append(out, id)
+				if len(out) == maxCanaryChecks {
+					return out
+				}
 			}
 		}
 	}

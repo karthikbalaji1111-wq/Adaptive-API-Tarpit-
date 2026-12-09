@@ -12,8 +12,9 @@ Upgrading
 Detection
 
 - Canary ids are looked for in query values as well as path segments,
-  so a crawler that asks for a record as /item?id= is caught like one
-  that asks for /items/.
+  including comma separated lists, so a crawler that asks for a record
+  as /item?id= or for a batch as /items?ids= is caught like one that
+  asks for /items/.
 - drops_session and no_session no longer match CORS preflights, which
   browsers always send without cookies. Under the web-app policies a
   real browser's preflight was being deceived.
