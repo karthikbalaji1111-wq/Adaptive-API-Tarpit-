@@ -57,14 +57,17 @@ func newHandler(products int) http.Handler {
 		end := min(start+size, len(items))
 		writeJSON(w, http.StatusOK, map[string]any{"page": page, "items": items[start:end], "total": len(items)})
 	})
-	mux.HandleFunc("GET /api/products/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.Atoi(r.PathValue("id"))
+	one := func(w http.ResponseWriter, raw string) {
+		id, err := strconv.Atoi(raw)
 		if err != nil || id < 1 || id > len(items) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 			return
 		}
 		writeJSON(w, http.StatusOK, items[id-1])
-	})
+	}
+	mux.HandleFunc("GET /api/products/{id}", func(w http.ResponseWriter, r *http.Request) { one(w, r.PathValue("id")) })
+	// The same record by query, as many APIs ask for one.
+	mux.HandleFunc("GET /api/product", func(w http.ResponseWriter, r *http.Request) { one(w, r.URL.Query().Get("id")) })
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, r *http.Request) {
 		q := strings.ToLower(r.URL.Query().Get("q"))
 		var hits []product

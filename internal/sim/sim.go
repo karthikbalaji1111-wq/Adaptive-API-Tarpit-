@@ -435,7 +435,8 @@ func (a *agent) swarm(ctx context.Context, ids []int64, size int) {
 // click acts like a headless browser driven page by page: it opens a list
 // page, then each product on it in a random order, with the list page as
 // Referer, the way a script clicking through links would. When the list
-// was fake, so are some of the links, canary included.
+// was fake, so are some of the links, canary included. Half the records
+// are asked for by query rather than by path, as many APIs do it.
 func (a *agent) click(ctx context.Context, ids []int64) {
 	const perPage = 20
 	pages := (len(ids) + perPage - 1) / perPage
@@ -457,7 +458,11 @@ func (a *agent) click(ctx context.Context, ids []int64) {
 					return
 				}
 				sleep(ctx, time.Duration(400+a.rng.IntN(800))*time.Millisecond)
-				a.get(ctx, fmt.Sprintf("/api/products/%d", onPage[j]), "https://shop.example"+list)
+				record := fmt.Sprintf("/api/products/%d", onPage[j])
+				if j%2 == 1 {
+					record = fmt.Sprintf("/api/product?id=%d", onPage[j])
+				}
+				a.get(ctx, record, "https://shop.example"+list)
 			}
 		}
 	}

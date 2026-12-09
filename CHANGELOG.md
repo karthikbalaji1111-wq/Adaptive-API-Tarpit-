@@ -8,6 +8,13 @@ Detection
   prefix written as /api//v1/ matches /api/v1/ requests. Since 0.4.0 it
   could match nothing.
 
+Testing
+
+- The demo shop also serves a record as /api/product?id=, and the
+  simulated headless browser asks for half its records that way, so the
+  CI simulation follows canaries through query strings too. A local run
+  caught 21 canary requests, in line with runs before the change.
+
 Operations
 
 - Changing the traffic retention, TARPIT_RETENTION_DAYS or

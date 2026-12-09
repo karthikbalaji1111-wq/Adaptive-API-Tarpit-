@@ -39,6 +39,20 @@ func TestCatalogSizeIsConfigurable(t *testing.T) {
 	}
 }
 
+func TestProductByQuery(t *testing.T) {
+	h := newHandler(100)
+	var byPath, byQuery product
+	get(t, h, "/api/products/42", &byPath)
+	if code := get(t, h, "/api/product?id=42", &byQuery); code != http.StatusOK || byQuery != byPath {
+		t.Fatalf("got %d %+v, want %+v", code, byQuery, byPath)
+	}
+	for _, path := range []string{"/api/product", "/api/product?id=x", "/api/product?id=101"} {
+		if code := get(t, h, path, nil); code != http.StatusNotFound {
+			t.Errorf("%s: %d", path, code)
+		}
+	}
+}
+
 func TestCatalogIsStable(t *testing.T) {
 	a, b := catalog(50), catalog(50)
 	for i := range a {
