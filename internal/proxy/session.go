@@ -65,6 +65,16 @@ func labelKey(secret []byte, label string) []byte {
 // bits at the end and turn one cookie into many distinct sessions.
 var b64 = base64.RawURLEncoding.Strict()
 
+// decodeB64 decodes a cookie or challenge part. The decoder skips line
+// breaks even when strict, which would give one value many spellings, so
+// any value holding one is refused.
+func decodeB64(s string) ([]byte, error) {
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, base64.CorruptInputError(strings.IndexAny(s, "\r\n"))
+	}
+	return b64.DecodeString(s)
+}
+
 // mint returns a new cookie value for tenant and the session id in it.
 func (s *Sessions) mint(tenant string) (value, id string) {
 	raw := make([]byte, sessionIDBytes)
@@ -79,11 +89,11 @@ func (s *Sessions) verify(tenant, value string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	raw, err := b64.DecodeString(idPart)
+	raw, err := decodeB64(idPart)
 	if err != nil || len(raw) != sessionIDBytes {
 		return "", false
 	}
-	mac, err := b64.DecodeString(macPart)
+	mac, err := decodeB64(macPart)
 	if err != nil {
 		return "", false
 	}

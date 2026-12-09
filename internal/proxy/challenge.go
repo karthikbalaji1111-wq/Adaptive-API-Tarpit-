@@ -69,11 +69,11 @@ func (s *Sessions) checkChallenge(tenant, value string, now time.Time) (id strin
 	if !found {
 		return "", 0, false
 	}
-	payload, err := b64.DecodeString(payloadPart)
+	payload, err := decodeB64(payloadPart)
 	if err != nil || len(payload) != challengeIDBytes+9 {
 		return "", 0, false
 	}
-	mac, err := b64.DecodeString(macPart)
+	mac, err := decodeB64(macPart)
 	if err != nil || !s.anyChallengeKey(mac, tenant, payload) {
 		return "", 0, false
 	}
