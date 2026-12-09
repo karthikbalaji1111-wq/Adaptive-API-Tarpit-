@@ -495,6 +495,20 @@ func (a *API) analyticsReady(w http.ResponseWriter) bool {
 	return true
 }
 
+// analyticsError answers a failed analytics query. While ClickHouse is
+// unreachable the answer is 503, which says to try again later, rather
+// than a 500 that looks like a bug.
+func (a *API) analyticsError(w http.ResponseWriter, op string, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if a.cfg.Analytics.Ping(ctx) != nil {
+		a.log.Warn("analytics unavailable", "op", op, "err", err)
+		writeError(w, http.StatusServiceUnavailable, "analytics are unavailable right now; try again shortly")
+		return
+	}
+	a.internalError(w, op, err)
+}
+
 func (a *API) analyticsOverview(w http.ResponseWriter, r *http.Request, _ *principal, id string) {
 	if !a.analyticsReady(w) {
 		return
@@ -505,7 +519,7 @@ func (a *API) analyticsOverview(w http.ResponseWriter, r *http.Request, _ *princ
 	}
 	o, err := a.cfg.Analytics.Overview(r.Context(), id, window)
 	if err != nil {
-		a.internalError(w, "analytics overview", err)
+		a.analyticsError(w, "analytics overview", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, o)
@@ -525,7 +539,7 @@ func (a *API) analyticsClients(w http.ResponseWriter, r *http.Request, _ *princi
 	}
 	cs, err := a.cfg.Analytics.Clients(r.Context(), id, window, limit)
 	if err != nil {
-		a.internalError(w, "analytics clients", err)
+		a.analyticsError(w, "analytics clients", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, cs)
@@ -547,7 +561,7 @@ func (a *API) analyticsChains(w http.ResponseWriter, r *http.Request, _ *princip
 	}
 	cs, err := a.cfg.Analytics.Chains(r.Context(), id, window, limit)
 	if err != nil {
-		a.internalError(w, "analytics chains", err)
+		a.analyticsError(w, "analytics chains", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, cs)
@@ -567,7 +581,7 @@ func (a *API) analyticsCohorts(w http.ResponseWriter, r *http.Request, _ *princi
 	}
 	cs, err := a.cfg.Analytics.Cohorts(r.Context(), id, window, limit)
 	if err != nil {
-		a.internalError(w, "analytics cohorts", err)
+		a.analyticsError(w, "analytics cohorts", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, cs)
@@ -588,7 +602,7 @@ func (a *API) analyticsCanaries(w http.ResponseWriter, r *http.Request, _ *princ
 	}
 	hits, err := a.cfg.Analytics.CanaryHits(r.Context(), id, window, limit)
 	if err != nil {
-		a.internalError(w, "analytics canaries", err)
+		a.analyticsError(w, "analytics canaries", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, hits)
@@ -608,7 +622,7 @@ func (a *API) analyticsClient(w http.ResponseWriter, r *http.Request, _ *princip
 		return
 	}
 	if err != nil {
-		a.internalError(w, "analytics client", err)
+		a.analyticsError(w, "analytics client", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, d)

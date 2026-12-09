@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -733,5 +734,55 @@ func TestSSOLogin(t *testing.T) {
 	resp.Body.Close()
 	if resp.Request.URL.Query().Get("error") != "expired" {
 		t.Fatalf("forged callback ended at %s", resp.Request.URL)
+	}
+}
+
+// flakyAnalytics fails every query, and its Ping says whether the
+// server is reachable.
+type flakyAnalytics struct {
+	fakeAnalytics
+	reachable bool
+}
+
+func (f flakyAnalytics) Overview(context.Context, string, time.Duration) (*analytics.Overview, error) {
+	return nil, errors.New("query failed")
+}
+
+func (f flakyAnalytics) Ping(context.Context) error {
+	if f.reachable {
+		return nil
+	}
+	return errors.New("connection refused")
+}
+
+func TestAnalyticsDownIsUnavailableNotInternal(t *testing.T) {
+	e := newEnv(t, nil)
+	e.bearer(adminToken).do("POST", "/v1/tenants", shopInput(), http.StatusCreated, nil)
+
+	for _, tc := range []struct {
+		reachable bool
+		want      int
+	}{
+		{reachable: false, want: http.StatusServiceUnavailable},
+		{reachable: true, want: http.StatusInternalServerError},
+	} {
+		b, err := e.db.Bundle(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		api, err := NewAPI(APIConfig{
+			DB: e.db, Broadcaster: NewBroadcaster(b), Logger: testLogger(),
+			AdminToken: adminToken, ReadToken: readToken,
+			Analytics: flakyAnalytics{reachable: tc.reachable},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(api.Handler())
+		other := &env{t: t, db: e.db, api: api, srv: srv}
+		other.bearer(adminToken).do("GET", "/v1/tenants/shop/analytics/overview", nil, tc.want, nil)
+		// Policies do not depend on analytics.
+		other.bearer(adminToken).do("GET", "/v1/tenants/shop/policy", nil, http.StatusOK, nil)
+		srv.Close()
 	}
 }
