@@ -25,6 +25,9 @@ Security
   request, a minute by default (TARPIT_READ_TIMEOUT). Before, a client
   could hold a connection open by sending its body a byte at a time.
   Such a client now gets 408; it used to get an empty 200.
+- The control plane answers 413 for an oversized JSON body, which it
+  used to call invalid JSON, and no longer calls a body that failed to
+  arrive too large.
 - An account that signs in with single sign-on can no longer set itself
   a password from its session. A stolen session could have planted one
   that outlived the person's removal from the identity provider.
