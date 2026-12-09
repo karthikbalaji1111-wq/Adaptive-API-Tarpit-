@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"os"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
 
 func TestPoolConfigDefaults(t *testing.T) {
 	cfg, err := poolConfig("postgres://tarpit@db:5432/tarpit?sslmode=disable")
@@ -14,10 +20,13 @@ func TestPoolConfigDefaults(t *testing.T) {
 	if params["application_name"] != "tarpit-control" || params["idle_in_transaction_session_timeout"] != "60s" {
 		t.Errorf("runtime params = %v", params)
 	}
+	if params["tcp_keepalives_idle"] != "30" || params["tcp_keepalives_interval"] != "10" || params["tcp_keepalives_count"] != "3" {
+		t.Errorf("keepalives = %v", params)
+	}
 }
 
 func TestPoolConfigKeepsWhatTheURLSets(t *testing.T) {
-	cfg, err := poolConfig("postgres://tarpit@db:5432/tarpit?pool_max_conns=50&application_name=ops&idle_in_transaction_session_timeout=5s")
+	cfg, err := poolConfig("postgres://tarpit@db:5432/tarpit?pool_max_conns=50&application_name=ops&idle_in_transaction_session_timeout=5s&tcp_keepalives_idle=120")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,10 +34,40 @@ func TestPoolConfigKeepsWhatTheURLSets(t *testing.T) {
 		t.Errorf("max conns = %d, want 50 from the URL", cfg.MaxConns)
 	}
 	params := cfg.ConnConfig.RuntimeParams
-	if params["application_name"] != "ops" || params["idle_in_transaction_session_timeout"] != "5s" {
+	if params["application_name"] != "ops" || params["idle_in_transaction_session_timeout"] != "5s" || params["tcp_keepalives_idle"] != "120" {
 		t.Errorf("runtime params = %v", params)
 	}
 	if _, err := poolConfig("::not a url"); err == nil {
 		t.Error("a bad URL should fail")
+	}
+}
+
+// Postgres must accept every session setting the pool sends, or no
+// connection opens at all. Runs when TARPIT_TEST_POSTGRES_DSN is set.
+func TestPostgresAcceptsTheSessionSettings(t *testing.T) {
+	dsn := os.Getenv("TARPIT_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("TARPIT_TEST_POSTGRES_DSN is not set")
+	}
+	cfg, err := poolConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var name, idle, keepalive string
+	err = pool.QueryRow(context.Background(),
+		`SELECT current_setting('application_name'), current_setting('idle_in_transaction_session_timeout'), current_setting('tcp_keepalives_idle')`,
+	).Scan(&name, &idle, &keepalive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Over a Unix socket Postgres reports keepalives as 0, since there is
+	// no TCP connection to probe.
+	if name != "tarpit-control" || idle != "1min" || (keepalive != "30" && keepalive != "0") {
+		t.Fatalf("settings = %q, %q, %q", name, idle, keepalive)
 	}
 }
