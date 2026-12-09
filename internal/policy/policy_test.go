@@ -403,6 +403,9 @@ func TestPathRulesSeeThroughSpellings(t *testing.T) {
 		"/./api/items":        "api",
 		"/x/../api/items":     "api",
 		"/api//items":         "api",
+		"/api;a=b/items":      "api",
+		"/x;/../api/items":    "api",
+		"/api;/":              "api",
 		"/api/":               "api",
 		"/x/../api/":          "api",
 		"/api":                "",
@@ -562,5 +565,30 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("Parse accepted a policy Compile refused: %v", err)
 		}
 		_ = e.Evaluate(req)
+	})
+}
+
+// FuzzCleanPath checks that a cleaned path has nothing left to clean, so
+// no spelling of a path can step around a rule.
+func FuzzCleanPath(f *testing.F) {
+	for _, p := range []string{"/api/items", "//api", "/x/../api/", "/api;a=b/x", "/./.;/..//", "*", ""} {
+		f.Add(p)
+	}
+	f.Fuzz(func(t *testing.T, p string) {
+		c := cleanPath(p)
+		if cleanPath(c) != c {
+			t.Fatalf("cleanPath(%q) = %q, which cleans again to %q", p, c, cleanPath(c))
+		}
+		if c == p {
+			return
+		}
+		if !strings.HasPrefix(c, "/") || strings.Contains(c, "//") || strings.Contains(c, ";") {
+			t.Fatalf("cleanPath(%q) = %q", p, c)
+		}
+		for seg := range strings.SplitSeq(c, "/") {
+			if seg == "." || seg == ".." {
+				t.Fatalf("cleanPath(%q) = %q keeps a dot segment", p, c)
+			}
+		}
 	})
 }

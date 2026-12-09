@@ -306,12 +306,20 @@ func (d Decision) OverLimit(req *Request) bool {
 		(d.IPRateLimit > 0 && req.IPRequestsPerMinute > float64(d.IPRateLimit))
 }
 
-// cleanPath removes doubled slashes and dot segments, keeping a trailing
-// slash. Many servers serve //api/x or /x/../api/x as /api/x, so a rule
-// on /api/ has to see them that way too or a client could walk around it.
+// cleanPath removes doubled slashes, dot segments and segment parameters,
+// keeping a trailing slash. Many servers serve //api/x or /x/../api/x as
+// /api/x, and Java servers serve /api;a=b/x as /api/x too, so a rule on
+// /api/ has to see them that way or a client could walk around it.
 func cleanPath(p string) string {
-	if !strings.Contains(p, "//") && !strings.Contains(p, "/.") {
+	if !strings.Contains(p, "//") && !strings.Contains(p, "/.") && !strings.Contains(p, ";") {
 		return p
+	}
+	if strings.Contains(p, ";") {
+		segs := strings.Split(p, "/")
+		for i, s := range segs {
+			segs[i], _, _ = strings.Cut(s, ";")
+		}
+		p = strings.Join(segs, "/")
 	}
 	c := path.Clean("/" + p)
 	if strings.HasSuffix(p, "/") && c != "/" {

@@ -66,9 +66,11 @@ Security
 - A deceived client's HEAD request gets an answer that matches its GET.
   It used to get 502, a difference a crawler could use to tell it was
   being deceived.
-- A rule's path_prefix is compared with the path's doubled slashes and
-  dot segments removed. A client could walk around a rule on /api/ by
-  asking for //api/ or /x/../api/, which many servers serve as /api/.
+- A rule's path_prefix is compared with the path's doubled slashes, dot
+  segments and segment parameters removed. A client could walk around a
+  rule on /api/ by asking for //api/, /x/../api/ or /api;a=b/, which
+  many servers serve as /api/. Canary ids are found behind segment
+  parameters too.
 - A session cookie or proof of work challenge with a line break inside
   is refused. Go's base64 decoder skips line breaks, so one cookie could
   be spelled many ways and count as many sessions. The fuzzer found it.

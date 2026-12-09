@@ -508,6 +508,8 @@ const maxCanaryChecks = 3
 func canaryCandidates(path, rawQuery string) []string {
 	var out []string
 	for seg := range strings.SplitSeq(path, "/") {
+		// Java servers drop segment parameters, as in /items/{id};a=b.
+		seg, _, _ = strings.Cut(seg, ";")
 		if deception.LooksLikeCanary(seg) {
 			out = append(out, seg)
 			if len(out) == maxCanaryChecks {

@@ -29,6 +29,7 @@ func TestCanaryCandidates(t *testing.T) {
 		{"/users/3f2504e0-4f89-41d3-a90c-0305e82c3301", "", []string{"3f2504e0-4f89-41d3-a90c-0305e82c3301"}},
 		{"/a/deadbeef/b/123456789/c/abcdef0123/d/feedface", "", []string{"deadbeef", "123456789", "abcdef0123"}},
 		{"/search", "", nil},
+		{"/products/123456789;jsessionid=1", "", []string{"123456789"}},
 		{"/product", "id=123456789", []string{"123456789"}},
 		{"/product", "id=%31%32%33%34%35%36%37%38%39", []string{"123456789"}},
 		{"/product", "q=shoes&page=2&id=deadbeef", []string{"deadbeef"}},
