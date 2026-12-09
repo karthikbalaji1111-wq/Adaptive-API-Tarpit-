@@ -28,13 +28,14 @@ bench:
 fuzz:
 	scripts/fuzz.sh
 
+# Returns once every service reports itself healthy.
 up:
-	$(COMPOSE) up -d --build
+	$(COMPOSE) up -d --build --wait --wait-timeout 300
 
 # Like up, plus Prometheus on 9095, Grafana on 3000 and Jaeger on 16686,
 # with tracing turned on.
 observe:
-	OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 $(COMPOSE) --profile observability up -d --build
+	OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 $(COMPOSE) --profile observability up -d --build --wait --wait-timeout 300
 
 # Adds the demo tenant with the default policy.
 seed:
