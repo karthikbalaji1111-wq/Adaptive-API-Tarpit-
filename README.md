@@ -61,3 +61,7 @@ All settings are environment variables, listed at the top of each service's main
 ## Further reading
 
 docs/architecture.md explains how the pieces fit and how each one fails. docs/operations.md is the runbook, including what every alert means. docs/policy.md is the reference for writing policies, including trying a rule out in monitor mode before it acts. docs/api.md covers the control plane API, which also serves its own OpenAPI description at /v1/openapi.yaml, docs/security.md the security model, docs/performance.md the load tests, docs/gateways.md running behind Envoy, nginx or Traefik, docs/sessions.md the session cookies and challenges, docs/alerts.md the webhooks that report new bots, and docs/detection.md the simulator's results and what they taught. CHANGELOG.md lists what changed in each release.
+
+## License
+
+Apache License 2.0. See the LICENSE file.

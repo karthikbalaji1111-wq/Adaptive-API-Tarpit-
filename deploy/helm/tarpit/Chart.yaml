@@ -9,3 +9,5 @@ home: https://github.com/karthikbalaji1111-wq/Adaptive-API-Tarpit-
 sources:
   - https://github.com/karthikbalaji1111-wq/Adaptive-API-Tarpit-
 keywords: [api-security, bot-detection, reverse-proxy, scraping]
+annotations:
+  artifacthub.io/license: Apache-2.0
