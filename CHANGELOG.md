@@ -16,6 +16,12 @@ Detection
   a new deployment can watch real traffic for a few days before it
   touches anyone. The policy page shows a banner while it does.
 
+Security
+
+- An account that signs in with single sign-on can no longer set itself
+  a password from its session. A stolen session could have planted one
+  that outlived the person's removal from the identity provider.
+
 Operations
 
 - CI runs the state store tests against a real three node Redis

@@ -109,7 +109,10 @@ them could point the proxy at an internal address, such as a cloud
 metadata service, and read the answers, or claim hosts meant for others.
 Setting a first password for a new member is the other: whoever sets it
 knows it, and would keep a way into the account after the person is
-added to other tenants.
+added to other tenants. For the same reason an account that signs in
+with single sign-on cannot give itself a password: someone holding a
+stolen session could otherwise plant one that keeps working after the
+identity provider disables the person.
 
 The machine admin token acts as a superadmin and the read token can only
 read the bundle. Both must be at least 32 characters, and must differ.

@@ -65,7 +65,10 @@ Authentication:
     GET    /v1/auth/oidc/callback          where the identity provider returns
 
 Sign ins are limited to ten failures in fifteen minutes, per address and
-per account. Passwords must be 12 to 256 characters.
+per account. Passwords must be 12 to 256 characters. Changing a password
+needs the current one and signs out every session. An account that has
+no password signs in with single sign-on and cannot give itself one;
+only a superadmin can.
 
 Users, superadmin only:
 
