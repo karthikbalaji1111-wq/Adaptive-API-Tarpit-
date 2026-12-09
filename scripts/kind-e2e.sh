@@ -162,13 +162,13 @@ proxy_metric() {
 proxy_pods() { kubectl -n "$NS" get pods -l app.kubernetes.io/component=proxy -o jsonpath='{.items[*].metadata.name}'; }
 
 step "Spreading proxies over nodes"
-workers=$(kubectl get nodes --no-headers | wc -l)
+workers=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' --no-headers | wc -l)
 used=$(kubectl -n "$NS" get pods -l app.kubernetes.io/component=proxy \
 	-o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u | wc -l)
 if [ "$workers" -gt 1 ]; then
 	[ "$used" -ge 2 ] || fail "every proxy runs on one node"
 fi
-echo "$(proxy_pods | wc -w) proxies run on $used of $workers nodes"
+echo "$(proxy_pods | wc -w) proxies run on $used of $workers worker nodes"
 
 step "Sharing one rate limit between proxies"
 api -X PUT localhost:18081/v1/tenants/demo/policy \
