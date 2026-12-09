@@ -26,6 +26,7 @@ const (
 	FeatTLSMismatch
 	FeatHandoff
 	FeatInconsistent
+	FeatLoneItems
 	numFeatures
 )
 
@@ -46,6 +47,7 @@ var featureInfo = [numFeatures]struct {
 	FeatTLSMismatch:  {"tls_mismatch", "TLS handshake does not match its claimed browser"},
 	FeatHandoff:      {"handoff", "picks up a crawl where other addresses left off, like a botnet rotating exits"},
 	FeatInconsistent: {"inconsistent", "headers or TLS handshake contradict the browser it claims to be"},
+	FeatLoneItems:    {"lone_items", "opens items no other client opens, like a crawl split across addresses"},
 }
 
 // FeatureNames lists the features in vector order.
@@ -76,6 +78,7 @@ type Client struct {
 	HeaderShare     float64 // share of the tenant's clients using the same header set
 	TLSShare        float64 // share of same-browser clients with this TLS hash; -1 if unknown
 	FlaggedRatio    float64 // share of requests that contradict the claimed browser
+	LoneRatio       float64 // share of item requests for items no other client asked for
 
 	// Runs are the stretches where the client asked for ids one after
 	// another (n, n+1, n+2...). They let the scorer see one crawl being
@@ -106,6 +109,12 @@ func (c *Client) Vector() Vector {
 		v[FeatTLSMismatch] = 1 - c.TLSShare
 	}
 	v[FeatInconsistent] = c.FlaggedRatio
+	// People crowd onto popular items, while a crawl split across many
+	// addresses gives each address items nobody else opens. A couple of
+	// requests say too little, as with timing.
+	if c.Requests >= 3 {
+		v[FeatLoneItems] = c.LoneRatio
+	}
 	return v
 }
 
