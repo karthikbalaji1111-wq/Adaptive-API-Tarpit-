@@ -4,6 +4,11 @@
 
 Detection
 
+- Header rarity is measured in powers of ten. People on a less common
+  browser could score as high as scripts, and with simulated people who
+  favour popular products two of twenty were flagged on that alone.
+- Simulated people favour popular products, following a Zipf law, and
+  the demo shop's catalog size can be set with DEMO_PRODUCTS.
 - A rule can match no_session: no valid session cookie, from the first
   request, without the grace period drops_session gives. session.js
   sets window.tarpitSession, a promise pages can wait on before their
