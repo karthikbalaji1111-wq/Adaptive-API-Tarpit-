@@ -133,8 +133,15 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request, p *principa
 		a.internalError(w, "change password", err)
 		return
 	}
-	// SSO-only users have no current password and may set a first one.
-	if hash != "" && !CheckPassword(hash, in.Current) {
+	// An account without a password signs in through single sign-on. It
+	// may not give itself one: a stolen session could then plant a
+	// password that keeps working after the identity provider disables
+	// the person. A superadmin can set one if it is really wanted.
+	if hash == "" {
+		writeError(w, http.StatusForbidden, "this account signs in with single sign-on; ask a superadmin to set a password")
+		return
+	}
+	if !CheckPassword(hash, in.Current) {
 		writeError(w, http.StatusForbidden, "current password is wrong")
 		return
 	}
