@@ -259,6 +259,7 @@ func TestSlowBodyIsCutOffWith408(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusRequestTimeout {
 		t.Fatalf("got %d, want 408", resp.StatusCode)
 	}
