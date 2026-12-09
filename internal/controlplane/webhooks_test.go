@@ -218,3 +218,43 @@ func TestAlertLeaderIsExclusive(t *testing.T) {
 	}
 	b.Release()
 }
+
+// When the leader's connection dies, as it does when its replica's host
+// goes away, Postgres frees the lock and another replica takes over. The
+// old leader notices on its next try and steps down.
+func TestAlertLeaderFailsOver(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	a, b := db.AlertLeader(), db.AlertLeader()
+	if ok, err := a.Lead(ctx); err != nil || !ok {
+		t.Fatalf("a: %v %v", ok, err)
+	}
+	pid := a.conn.Conn().PgConn().PID()
+	var killed bool
+	if err := db.pool.QueryRow(ctx, `SELECT pg_terminate_backend($1)`, pid).Scan(&killed); err != nil || !killed {
+		t.Fatalf("terminate: %v %v", killed, err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		ok, err := b.Lead(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("b never took over")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if ok, _ := a.Lead(ctx); ok {
+		t.Fatal("a still thinks it leads")
+	}
+	b.Release()
+	if ok, err := a.Lead(ctx); err != nil || !ok {
+		t.Fatalf("a after b let go: %v %v", ok, err)
+	}
+	a.Release()
+}
