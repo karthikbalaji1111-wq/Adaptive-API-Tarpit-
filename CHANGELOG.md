@@ -7,6 +7,10 @@ Detection
 - drops_session and no_session no longer match CORS preflights, which
   browsers always send without cookies. Under the web-app policies a
   real browser's preflight was being deceived.
+- A CORS preflight is checked only on its user agent and handshake.
+  Chromium sends preflights without Accept-Language or client hints, so
+  each one was flagged and slowed by 1.5 seconds under the sample
+  policies.
 - session.js solves its puzzle in slices of about 8 ms and pauses
   through a MessageChannel. It used to block the page for up to 48 ms
   at a time in Chromium, and to crawl in background tabs, where
