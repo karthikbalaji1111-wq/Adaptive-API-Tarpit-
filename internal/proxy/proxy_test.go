@@ -1,10 +1,12 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -74,6 +76,7 @@ func newHarnessWith(t *testing.T, store state.Store, failOpen bool, policyJSON s
 	h := &harness{seen: make(chan http.Header, 16)}
 	h.upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.seen <- r.Header.Clone()
+		_, _ = io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
@@ -235,6 +238,32 @@ func TestUpstreamDownReturns502(t *testing.T) {
 	}
 	if n := testutil.ToFloat64(h.metrics.upstreamErrors); n != 1 {
 		t.Fatalf("upstream errors = %v", n)
+	}
+}
+
+func TestSlowBodyIsCutOffWith408(t *testing.T) {
+	h := newHarness(t, state.NewMemory(), true)
+	front := httptest.NewUnstartedServer(h.proxy)
+	front.Config.ReadTimeout = 300 * time.Millisecond
+	front.Start()
+	t.Cleanup(front.Close)
+
+	conn, err := net.Dial("tcp", front.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_, _ = io.WriteString(conn, "POST /products HTTP/1.1\r\nHost: x\r\nUser-Agent: Mozilla/5.0\r\nContent-Length: 100\r\n\r\nab")
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusRequestTimeout {
+		t.Fatalf("got %d, want 408", resp.StatusCode)
+	}
+	if n := testutil.ToFloat64(h.metrics.upstreamErrors); n != 0 {
+		t.Fatalf("a slow client counted as %v upstream errors", n)
 	}
 }
 
