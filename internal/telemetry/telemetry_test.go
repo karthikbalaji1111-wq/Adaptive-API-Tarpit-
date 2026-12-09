@@ -3,10 +3,13 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAdminHandler(t *testing.T) {
@@ -118,4 +121,52 @@ func TestRegistryReportsBuildInfo(t *testing.T) {
 		return
 	}
 	t.Fatal("tarpit_build_info is missing")
+}
+
+func TestServeReturnsListenErrors(t *testing.T) {
+	srv := &http.Server{Addr: "bad"}
+	want := errors.New("address in use")
+	if err := Serve(context.Background(), srv, time.Second, func() error { return want }); !errors.Is(err, want) {
+		t.Fatalf("err = %v, want %v", err, want)
+	}
+}
+
+func TestServeLetsRequestsFinishOnShutdown(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	srv := &http.Server{
+		ReadHeaderTimeout: time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			close(started)
+			time.Sleep(200 * time.Millisecond)
+			_, _ = io.WriteString(w, "done")
+		}),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, srv, 5*time.Second, func() error { return srv.Serve(ln) }) }()
+
+	answer := make(chan string, 1)
+	go func() {
+		resp, err := http.Get("http://" + ln.Addr().String())
+		if err != nil {
+			answer <- err.Error()
+			return
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		answer <- string(b)
+	}()
+	<-started
+	cancel()
+
+	if got := <-answer; got != "done" {
+		t.Fatalf("in-flight request got %q", got)
+	}
+	if err := <-served; err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
 }
