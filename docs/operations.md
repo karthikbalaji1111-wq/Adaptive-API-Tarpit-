@@ -188,6 +188,12 @@ failures. tarpit_alert_rounds_total splits rounds into ok, failed and
 standby. Failed rounds point at ClickHouse or Postgres, and the logs
 name which. If every replica reports standby, none holds the sending
 lock: check for a stuck Postgres session holding advisory lock 7242003.
+The control plane asks Postgres to probe its connections for liveness
+after 30 seconds idle, so a lock held by a replica whose node died is
+normally freed within a minute. The lock lives on one connection, so
+connect the control plane to Postgres directly or through a pooler in
+session mode; a transaction mode pooler such as PgBouncer's default can
+hand the lock to the wrong client.
 
 TarpitControlPlaneErrors means more than 5% of control plane API requests
 have answered with a 5xx for ten minutes. Proxies keep serving with
