@@ -7,13 +7,15 @@ Detection
 - A policy can observe instead of act. With observe set, every request
   is forwarded and the rule that would have changed it is recorded, so
   a new deployment can watch real traffic for a few days before it
-  touches anyone.
+  touches anyone. The policy page shows a banner while it does.
 
 Operations
 
 - CI runs the state store tests against a real three node Redis
   Cluster, the shape ElastiCache runs in, so a key that leaves its
   client's hash slot fails the build.
+- docs/production.md gives the order to go live in, from observing to
+  acting one rule at a time.
 
 ## 0.3.0
 
