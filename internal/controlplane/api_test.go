@@ -1015,6 +1015,37 @@ func TestAuditLogPages(t *testing.T) {
 	}
 }
 
+// An export can outlast the server's write timeout, as a big log on a slow
+// link would, and must still arrive whole.
+func TestAuditExportOutlastsTheWriteTimeout(t *testing.T) {
+	e := newEnv(t, nil)
+	admin := e.bearer(adminToken)
+	admin.do("POST", "/v1/tenants", shopInput(), http.StatusCreated, nil)
+
+	// The write deadline has passed before the handler writes anything.
+	slow := httptest.NewUnstartedServer(e.api.Handler())
+	slow.Config.WriteTimeout = time.Nanosecond
+	slow.Start()
+	t.Cleanup(slow.Close)
+
+	req, _ := http.NewRequest(http.MethodGet, slow.URL+"/v1/tenants/shop/audit/export", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	resp, err := slow.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("export = %d, %v", resp.StatusCode, err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
+	var last AuditEntry
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil || last.Action != "audit.export" {
+		t.Fatalf("export was cut short or ends with %+v: %v", last, err)
+	}
+}
+
 func TestSuperadminsCannotLockThemselvesOut(t *testing.T) {
 	e := newEnv(t, nil)
 	root := e.login(rootEmail, rootPass)
