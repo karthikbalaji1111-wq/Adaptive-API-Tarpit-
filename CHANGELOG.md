@@ -29,6 +29,9 @@ Operations
   replica with ReplicatedMergeTree, and a DSN listing several replicas
   moves to the next one when a server stops answering. CI tests it on a
   two replica cluster.
+- The Kubernetes test runs on four nodes with a proxy on each worker,
+  checks that the proxies share one rate limit through Redis, and
+  restarts every proxy under load without a failed request.
 - docs/production.md gives the order to go live in, from observing to
   acting one rule at a time.
 

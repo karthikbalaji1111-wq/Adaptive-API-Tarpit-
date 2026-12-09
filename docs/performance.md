@@ -172,6 +172,26 @@ Log fields for each request were built even when nothing was logged, and
 error bodies were encoded from a map on every refusal. Both are now built
 only when needed.
 
+## More than one proxy
+
+Proxies keep no state of their own: every counter lives in Redis, keyed
+by the client, so adding proxies adds capacity without changing what
+any client is allowed. The Kubernetes test in CI checks this on a kind
+cluster with three worker nodes and one proxy on each. A client inside
+the cluster sends 90 searches through the proxy Service, which spreads
+them over the proxies, against a limit of 30 a minute. If each proxy
+counted alone, up to 90 would get through; the test requires that
+about 30 do. It then restarts every proxy, one at a time, while a
+client sends about twenty requests a second, and requires that none of
+them fail. New proxies only take traffic once they are ready, and old
+ones keep serving for proxy.drainSeconds after they are told to stop,
+while the Service stops sending them traffic.
+
+These runs share one machine, so they prove behaviour, not capacity.
+Throughput grows with each proxy until Redis is the limit; at one
+round trip per request, a single Redis shard handles well over 100,000
+requests a second, and Redis Cluster spreads clients over more shards.
+
 ## Profiling a running proxy
 
 When `TARPIT_ADMIN_API_TOKEN` is set, the proxy's admin port serves Go's
