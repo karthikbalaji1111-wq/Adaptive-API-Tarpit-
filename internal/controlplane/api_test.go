@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -826,4 +827,91 @@ func TestChangePassword(t *testing.T) {
 
 	// Tokens belong to no person and have no password.
 	admin.do("POST", "/v1/auth/password", map[string]string{"current_password": "x", "new_password": "a third password"}, http.StatusForbidden, nil)
+}
+
+func TestTenantReadsFollowRoles(t *testing.T) {
+	e := newEnv(t, nil)
+	root := e.login(rootEmail, rootPass)
+	root.do("POST", "/v1/tenants", shopInput(), http.StatusCreated, nil)
+
+	key := func(role Role) *client {
+		var out struct {
+			Secret string `json:"secret"`
+		}
+		root.do("POST", "/v1/tenants/shop/keys", map[string]any{"name": string(role), "role": role}, http.StatusCreated, &out)
+		return e.bearer(out.Secret)
+	}
+	viewer, admin := key(RoleViewer), key(RoleAdmin)
+
+	var ti TenantInfo
+	viewer.do("GET", "/v1/tenants/shop", nil, http.StatusOK, &ti)
+	if ti.ID != "shop" {
+		t.Fatalf("tenant = %+v", ti)
+	}
+	viewer.do("GET", "/v1/tenants/shop/members", nil, http.StatusForbidden, nil)
+	viewer.do("GET", "/v1/tenants/shop/keys", nil, http.StatusForbidden, nil)
+	// A tenant the caller has no role in does not exist for them.
+	root.do("POST", "/v1/tenants", map[string]any{"id": "blog", "name": "Blog", "hosts": []string{"blog.example"}, "upstream": "http://blog:8000"}, http.StatusCreated, nil)
+	viewer.do("GET", "/v1/tenants/blog", nil, http.StatusNotFound, nil)
+
+	var members []Member
+	admin.do("GET", "/v1/tenants/shop/members", nil, http.StatusOK, &members)
+	if len(members) != 1 || members[0].Email != rootEmail || members[0].Role != RoleOwner {
+		t.Fatalf("members = %+v", members)
+	}
+	r := admin.do("GET", "/v1/tenants/shop/keys", nil, http.StatusOK, nil)
+	var keys []APIKey
+	if err := json.Unmarshal(r.body, &keys); err != nil || len(keys) != 2 {
+		t.Fatalf("keys = %s (%v)", r.body, err)
+	}
+	if strings.Contains(string(r.body), "secret") || strings.Contains(string(r.body), "hash") {
+		t.Fatalf("key list leaks secrets: %s", r.body)
+	}
+}
+
+func TestPolicyVersions(t *testing.T) {
+	e := newEnv(t, nil)
+	admin := e.bearer(adminToken)
+	admin.do("POST", "/v1/tenants", shopInput(), http.StatusCreated, nil)
+	admin.do("PUT", "/v1/tenants/shop/policy", `{"rules":[{"id":"a","match":{"path_prefix":"/a"},"action":"block"}]}`, http.StatusOK, nil)
+	admin.do("PUT", "/v1/tenants/shop/policy", `{"rules":[{"id":"b","match":{"path_prefix":"/b"},"action":"block"}]}`, http.StatusOK, nil)
+
+	var hist []Revision
+	admin.do("GET", "/v1/tenants/shop/policy/history", nil, http.StatusOK, &hist)
+	if len(hist) < 2 {
+		t.Fatalf("history = %+v", hist)
+	}
+	first := hist[len(hist)-1].Version
+	r := admin.do("GET", fmt.Sprintf("/v1/tenants/shop/policy/versions/%d", first+1), nil, http.StatusOK, nil)
+	if !strings.Contains(string(r.body), `"a"`) {
+		t.Fatalf("version %d = %s", first+1, r.body)
+	}
+	for _, bad := range []string{"abc", "0", "-1"} {
+		admin.do("GET", "/v1/tenants/shop/policy/versions/"+bad, nil, http.StatusBadRequest, nil)
+	}
+	admin.do("GET", "/v1/tenants/shop/policy/versions/9999", nil, http.StatusNotFound, nil)
+}
+
+func TestRemoveMember(t *testing.T) {
+	e := newEnv(t, nil)
+	root := e.login(rootEmail, rootPass)
+	root.do("POST", "/v1/tenants", shopInput(), http.StatusCreated, nil)
+	var m Member
+	root.do("PUT", "/v1/tenants/shop/members", map[string]any{"email": "erin@example.com", "role": "analyst"}, http.StatusOK, &m)
+
+	root.do("DELETE", "/v1/tenants/shop/members/"+m.UserID, nil, http.StatusNoContent, nil)
+	var members []Member
+	root.do("GET", "/v1/tenants/shop/members", nil, http.StatusOK, &members)
+	for _, x := range members {
+		if x.UserID == m.UserID {
+			t.Fatal("removed member is still listed")
+		}
+	}
+
+	// The last owner stays.
+	var me struct {
+		User User `json:"user"`
+	}
+	root.do("GET", "/v1/auth/me", nil, http.StatusOK, &me)
+	root.do("DELETE", "/v1/tenants/shop/members/"+me.User.ID, nil, http.StatusConflict, nil)
 }
