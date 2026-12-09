@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"fmt"
@@ -21,7 +22,15 @@ import (
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/telemetry"
 )
 
+// defaultAdminAddr is where health, readiness and metrics are served.
+const defaultAdminAddr = ":9093"
+
 func main() {
+	// "healthcheck [live|ready]" asks a running service how it is, for
+	// platforms that check health by running a command.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(telemetry.Probe(cmp.Or(os.Getenv("TARPIT_ADMIN_ADDR"), defaultAdminAddr), os.Args[2:], os.Stderr))
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "tarpit-scorer:", err)
 		os.Exit(1)
@@ -31,7 +40,7 @@ func main() {
 func run() error {
 	env := config.FromOS()
 	var (
-		adminAddr     = env.String("TARPIT_ADMIN_ADDR", ":9093")
+		adminAddr     = env.String("TARPIT_ADMIN_ADDR", defaultAdminAddr)
 		chDSN         = env.Required("TARPIT_CLICKHOUSE_DSN")
 		chKafka       = env.List("TARPIT_CLICKHOUSE_KAFKA_BROKERS")
 		chCluster     = env.String("TARPIT_CLICKHOUSE_CLUSTER", "")

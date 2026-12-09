@@ -94,6 +94,10 @@ Security
 
 Operations
 
+- Each service has a healthcheck mode, "/app healthcheck" or "/app
+  healthcheck ready", for Docker, ECS and other platforms that check
+  health by running a command; the images have no shell or curl. The
+  compose file uses it, so its proxies wait for a healthy control plane.
 - A proxy accepts configuration bundles of up to 64 MiB. The cap was
   2 MiB, below what a few tenants with large policies reach, and a
   bigger bundle was refused as invalid JSON, leaving every proxy on its

@@ -5,6 +5,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -32,7 +33,15 @@ import (
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/web"
 )
 
+// defaultAdminAddr is where health, readiness and metrics are served.
+const defaultAdminAddr = ":9091"
+
 func main() {
+	// "healthcheck [live|ready]" asks a running service how it is, for
+	// platforms that check health by running a command.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(telemetry.Probe(cmp.Or(os.Getenv("TARPIT_ADMIN_ADDR"), defaultAdminAddr), os.Args[2:], os.Stderr))
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "tarpit-control:", err)
 		os.Exit(1)
@@ -76,7 +85,7 @@ type settings struct {
 func load(env *config.Env) (settings, error) {
 	s := settings{
 		listenAddr:        env.String("TARPIT_LISTEN_ADDR", ":8081"),
-		adminAddr:         env.String("TARPIT_ADMIN_ADDR", ":9091"),
+		adminAddr:         env.String("TARPIT_ADMIN_ADDR", defaultAdminAddr),
 		dbURL:             env.Required("TARPIT_DATABASE_URL"),
 		adminToken:        env.Required("TARPIT_ADMIN_TOKEN"),
 		readToken:         env.Required("TARPIT_READ_TOKEN"),

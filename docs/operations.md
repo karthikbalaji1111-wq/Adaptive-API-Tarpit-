@@ -65,6 +65,13 @@ as before. If the upstream requires mutual TLS, TARPIT_UPSTREAM_CERT_FILE
 and TARPIT_UPSTREAM_KEY_FILE give the certificate the proxy presents,
 which is reloaded within a minute of being renewed.
 
+Every service answers /healthz while its process works and /readyz once
+it can serve, on its admin port. Kubernetes probes those directly. The
+images have no shell or curl, so on Docker, ECS or anything else that
+checks health by running a command, run the service itself:
+"/app healthcheck" checks that it is alive and "/app healthcheck ready"
+that it is ready. The compose file uses the second.
+
 ## Releases
 
 Pushing a tag such as v0.1.0 runs the release workflow. It refuses a tag

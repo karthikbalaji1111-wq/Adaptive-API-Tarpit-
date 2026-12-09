@@ -81,7 +81,7 @@ type settings struct {
 func loadSettings(env *config.Env) (*settings, error) {
 	s := &settings{
 		listenAddr:      env.String("TARPIT_LISTEN_ADDR", ":8080"),
-		adminAddr:       env.String("TARPIT_ADMIN_ADDR", ":9090"),
+		adminAddr:       env.String("TARPIT_ADMIN_ADDR", defaultAdminAddr),
 		preserveHost:    env.Bool("TARPIT_PRESERVE_HOST", false),
 		upstreamTimeout: env.Duration("TARPIT_UPSTREAM_TIMEOUT", 30*time.Second),
 		readTimeout:     env.Duration("TARPIT_READ_TIMEOUT", 60*time.Second),
@@ -161,7 +161,15 @@ func loadSettings(env *config.Env) (*settings, error) {
 	return s, env.Err()
 }
 
+// defaultAdminAddr is where health, readiness and metrics are served.
+const defaultAdminAddr = ":9090"
+
 func main() {
+	// "healthcheck [live|ready]" asks a running service how it is, for
+	// platforms that check health by running a command.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(telemetry.Probe(cmp.Or(os.Getenv("TARPIT_ADMIN_ADDR"), defaultAdminAddr), os.Args[2:], os.Stderr))
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "tarpit-proxy:", err)
 		os.Exit(1)

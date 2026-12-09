@@ -27,9 +27,14 @@ x-proxy: &proxy
     OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_traceidratio}
     OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-0.1}
+  # The images have no shell, so each service checks itself.
+  healthcheck: &ready
+    test: ["CMD", "/app", "healthcheck", "ready"]
+    interval: 2s
+    retries: 30
   depends_on:
     redis: { condition: service_healthy }
-    control: { condition: service_started }
+    control: { condition: service_healthy }
     demo-api: { condition: service_started }
     redpanda: { condition: service_healthy }
   restart: unless-stopped
@@ -62,6 +67,7 @@ services:
       TARPIT_ALERTS_INTERVAL: 10s
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports: ["8081:8081", "9091:9091"]
+    healthcheck: *ready
     # Lets webhooks reach a receiver on the host, as make simulate does.
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
@@ -79,6 +85,7 @@ services:
       TARPIT_REDIS_ADDRS: redis:6379
       TARPIT_SCORE_INTERVAL: 5s
     ports: ["9093:9093"]
+    healthcheck: *ready
     depends_on:
       clickhouse: { condition: service_healthy }
       redis: { condition: service_healthy }
