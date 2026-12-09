@@ -93,6 +93,11 @@ Operations
   2 MiB, below what a few tenants with large policies reach, and a
   bigger bundle was refused as invalid JSON, leaving every proxy on its
   old configuration.
+- After Postgres is restored from a backup, or when a proxy starts from
+  a policy file with a higher version, the control plane raises its
+  configuration version past the proxy's. Proxies only take newer
+  versions, so they used to ignore every change until the count caught
+  up with theirs.
 - The control plane encodes each bundle once and sends it gzipped, where
   it used to encode it again for every waiting proxy. Five hundred
   tenants on the web-app sample policy make a 1.6 MB bundle that goes

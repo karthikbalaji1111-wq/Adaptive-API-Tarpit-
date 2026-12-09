@@ -55,6 +55,9 @@ func (a *API) watchBundle(w http.ResponseWriter, r *http.Request, p *principal) 
 	if !ok {
 		return
 	}
+	if latest := a.cfg.Broadcaster.Latest().Bundle.Version; after > latest {
+		a.catchUp(r.Context(), after, latest)
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), wait)
 	defer cancel()
 	if b := a.cfg.Broadcaster.WaitNewer(ctx, after); b != nil {
@@ -62,6 +65,37 @@ func (a *API) watchBundle(w http.ResponseWriter, r *http.Request, p *principal) 
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// maxVersionGap bounds how far one proxy can push the version up. Read
+// tokens belong to proxies, but a leaked one must not be able to run the
+// counter to its end.
+const maxVersionGap = 1_000_000
+
+// catchUp handles a proxy that runs a newer version than this replica has.
+// Usually the replica has just not heard of a change yet and nothing needs
+// doing. If Postgres itself is behind, because it was restored from a
+// backup or a proxy started from a policy file with a higher version, the
+// version is raised past the proxy's so the fleet takes this
+// configuration.
+func (a *API) catchUp(ctx context.Context, seen, latest int64) {
+	if seen-latest > maxVersionGap {
+		a.log.Warn("proxy reports a configuration version far ahead of this control plane", "proxy_version", seen, "version", latest)
+		return
+	}
+	raised, err := a.db.CatchUpVersion(ctx, seen)
+	if err != nil {
+		a.log.Warn("could not check the configuration version", "err", err)
+		return
+	}
+	if !raised {
+		return
+	}
+	a.log.Warn("configuration version was behind a proxy and was raised past it", "proxy_version", seen, "was", latest,
+		"hint", "Postgres restored from a backup, or a proxy started from a policy file with a higher version")
+	if err := a.Refresh(ctx); err != nil {
+		a.log.Warn("reload after raising the configuration version", "err", err)
+	}
 }
 
 // writeBundle sends a published bundle, gzipped when the caller takes it.

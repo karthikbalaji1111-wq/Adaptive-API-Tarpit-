@@ -547,6 +547,35 @@ func TestProxiesWatchTheBundle(t *testing.T) {
 	}
 }
 
+// After Postgres is restored from a backup, proxies may run a later
+// version than it holds. They only take newer versions, so the control
+// plane raises its own past theirs instead of leaving them stale.
+func TestVersionCatchesUpWithProxies(t *testing.T) {
+	e := newEnv(t, nil)
+	proxy := e.bearer(readToken)
+	admin := e.bearer(adminToken)
+	admin.do("POST", "/v1/tenants", shopInput(), http.StatusCreated, nil)
+	var b bundle.Bundle
+	proxy.do("GET", "/v1/bundle", nil, http.StatusOK, &b)
+
+	// A proxy that saw version b+40 before the restore.
+	ahead := b.Version + 40
+	var got bundle.Bundle
+	proxy.do("GET", "/v1/bundle/watch?after="+itoa(ahead)+"&timeout=5s", nil, http.StatusOK, &got)
+	if got.Version != ahead+1 || len(got.Tenants) != 1 {
+		t.Fatalf("got version %d with %d tenants, want %d with the restored tenant", got.Version, len(got.Tenants), ahead+1)
+	}
+	// A proxy that is up to date just waits.
+	proxy.do("GET", "/v1/bundle/watch?after="+itoa(got.Version)+"&timeout=50ms", nil, http.StatusNoContent, nil)
+
+	// A version absurdly far ahead is not followed.
+	proxy.do("GET", "/v1/bundle/watch?after="+itoa(got.Version+maxVersionGap+1)+"&timeout=50ms", nil, http.StatusNoContent, nil)
+	proxy.do("GET", "/v1/bundle", nil, http.StatusOK, &b)
+	if b.Version != got.Version {
+		t.Fatalf("version moved to %d", b.Version)
+	}
+}
+
 func TestPeopleReadTheirOwnWritesOnAnyReplica(t *testing.T) {
 	e := newEnv(t, nil)
 

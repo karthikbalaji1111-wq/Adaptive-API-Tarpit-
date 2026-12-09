@@ -130,6 +130,32 @@ func bumpConfig(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
+// CatchUpVersion raises the configuration version past seen when the
+// database is behind it. That happens when Postgres is restored from a
+// backup while proxies run a later version: they only take newer
+// versions, so without this they would ignore every change until the
+// count passed theirs again. It reports whether it raised anything.
+func (db *DB) CatchUpVersion(ctx context.Context, seen int64) (bool, error) {
+	raised := false
+	err := pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		var v int64
+		err := tx.QueryRow(ctx, `UPDATE config_version SET version = $1 + 1 WHERE version < $1 RETURNING version`, seen).Scan(&v)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		raised = true
+		_, err = tx.Exec(ctx, `SELECT pg_notify($1, $2)`, notifyChannel, strconv.FormatInt(v, 10))
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("catch up config version: %w", err)
+	}
+	return raised, nil
+}
+
 // Listen calls onChange every time the configuration changes, through any
 // replica. It reconnects on its own and returns only when ctx is done. It
 // also calls onChange after every reconnect, because notifications sent
