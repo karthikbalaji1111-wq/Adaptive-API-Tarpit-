@@ -23,6 +23,9 @@ Detection
 
 Security
 
+- A session cookie or proof of work challenge with a line break inside
+  is refused. Go's base64 decoder skips line breaks, so one cookie could
+  be spelled many ways and count as many sessions. The fuzzer found it.
 - Failed sign ins are counted in Postgres and shared by every control
   plane replica, instead of in each replica's memory, so running more
   replicas no longer multiplies an attacker's guesses.
