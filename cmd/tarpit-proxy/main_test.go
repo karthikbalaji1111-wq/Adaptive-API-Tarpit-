@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
@@ -28,6 +29,9 @@ func TestLoadSettings(t *testing.T) {
 	if s.upstream != "http://api:8000" || len(s.redisAddrs) != 2 || !s.failOpen || s.listenAddr != ":8080" {
 		t.Fatalf("unexpected settings %+v", s)
 	}
+	if s.readTimeout != time.Minute {
+		t.Fatalf("read timeout = %v, want a minute by default", s.readTimeout)
+	}
 }
 
 func TestLoadSettingsReportsEveryProblem(t *testing.T) {
@@ -36,11 +40,12 @@ func TestLoadSettingsReportsEveryProblem(t *testing.T) {
 		"TARPIT_TLS_CERT_FILE": "cert.pem",
 		"TARPIT_CONTROL_URL":   "http://control:8081",
 		"TARPIT_FAIL_OPEN":     "sometimes",
+		"TARPIT_READ_TIMEOUT":  "-1s",
 	}))
 	if err == nil {
 		t.Fatal("expected errors")
 	}
-	for _, want := range []string{"http or https", "set together", "TARPIT_CONTROL_TOKEN", "TARPIT_FAIL_OPEN"} {
+	for _, want := range []string{"http or https", "set together", "TARPIT_CONTROL_TOKEN", "TARPIT_FAIL_OPEN", "TARPIT_READ_TIMEOUT"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error is missing %q:\n%v", want, err)
 		}
