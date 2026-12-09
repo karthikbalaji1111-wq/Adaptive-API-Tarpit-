@@ -18,6 +18,9 @@ Detection
 
 Security
 
+- Failed sign ins are counted in Postgres and shared by every control
+  plane replica, instead of in each replica's memory, so running more
+  replicas no longer multiplies an attacker's guesses.
 - An account that signs in with single sign-on can no longer set itself
   a password from its session. A stolen session could have planted one
   that outlived the person's removal from the identity provider.

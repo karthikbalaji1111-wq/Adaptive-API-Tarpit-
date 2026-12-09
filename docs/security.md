@@ -80,11 +80,12 @@ and must be 12 to 256 characters. A sign in for an unknown email still
 runs a full hash, so response time does not reveal which emails exist.
 Failures are limited to ten in fifteen minutes per address and per
 account. Each attempt is counted before its password is checked, so a
-burst of requests sent at once cannot get more tries than that. Only a
-few password hashes run at a time, since each takes 19 MiB of memory and
-signing in needs no account. The limit is kept in each control plane replica's memory, so
-with several replicas an attacker gets that many tries per replica; put
-the control plane behind a rate limiting ingress if that matters.
+burst of requests sent at once cannot get more tries than that. The
+count is kept in Postgres and shared by every control plane replica, so
+adding replicas gives an attacker no more guesses, and only SHA-256
+hashes of the address and email are stored. Only a few password hashes
+run at a time, since each takes 19 MiB of memory and signing in needs no
+account.
 
 Session ids, API keys and tokens are random 256 bit values. Only their
 SHA-256 hashes are stored, so a copy of the database does not let anyone
