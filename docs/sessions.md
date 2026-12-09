@@ -33,6 +33,10 @@ visitors on slow networks should raise grace_seconds to five or ten, or
 better, have its pages wait for window.tarpitSession before calling the
 API, which takes the race away altogether.
 
+CORS preflights, the OPTIONS requests a browser sends before calling an
+API on another origin, never carry cookies, so the session rules leave
+them alone.
+
 Leave it off for APIs that are called by programs rather than browsers,
 or from a different site without credentials. Those clients have no
 reason to send cookies back, and drops_session would match all of them.
