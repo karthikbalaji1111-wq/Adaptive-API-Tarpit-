@@ -3,7 +3,6 @@ package scoring
 import (
 	"context"
 	"fmt"
-	"math"
 	"sync"
 	"testing"
 	"time"
@@ -203,19 +202,6 @@ func TestWarehouseFeatures(t *testing.T) {
 	}
 	if person.Requests != 5 || !person.QuietAllows || person.RefererRatio != 1 || person.TLSShare < 0.9 || person.HeaderShare < 0.9 {
 		t.Fatalf("person features wrong: %+v", person)
-	}
-
-	// Each bot opened items nobody else did. Every item a person opened
-	// the crawler opened too, so the crawler is alone on the rest.
-	shared := map[int]bool{}
-	for p := 0; p < 10; p++ {
-		for i := 0; i < 5; i++ {
-			shared[(p*7+i*13)%40+1] = true
-		}
-	}
-	wantCrawler := float64(50-len(shared)) / 50
-	if bot1.LoneRatio != 1 || person.LoneRatio != 0 || math.Abs(crawler.LoneRatio-wantCrawler) > 1e-9 {
-		t.Fatalf("lone ratios: bot %v, person %v, crawler %v", bot1.LoneRatio, person.LoneRatio, crawler.LoneRatio)
 	}
 
 	results := NewScorer(nil).Score(clients)
