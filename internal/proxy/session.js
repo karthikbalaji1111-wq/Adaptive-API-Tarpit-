@@ -2,6 +2,9 @@
 // challenge. Add it once to every page that calls the API:
 //   <script src="/.well-known/tarpit/session.js" async></script>
 // It fires a "tarpit:session" event on document when the cookie is set.
+// window.tarpitSession is a promise that settles once the page has a
+// session or the attempt is over, so code can wait before calling the API:
+//   await window.tarpitSession;
 (function () {
   "use strict";
 
@@ -106,6 +109,6 @@
   if (typeof module !== "undefined") {
     module.exports = { sha256: sha256, zeroBits: zeroBits, solve: solve };
   } else {
-    run();
+    window.tarpitSession = run();
   }
 })();
