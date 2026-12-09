@@ -37,3 +37,20 @@ func TestHTTPMetricsLabelByRoute(t *testing.T) {
 		t.Errorf("latency series = %d, want 3", n)
 	}
 }
+
+// Long polls flush and extend their write deadline through
+// http.ResponseController, which must reach the real writer.
+func TestHTTPMetricsKeepFlushing(t *testing.T) {
+	m := newHTTPMetrics(prometheus.NewRegistry())
+	h := m.wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("part"))
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flush through the metrics writer: %v", err)
+		}
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/bundle/watch", nil))
+	if !rec.Flushed {
+		t.Fatal("the response was not flushed")
+	}
+}
