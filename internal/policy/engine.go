@@ -187,6 +187,11 @@ func Compile(p *Policy) (*Engine, error) {
 	return e, nil
 }
 
+// preflight reports whether the request is a browser's CORS preflight.
+func (r *Request) preflight() bool {
+	return r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != ""
+}
+
 // Version reports which policy version this engine was built from.
 func (e *Engine) Version() int64 { return e.version }
 
@@ -320,10 +325,12 @@ func (r *compiledRule) matches(req *Request) bool {
 	if r.minRisk > 0 && req.RiskScore < r.minRisk {
 		return false
 	}
-	if r.dropsSession && (req.HasSession || req.ClientAge < r.grace) {
+	// Browsers never send cookies with a CORS preflight, so a missing
+	// session says nothing about one.
+	if r.dropsSession && (req.HasSession || req.ClientAge < r.grace || req.preflight()) {
 		return false
 	}
-	if r.noSession && req.HasSession {
+	if r.noSession && (req.HasSession || req.preflight()) {
 		return false
 	}
 	if r.contradictions != 0 && req.Contradictions&r.contradictions == 0 {
