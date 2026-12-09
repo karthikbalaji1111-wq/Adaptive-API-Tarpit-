@@ -25,6 +25,14 @@ launch, because the fingerprint is one of the strongest signals and
 switching later changes every client's identity. operations.md covers
 both setups.
 
+Caching in front. A CDN or cache in front of the proxy must not keep
+answers for the paths your rules watch. A cached real answer is served
+to every client without reaching the proxy, so a scraper gets real data
+and is never seen. Fake answers are always sent as private and no-store,
+so they never land in a shared cache, but real ones do whenever the
+upstream allows it. Pass those paths through uncached, or have the
+upstream mark them private.
+
 Secrets. Create the Secret yourself and name it in
 secrets.existingSecret. Set TARPIT_DECEPTION_SECRET and
 TARPIT_SESSION_SECRET to long random values and keep them. Changing the
