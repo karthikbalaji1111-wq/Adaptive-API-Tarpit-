@@ -313,10 +313,11 @@ for certain that this client is working through data it was deceived
 with, whatever address or disguise it has moved on to.
 
 The proxy picks the path segments and query values shaped like the ids
-the deception engine makes, at most three a request, so /items/{id} and
-/item?id={id} are both caught, as are comma separated batches, and asks the state store whether
-any of them was handed out as a canary. The question rides in the same
-Redis round trip as the rate counters, so it adds no extra trip. A hit
+the deception engine makes, at most three a request, so /items/{id},
+/item?id={id} and batches such as /items?ids={id},{id} are all caught,
+and asks the state store whether any of them was handed out as a
+canary. The question rides in the same Redis round trip as the rate
+counters, so it adds no extra trip. A hit
 sets the follows_canary flag on the request, which a rule can match, the
 event records, and the scorer counts like any other giveaway. The client then
 stays marked for an hour, so the same rules keep matching its ordinary
