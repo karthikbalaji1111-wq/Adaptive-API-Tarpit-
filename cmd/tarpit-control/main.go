@@ -408,5 +408,19 @@ func poolConfig(dbURL string) (*pgxpool.Config, error) {
 	if params["idle_in_transaction_session_timeout"] == "" {
 		params["idle_in_transaction_session_timeout"] = "60s"
 	}
+	// The alert sender is chosen by a lock held on one connection. If its
+	// replica's node dies, Postgres keeps the lock until it notices the
+	// connection is gone, which by default can take two hours. Probing an
+	// idle connection after 30 seconds, then every 10, frees it within a
+	// minute or so.
+	for name, value := range map[string]string{
+		"tcp_keepalives_idle":     "30",
+		"tcp_keepalives_interval": "10",
+		"tcp_keepalives_count":    "3",
+	} {
+		if params[name] == "" {
+			params[name] = value
+		}
+	}
 	return cfg, nil
 }
