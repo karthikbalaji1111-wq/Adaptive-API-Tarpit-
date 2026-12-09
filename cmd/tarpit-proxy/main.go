@@ -41,6 +41,7 @@ type settings struct {
 	upstream        string
 	preserveHost    bool
 	upstreamTimeout time.Duration
+	readTimeout     time.Duration
 	tlsCert         string
 	tlsKey          string
 	upstreamCA      string
@@ -83,6 +84,7 @@ func loadSettings(env *config.Env) (*settings, error) {
 		adminAddr:       env.String("TARPIT_ADMIN_ADDR", ":9090"),
 		preserveHost:    env.Bool("TARPIT_PRESERVE_HOST", false),
 		upstreamTimeout: env.Duration("TARPIT_UPSTREAM_TIMEOUT", 30*time.Second),
+		readTimeout:     env.Duration("TARPIT_READ_TIMEOUT", 60*time.Second),
 		tlsCert:         env.String("TARPIT_TLS_CERT_FILE", ""),
 		tlsKey:          env.String("TARPIT_TLS_KEY_FILE", ""),
 		upstreamCA:      env.String("TARPIT_UPSTREAM_CA_FILE", ""),
@@ -149,6 +151,9 @@ func loadSettings(env *config.Env) (*settings, error) {
 	}
 	if s.maxTarpitted < 1 {
 		env.Fail("TARPIT_MAX_TARPITTED must be at least 1")
+	}
+	if s.readTimeout < 0 {
+		env.Fail("TARPIT_READ_TIMEOUT cannot be negative; 0 turns it off")
 	}
 	if s.controlURL != "" && s.controlToken == "" {
 		env.Fail("TARPIT_CONTROL_TOKEN is required when TARPIT_CONTROL_URL is set")
@@ -350,10 +355,15 @@ func run() error {
 		Addr:              cfg.listenAddr,
 		Handler:           traced(handler, "proxy"),
 		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    64 << 10,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
-		BaseContext:       func(net.Listener) context.Context { return ctx },
+		// A client must finish sending its request, body included, in this
+		// time. Without it a client could trickle a body forever and hold
+		// a connection to the upstream while it does. Answers have no
+		// limit, since the tarpit itself sends them slowly.
+		ReadTimeout:    cfg.readTimeout,
+		IdleTimeout:    120 * time.Second,
+		MaxHeaderBytes: 64 << 10,
+		ErrorLog:       slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		BaseContext:    func(net.Listener) context.Context { return ctx },
 	}
 	if tlsRec != nil {
 		srv.TLSConfig = tlsRec.Wrap(&tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate})
