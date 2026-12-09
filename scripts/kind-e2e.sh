@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Installs the Helm chart on a local Kubernetes cluster and checks that it
 # really works there: pods become ready under the restricted Pod Security
-# Standard, the proxies pick up configuration from the control plane, and
-# traffic through the proxy Service is treated the way the policy says.
+# Standard, the proxies pick up configuration from the control plane,
+# traffic through the proxy Service is treated the way the policy says,
+# proxies on different nodes share one rate limit, and a rolling restart
+# of the proxies under load fails no request.
 #
 # Needs docker, kind, kubectl and helm. Uses the current kind cluster named
 # by CLUSTER (default tarpit), creating it if it does not exist.
@@ -38,7 +40,7 @@ trap cleanup EXIT
 
 step "Cluster"
 if ! kind get clusters | grep -qx "$CLUSTER"; then
-	kind create cluster --name "$CLUSTER" --wait 120s
+	kind create cluster --name "$CLUSTER" --config deploy/kind/cluster.yaml --wait 180s
 fi
 kubectl config use-context "kind-$CLUSTER" >/dev/null
 
@@ -124,6 +126,90 @@ step "Checking the cluster objects"
 kubectl -n "$NS" get pdb tarpit-proxy tarpit-control tarpit-scorer >/dev/null || fail "disruption budgets missing"
 kubectl -n "$NS" get networkpolicy tarpit-proxy tarpit-control tarpit-scorer >/dev/null || fail "network policies missing"
 echo "disruption budgets and network policies are in place"
+
+# incluster starts a throwaway pod in the deps namespace that runs a shell
+# script with curl, so requests go through the proxy Service the way other
+# pods would reach it, spread over every proxy. finished waits for it and
+# prints what it wrote.
+incluster() {
+	kubectl -n deps delete pod "$1" --ignore-not-found >/dev/null
+	kubectl -n deps run "$1" --restart=Never --image=curlimages/curl:8.11.1 \
+		--command -- sh -c "$2" >/dev/null
+}
+finished() {
+	kubectl -n deps wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$1" --timeout="$2" >/dev/null ||
+		fail "the in-cluster client $1 did not finish"
+	kubectl -n deps logs "$1"
+	kubectl -n deps delete pod "$1" --wait=false >/dev/null
+}
+partner=(-H "User-Agent: PartnerSync/1.0" -H "Accept: application/json")
+svc=http://tarpit-proxy.$NS.svc.cluster.local
+
+# proxy_metric sums one metric on one proxy pod. A port forward reaches the
+# admin port without going through the network policy.
+proxy_metric() {
+	local port=$((20000 + RANDOM % 10000))
+	kubectl -n "$NS" port-forward "pod/$1" "$port:9090" >/dev/null 2>&1 &
+	local pf=$!
+	local out=""
+	for _ in $(seq 1 30); do
+		out=$(curl -sf "localhost:$port/metrics") && break
+		sleep 0.3
+	done
+	kill "$pf" 2>/dev/null || true
+	awk -v m="$2" '$1 == m || index($1, m "{") == 1 {s += $2} END {print s + 0}' <<<"$out"
+}
+proxy_pods() { kubectl -n "$NS" get pods -l app.kubernetes.io/component=proxy -o jsonpath='{.items[*].metadata.name}'; }
+
+step "Spreading proxies over nodes"
+workers=$(kubectl get nodes --no-headers | wc -l)
+used=$(kubectl -n "$NS" get pods -l app.kubernetes.io/component=proxy \
+	-o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u | wc -l)
+if [ "$workers" -gt 1 ]; then
+	[ "$used" -ge 2 ] || fail "every proxy runs on one node"
+fi
+echo "$(proxy_pods | wc -w) proxies run on $used of $workers nodes"
+
+step "Sharing one rate limit between proxies"
+api -X PUT localhost:18081/v1/tenants/demo/policy \
+	-d '{"rules":[{"id":"search-limit","match":{"path_prefix":"/api/search"},"action":"throttle","rate_limit_per_minute":30}]}' >/dev/null ||
+	fail "could not publish the limit policy"
+want=$(api localhost:18081/v1/bundle | grep -o '"version":[0-9]*' | head -1 | cut -d: -f2)
+for pod in $(proxy_pods); do
+	for _ in $(seq 1 30); do
+		[ "$(proxy_metric "$pod" tarpit_config_version)" = "$want" ] && break
+		sleep 1
+	done
+	[ "$(proxy_metric "$pod" tarpit_config_version)" = "$want" ] || fail "$pod never reached configuration $want"
+done
+declare -A before
+for pod in $(proxy_pods); do before[$pod]=$(proxy_metric "$pod" tarpit_requests_total); done
+incluster limit-check "for i in \$(seq 1 90); do curl -s -o /dev/null -w '%{http_code}\\n' ${partner[*]@Q} '$svc/api/search?q=lamp'; done"
+codes=$(finished limit-check 120s)
+ok=$(grep -c '^200$' <<<"$codes" || true)
+limited=$(grep -c '^429$' <<<"$codes" || true)
+served=0
+for pod in $(proxy_pods); do
+	[ "$(proxy_metric "$pod" tarpit_requests_total)" -gt "${before[$pod]}" ] && served=$((served + 1))
+done
+[ $((ok + limited)) = 90 ] || fail "expected 90 answers of 200 or 429, got: $(sort <<<"$codes" | uniq -c | tr '\n' ' ')"
+[ "$served" -ge 2 ] || fail "only $served proxy served the requests, so the limit was not shared"
+# Counted on each proxy alone, 3 proxies would let up to 90 through.
+[ "$ok" -ge 25 ] && [ "$ok" -le 33 ] || fail "$ok of 90 got through a limit of 30 a minute"
+echo "$served proxies served 90 requests from one client and let $ok through a shared limit of 30 a minute"
+
+step "Rolling out new proxies under load"
+incluster rollout-load "end=\$((\$(date +%s) + 100)); while [ \$(date +%s) -lt \$end ]; do curl -s -o /dev/null --max-time 10 -w '%{http_code}\\n' ${partner[*]@Q} '$svc/api/products/7'; sleep 0.05; done"
+sleep 15
+kubectl -n "$NS" rollout restart deploy/tarpit-proxy >/dev/null
+kubectl -n "$NS" rollout status deploy/tarpit-proxy --timeout=180s >/dev/null || fail "the proxy rollout did not finish"
+echo "every proxy was replaced while requests kept coming"
+codes=$(finished rollout-load 180s)
+total=$(wc -l <<<"$codes")
+bad=$(grep -vc '^200$' <<<"$codes" || true)
+[ "$total" -ge 200 ] || fail "the load client only sent $total requests"
+[ "$bad" = 0 ] || fail "$bad of $total requests failed during the rollout: $(sort <<<"$codes" | uniq -c | tr '\n' ' ')"
+echo "all $total requests during the rollout were answered with 200"
 
 echo
 echo "Kubernetes test passed."

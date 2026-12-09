@@ -239,5 +239,6 @@ jobs:
       - uses: helm/kind-action@v1
         with:
           cluster_name: tarpit
+          config: deploy/kind/cluster.yaml
       - name: Install the chart on Kubernetes and send traffic through it
         run: ./scripts/kind-e2e.sh

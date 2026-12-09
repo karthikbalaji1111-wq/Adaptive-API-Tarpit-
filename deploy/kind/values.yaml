@@ -20,7 +20,8 @@ secrets:
     bootstrap-admin-password: kind-bootstrap-password
 proxy:
   autoscaling: { enabled: false }
-  replicas: 2
+  # One per worker node in deploy/kind/cluster.yaml.
+  replicas: 3
   resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 512Mi } }
 control:
   bootstrapAdminEmail: admin@example.com
