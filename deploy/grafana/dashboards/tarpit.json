@@ -736,7 +736,7 @@
     {
       "type": "timeseries",
       "title": "Configuration version per proxy",
-      "description": "All proxies should be on the same version within seconds of a change.",
+      "description": "All proxies should be on the same version within seconds of a change. Refused bundles mean a policy uses a field some proxies do not know yet.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -756,6 +756,15 @@
           "expr": "tarpit_config_version",
           "legendFormat": "{{instance}}",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(tarpit_config_rejected_total[5m]))",
+          "legendFormat": "refused bundles",
+          "refId": "B"
         }
       ],
       "fieldConfig": {

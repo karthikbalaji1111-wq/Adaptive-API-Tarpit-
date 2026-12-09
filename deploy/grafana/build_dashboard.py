@@ -149,9 +149,12 @@ panels = [
     ),
     timeseries(
         "Configuration version per proxy",
-        [target("tarpit_config_version", "{{instance}}")],
+        [
+            target("tarpit_config_version", "{{instance}}", "A"),
+            target("sum(increase(tarpit_config_rejected_total[5m]))", "refused bundles", "B"),
+        ],
         0, 30, w=8, unit="none",
-        description="All proxies should be on the same version within seconds of a change.",
+        description="All proxies should be on the same version within seconds of a change. Refused bundles mean a policy uses a field some proxies do not know yet.",
     ),
     timeseries(
         "Clients scored per round",
