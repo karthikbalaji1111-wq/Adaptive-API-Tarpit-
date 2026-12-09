@@ -384,6 +384,44 @@ func TestMonitoredRulesOnlyRecord(t *testing.T) {
 	}
 }
 
+func TestObserveModeNeverActs(t *testing.T) {
+	e := mustEngine(t, `{"observe": true, "default_rate_limit_per_minute": 10, "rules": [
+		{"id": "health", "match": {"path_prefix": "/health"}, "action": "allow"},
+		{"id": "try-curl", "monitor": true, "match": {"user_agent_regex": "curl"}, "action": "tarpit", "tarpit": {"delay_ms": 10, "max_seconds": 1}},
+		{"id": "block-curl", "match": {"user_agent_regex": "curl"}, "action": "block"},
+		{"id": "fast", "match": {"min_requests_per_minute": 100}, "action": "deceive"}
+	]}`)
+	if !e.Observe() {
+		t.Fatal("Observe() is false")
+	}
+	tests := []struct {
+		ua, path string
+		rpm      float64
+		monitor  string
+	}{
+		// The rule that would have decided is recorded, not acted on.
+		{"curl/8.0", "/api", 0, "block-curl"},
+		{"Mozilla/5.0", "/api", 500, "fast"},
+		// An allow rule decides first, so nothing would have changed.
+		{"curl/8.0", "/health", 500, ""},
+		// The default limit is recorded only once a client is over it.
+		{"Mozilla/5.0", "/api", 5, ""},
+		{"Mozilla/5.0", "/api", 50, DefaultLimitRule},
+	}
+	for _, tc := range tests {
+		req := &Request{UserAgent: tc.ua, Path: tc.path, Method: http.MethodGet, Header: http.Header{}, RequestsPerMinute: tc.rpm}
+		d := e.Evaluate(req)
+		if d.Action != ActionAllow || d.RuleID != "" || d.Monitored != tc.monitor || d.OverLimit(req) {
+			t.Errorf("%s %s at %v/min: got %s/%q/%q, want allow with %q recorded", tc.ua, tc.path, tc.rpm, d.Action, d.RuleID, d.Monitored, tc.monitor)
+		}
+	}
+	// Without observe, the same policy acts.
+	live := mustEngine(t, `{"rules": [{"id": "block-curl", "match": {"user_agent_regex": "curl"}, "action": "block"}]}`)
+	if live.Observe() || live.Evaluate(&Request{UserAgent: "curl/8.0", Method: http.MethodGet, Header: http.Header{}}).Action != ActionBlock {
+		t.Fatal("a live policy did not act")
+	}
+}
+
 // FuzzParse checks that no input makes Parse panic, and that a policy
 // Parse accepts also compiles and can judge a request. Policies come from
 // people over the API, so a crash here would take a control plane down.

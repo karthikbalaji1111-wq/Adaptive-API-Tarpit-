@@ -69,6 +69,12 @@ type Policy struct {
 	// API domain called without credentials.
 	Session *Session `json:"session,omitempty"`
 
+	// Observe runs the whole policy without acting on anything, for a
+	// first rollout in front of real traffic. Every request is forwarded
+	// as it is; the rule that would have acted is recorded with it, as if
+	// every rule were monitored. Default limits are not applied.
+	Observe bool `json:"observe,omitempty"`
+
 	// Rules are checked in order and the first match wins.
 	Rules []Rule `json:"rules"`
 }

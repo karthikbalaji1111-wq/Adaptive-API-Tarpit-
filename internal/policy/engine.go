@@ -75,6 +75,7 @@ type Engine struct {
 	defaultRateLimit   int
 	defaultIPRateLimit int
 	session            *SessionConfig
+	observe            bool
 	rules              []compiledRule
 }
 
@@ -118,6 +119,7 @@ func Compile(p *Policy) (*Engine, error) {
 	e := &Engine{
 		version:            p.Version,
 		defaultRateLimit:   p.DefaultRateLimit,
+		observe:            p.Observe,
 		defaultIPRateLimit: p.DefaultIPRateLimit,
 		rules:              make([]compiledRule, 0, len(p.Rules)),
 	}
@@ -184,6 +186,10 @@ func Compile(p *Policy) (*Engine, error) {
 // Version reports which policy version this engine was built from.
 func (e *Engine) Version() int64 { return e.version }
 
+// Observe reports whether the policy only watches. The proxy then never
+// refuses a request, even when the state store is down.
+func (e *Engine) Observe() bool { return e.observe }
+
 // Session returns the session settings, or nil when the check is off.
 func (e *Engine) Session() *SessionConfig { return e.session }
 
@@ -232,6 +238,14 @@ func (e *Engine) NeedsIPRate() bool {
 // Evaluate returns the decision for a request. The first matching rule wins.
 // If nothing matches, the request is allowed under the default rate limit.
 func (e *Engine) Evaluate(req *Request) Decision {
+	if e.observe {
+		return e.watch(req)
+	}
+	return e.decide(req)
+}
+
+// decide runs the rules as written.
+func (e *Engine) decide(req *Request) Decision {
 	monitored := ""
 	for i := range e.rules {
 		r := &e.rules[i]
@@ -251,6 +265,27 @@ func (e *Engine) Evaluate(req *Request) Decision {
 	}
 	return Decision{Action: ActionAllow, Monitored: monitored}
 }
+
+// watch is Evaluate in observe mode: the request is allowed, and what
+// would have changed it is recorded as monitored. That is the deciding
+// rule unless it only allows, or throttles a client still under its
+// limit; DefaultLimitRule when the default limit would have refused it;
+// and otherwise any monitored rule that matched, as usual.
+func (e *Engine) watch(req *Request) Decision {
+	d := e.decide(req)
+	acted := d.Action != ActionAllow && (d.Action != ActionThrottle || d.OverLimit(req))
+	switch {
+	case acted && d.RuleID != "":
+		return Decision{Action: ActionAllow, Monitored: d.RuleID}
+	case acted:
+		return Decision{Action: ActionAllow, Monitored: DefaultLimitRule}
+	}
+	return Decision{Action: ActionAllow, Monitored: d.Monitored}
+}
+
+// DefaultLimitRule names the default rate limit where a rule id is
+// expected, such as when observe mode records that it would have acted.
+const DefaultLimitRule = "default-limit"
 
 // OverLimit reports whether a throttle decision should refuse req: the
 // client or its address is past the limit that applies to it.

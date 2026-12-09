@@ -1,5 +1,20 @@
 # Changes
 
+## Unreleased
+
+Detection
+
+- A policy can observe instead of act. With observe set, every request
+  is forwarded and the rule that would have changed it is recorded, so
+  a new deployment can watch real traffic for a few days before it
+  touches anyone.
+
+Operations
+
+- CI runs the state store tests against a real three node Redis
+  Cluster, the shape ElastiCache runs in, so a key that leaves its
+  client's hash slot fails the build.
+
 ## 0.3.0
 
 Detection

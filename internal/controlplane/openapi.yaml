@@ -635,6 +635,7 @@ components:
       properties:
         rules: { type: array, items: { type: object } }
         session: { type: object }
+        observe: { type: boolean, description: "Forward every request and only record what the rules would have done." }
     Revision:
       type: object
       properties:

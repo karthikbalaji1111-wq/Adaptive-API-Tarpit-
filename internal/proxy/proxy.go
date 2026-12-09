@@ -414,7 +414,8 @@ func (p *Proxy) judge(r *http.Request, route *bundle.Route, fp fingerprint.Finge
 				// was set aside, so they are not logged one by one.
 				p.cfg.Logger.Warn("state store unavailable", "err", err, "fail_open", p.cfg.FailOpen)
 			}
-			if !p.cfg.FailOpen {
+			// A policy that only observes never refuses anyone.
+			if !p.cfg.FailOpen && !engine.Observe() {
 				ev.Action = "unavailable"
 				p.finish(start, route.TenantID, ev.Action, "")
 				return judgement{}, false

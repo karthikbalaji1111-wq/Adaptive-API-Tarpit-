@@ -66,6 +66,11 @@ func (brokenStore) Ping(context.Context) error { return errors.New("down") }
 
 func newHarness(t *testing.T, store state.Store, failOpen bool) *harness {
 	t.Helper()
+	return newHarnessWith(t, store, failOpen, testPolicy)
+}
+
+func newHarnessWith(t *testing.T, store state.Store, failOpen bool, policyJSON string) *harness {
+	t.Helper()
 	h := &harness{seen: make(chan http.Header, 16)}
 	h.upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.seen <- r.Header.Clone()
@@ -74,7 +79,7 @@ func newHarness(t *testing.T, store state.Store, failOpen bool) *harness {
 	}))
 	t.Cleanup(h.upstream.Close)
 
-	p, err := policy.Parse([]byte(testPolicy))
+	p, err := policy.Parse([]byte(policyJSON))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +194,35 @@ func TestStoreDownFailClosed(t *testing.T) {
 	h := newHarness(t, brokenStore{}, false)
 	if rec := h.do("/products", "Mozilla/5.0", nil); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d", rec.Code)
+	}
+}
+
+// A policy in observe mode forwards everything, even with the store down
+// and the proxy set to fail closed, and records what it would have done.
+func TestObservePolicyForwardsEverything(t *testing.T) {
+	observing := strings.Replace(testPolicy, `"version": 1,`, `"version": 1, "observe": true,`, 1)
+	for _, store := range []state.Store{state.NewMemory(), brokenStore{}} {
+		h := newHarnessWith(t, store, false, observing)
+		for range 5 {
+			if rec := h.do("/search", "Mozilla/5.0", nil); rec.Code != http.StatusOK {
+				t.Fatalf("%T: search got %d", store, rec.Code)
+			}
+		}
+		if rec := h.do("/products", "scrapy", nil); rec.Code != http.StatusOK {
+			t.Fatalf("%T: scrapy got %d", store, rec.Code)
+		}
+		if n := testutil.ToFloat64(h.metrics.monitored.WithLabelValues("default", "bots")); n != 1 {
+			t.Fatalf("%T: bots recorded %v times", store, n)
+		}
+		// Searches past the limit of 3 would have been refused; with the
+		// store down the rate is unknown, so none are counted.
+		want := 2.0
+		if _, down := store.(brokenStore); down {
+			want = 0
+		}
+		if n := testutil.ToFloat64(h.metrics.monitored.WithLabelValues("default", "search")); n != want {
+			t.Fatalf("%T: search recorded %v times, want %v", store, n, want)
+		}
 	}
 }
 

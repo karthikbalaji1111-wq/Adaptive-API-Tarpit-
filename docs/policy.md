@@ -126,6 +126,25 @@ the matches per tenant and rule. Once the clients it would have caught
 look like bots, remove monitor and publish. Only the first monitored
 rule that matches a request is recorded.
 
+## Watching before acting
+
+A policy with observe set to true runs every rule on live traffic and
+acts on none of them. Each request is forwarded as it is, and the rule
+that would have changed it is recorded with the request, the same way a
+monitored rule is. A throttle rule is only recorded once the client is
+over its limit, and the default limit is recorded as default-limit. The
+proxy also never refuses a request for a down state store in this mode.
+
+    {
+      "observe": true,
+      "rules": [ ... ]
+    }
+
+This is the way to put the tarpit in front of a real API for the first
+time. Leave it observing for a few days, check on the overview that the
+clients each rule would have caught are bots, adjust what is not, then
+publish the policy without observe. docs/production.md walks through it.
+
 ## Testing a rule
 
 The policy page in the dashboard has a card that runs the draft in the
