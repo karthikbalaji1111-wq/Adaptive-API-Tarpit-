@@ -2,3 +2,6 @@ node_modules/
 # The built app goes to dist/app. dist/.gitkeep stays so the Go embed
 # always has a directory to read, even before the first build.
 dist/app/
+# The source is TypeScript only. Compiled .js files next to it would
+# shadow the .tsx files in the build, so keep them out.
+src/**/*.js
