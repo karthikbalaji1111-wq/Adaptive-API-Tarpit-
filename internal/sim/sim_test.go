@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,6 +71,64 @@ func TestLoadTruth(t *testing.T) {
 	}
 	if len(truth) != 40 || truth[7].Price != 16 {
 		t.Fatalf("truth = %d items, item 7 = %+v", len(truth), truth[7])
+	}
+}
+
+func TestLoadTruthReadsALargeCatalog(t *testing.T) {
+	const n = 25_000
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		var out []Product
+		for i := (page-1)*20 + 1; i <= min(page*20, n); i++ {
+			out = append(out, Product{ID: int64(i)})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": out})
+	}))
+	t.Cleanup(srv.Close)
+	truth, err := LoadTruth(context.Background(), srv.Client(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(truth) != n {
+		t.Fatalf("read %d of %d products", len(truth), n)
+	}
+}
+
+func TestPeopleFavourPopularItems(t *testing.T) {
+	pick := newPopularPicker(rand.New(rand.NewPCG(1, 2)), 20_000)
+	const draws = 20_000
+	top, seen := 0, map[int]bool{}
+	for range draws {
+		r := pick()
+		if r < 0 || r >= 20_000 {
+			t.Fatalf("rank %d out of range", r)
+		}
+		if r < 100 {
+			top++
+		}
+		seen[r] = true
+	}
+	// Under a Zipf law the top 100 of 20,000 items take about half the
+	// views, yet the long tail still gets thousands of distinct visits.
+	if share := float64(top) / draws; share < 0.4 || share > 0.7 {
+		t.Fatalf("top 100 items got %.0f%% of views", share*100)
+	}
+	if len(seen) < 2_000 {
+		t.Fatalf("only %d distinct items opened", len(seen))
+	}
+}
+
+func TestPopularityIsSharedAndStable(t *testing.T) {
+	ids := []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	a, b := byPopularity(ids, 7), byPopularity(ids, 7)
+	if !slices.Equal(a, b) {
+		t.Fatal("the same seed gave two rankings")
+	}
+	if slices.Equal(a, ids) {
+		t.Fatal("ranking is just id order, which would look like a crawl")
+	}
+	if !slices.Equal(ids, []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}) {
+		t.Fatal("ranking changed the caller's slice")
 	}
 }
 
