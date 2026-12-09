@@ -163,7 +163,12 @@ TarpitScorerStalled means no scoring round has finished for ten minutes.
 Scores expire after fifteen minutes by default, after which risk rules stop
 matching. Check the scorer's logs, then ClickHouse. If every replica
 reports standby, a stale leader lock may be the cause; it expires on its
-own within three intervals.
+own within three intervals. A round gives up after two intervals, so a
+log full of "context deadline exceeded" means the feature query is too
+slow for the interval: ClickHouse is overloaded, or the window holds
+more traffic than it can read in time. Lengthen TARPIT_SCORE_INTERVAL
+or shorten TARPIT_SCORE_WINDOW until rounds finish, then scale
+ClickHouse.
 
 TarpitSlowDecisions means the 99th percentile decision time is over 10 ms.
 The usual cause is a slow Redis. Check Redis latency and CPU, and whether
