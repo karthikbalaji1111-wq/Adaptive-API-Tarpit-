@@ -72,17 +72,35 @@
     return n;
   }
 
-  // solve tries nonces until one gives enough zero bits, pausing now and
-  // then so the page stays responsive.
+  // solve tries nonces until one gives enough zero bits. It works in
+  // slices of about 8 milliseconds so the page stays smooth even on a slow
+  // phone, and pauses through a MessageChannel, because browsers slow
+  // setTimeout to once a second in background tabs, which could make a
+  // page opened in one miss its session.
   function solve(challenge, bits) {
     return new Promise(function (resolve) {
       var n = 0;
+      var channel = typeof MessageChannel === "function" ? new MessageChannel() : null;
+      var pause = function (next) { setTimeout(next, 0); };
+      if (channel) {
+        pause = function (next) {
+          channel.port1.onmessage = next;
+          channel.port2.postMessage(0);
+        };
+      }
+      function done(nonce) {
+        if (channel) channel.port1.close();
+        resolve(nonce);
+      }
       (function step() {
-        for (var end = n + 20000; n < end; n++) {
-          var nonce = n.toString(36);
-          if (zeroBits(sha256(challenge + ":" + nonce)) >= bits) return resolve(nonce);
-        }
-        setTimeout(step, 0);
+        var until = Date.now() + 8;
+        do {
+          for (var end = n + 256; n < end; n++) {
+            var nonce = n.toString(36);
+            if (zeroBits(sha256(challenge + ":" + nonce)) >= bits) return done(nonce);
+          }
+        } while (Date.now() < until);
+        pause(step);
       })();
     });
   }
