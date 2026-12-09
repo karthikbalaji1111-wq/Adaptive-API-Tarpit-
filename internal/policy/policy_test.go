@@ -365,6 +365,34 @@ func TestNoSession(t *testing.T) {
 	}
 }
 
+// Browsers never send cookies with a CORS preflight, so session rules
+// must leave preflights alone, or a page calling its API from another
+// origin would have its preflights fooled and its real calls broken.
+func TestSessionRulesLeavePreflightsAlone(t *testing.T) {
+	e := mustEngine(t, `{"session": {"grace_seconds": 3}, "rules": [
+		{"id": "no-session", "match": {"no_session": true, "path_prefix": "/api/"}, "action": "deceive"},
+		{"id": "drops-session", "match": {"drops_session": true}, "action": "deceive"}
+	]}`)
+	preflight := browserRequest()
+	preflight.Method = http.MethodOptions
+	preflight.Header.Set("Access-Control-Request-Method", "POST")
+	preflight.ClientAge = time.Minute
+	if got := e.Evaluate(preflight).RuleID; got != "" {
+		t.Errorf("a preflight matched %q", got)
+	}
+	// An OPTIONS request that is not a preflight is judged as usual.
+	plain := browserRequest()
+	plain.Method = http.MethodOptions
+	if got := e.Evaluate(plain).RuleID; got != "no-session" {
+		t.Errorf("a plain OPTIONS request matched %q, want no-session", got)
+	}
+	plain.Path = "/other"
+	plain.ClientAge = time.Minute
+	if got := e.Evaluate(plain).RuleID; got != "drops-session" {
+		t.Errorf("a plain OPTIONS request past the grace matched %q, want drops-session", got)
+	}
+}
+
 func TestFollowsCanary(t *testing.T) {
 	e := mustEngine(t, `{"rules": [
 		{"id": "canary", "match": {"follows_canary": true}, "action": "block"}
