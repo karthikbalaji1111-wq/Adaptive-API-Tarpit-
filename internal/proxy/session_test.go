@@ -47,6 +47,15 @@ func TestSessionCookiesAreSignedPerTenant(t *testing.T) {
 			t.Fatalf("a respelled cookie %q verified as %q", v, got)
 		}
 	}
+	// The decoder skips line breaks, so a cookie with one inside would be
+	// another spelling too.
+	for _, br := range []string{"\n", "\r"} {
+		for _, at := range []int{1, len(id) - 1, len(id) + 2} {
+			if v := value[:at] + br + value[at:]; func() bool { _, ok := s.verify("shop", v); return ok }() {
+				t.Fatalf("a cookie with a line break %q verified", v)
+			}
+		}
+	}
 	other, _ := testSessions(t).mint("shop")
 	idPart, _, _ := strings.Cut(other, ".")
 	_, mac, _ := strings.Cut(value, ".")
@@ -250,6 +259,8 @@ func FuzzSessionCookie(f *testing.F) {
 	f.Add("")
 	f.Add(".")
 	f.Add("AAAAAAAAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA")
+	idPart, macPart, _ := strings.Cut(minted, ".")
+	f.Add(idPart[:5] + "\n" + idPart[5:] + "." + macPart)
 	f.Fuzz(func(t *testing.T, value string) {
 		id, ok := s.verify("shop", value)
 		if !ok {
