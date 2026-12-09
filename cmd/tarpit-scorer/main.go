@@ -64,6 +64,7 @@ func run() error {
 	if len(redisAddrs) == 0 {
 		env.Fail("TARPIT_REDIS_ADDRS is required")
 	}
+	checkScoring(env, interval, window, ttl, retention)
 	if err := env.Err(); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
@@ -169,5 +170,21 @@ func connectWarehouse(ctx context.Context, dsn string) (*scoring.Warehouse, erro
 			return nil, err
 		}
 		time.Sleep(2 * time.Second)
+	}
+}
+
+// checkScoring refuses settings that would quietly do the wrong thing,
+// such as scores that run out before the next round replaces them.
+func checkScoring(env *config.Env, interval, window, ttl time.Duration, retention int) {
+	switch {
+	case interval <= 0:
+		env.Fail("TARPIT_SCORE_INTERVAL must be positive")
+	case window < interval:
+		env.Fail("TARPIT_SCORE_WINDOW must be at least TARPIT_SCORE_INTERVAL")
+	case ttl <= interval:
+		env.Fail("TARPIT_SCORE_TTL must be longer than TARPIT_SCORE_INTERVAL, or scores run out between rounds")
+	}
+	if retention < 1 {
+		env.Fail("TARPIT_RETENTION_DAYS must be at least 1")
 	}
 }

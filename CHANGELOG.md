@@ -8,6 +8,11 @@ Operations
   scorer.retentionDays, now changes how long ClickHouse keeps traffic.
   The limit was set only when the table was first made, so a later
   change was silently ignored.
+- The scorer refuses to start when its scores would run out before the
+  next round replaces them (TARPIT_SCORE_TTL not longer than
+  TARPIT_SCORE_INTERVAL), which made risk rules switch off and on
+  between rounds, or when its window is shorter than a round. A
+  retention below one day is refused too, rather than replaced with 30.
 
 ## 0.4.0
 
