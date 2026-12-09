@@ -2,12 +2,14 @@ package policysync
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -219,6 +221,68 @@ func TestClientIsSyncedOnlyOnceTheControlPlaneAnswers(t *testing.T) {
 	defer cp.mu.Unlock()
 	if len(cp.afters) < 3 {
 		t.Fatalf("synced after %d polls, want at least 3", len(cp.afters))
+	}
+}
+
+// A proxy older than the control plane refuses a bundle with a field it
+// does not know, keeps its last one, and says so.
+func TestClientReportsRefusedBundles(t *testing.T) {
+	cp := &fakeControlPlane{replies: []func(http.ResponseWriter){
+		jsonReply(`{"version":2,"tenants":[{"id":"shop","name":"Shop","hosts":["*"],"upstream":"http://shop:80","policy":{"rules":[{"id":"bots","match":{"from_the_future":true},"action":"block"}]}}]}`),
+		jsonReply(`{"version":3,"tenants":[{"id":"shop","name":"Shop","hosts":["*"],"upstream":"ftp://shop","policy":{}}]}`),
+		statusReply(http.StatusBadGateway),
+	}}
+	srv := httptest.NewServer(cp)
+	defer srv.Close()
+
+	h := NewHolder(engineAt(t, 1))
+	c, err := NewClient(srv.URL, "secret", h, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refused atomic.Int32
+	c.OnRejected(func() { refused.Add(1) })
+
+	for i := range 3 {
+		if err := c.pollOnce(context.Background()); err == nil {
+			t.Fatalf("poll %d: no error", i)
+		}
+	}
+	// An unreachable control plane is not a refused bundle.
+	if n := refused.Load(); n != 2 {
+		t.Errorf("refused = %d, want 2", n)
+	}
+	if v := h.Current().Version(); v != 1 {
+		t.Errorf("version = %d, want the old bundle's 1", v)
+	}
+}
+
+// A bundle for many tenants is far bigger than any one policy.
+func TestClientAcceptsLargeBundles(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"version":2,"tenants":[`)
+	for i := 0; b.Len() < 3<<20; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"id":"tenant-%d","name":"Tenant %d","hosts":["shop%d.example.com"],"upstream":"http://shop:80","policy":{"rules":[{"id":"bots","action":"block"}]}}`, i, i, i)
+	}
+	b.WriteString(`]}`)
+
+	cp := &fakeControlPlane{replies: []func(http.ResponseWriter){jsonReply(b.String())}}
+	srv := httptest.NewServer(cp)
+	defer srv.Close()
+
+	h := NewHolder(engineAt(t, 1))
+	c, err := NewClient(srv.URL, "secret", h, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.pollOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if v := h.Current().Version(); v != 2 {
+		t.Errorf("version = %d, want 2", v)
 	}
 }
 

@@ -7,7 +7,9 @@ Upgrading
 - Upgrade the proxies before publishing a policy that uses
   min_contradictions. An older proxy refuses a bundle with a field it
   does not know and keeps serving its last good one, so nothing breaks,
-  but it stops taking policy changes until it is upgraded.
+  but it stops taking policy changes until it is upgraded. Proxies
+  before 0.4.0 only say so in their logs, as "received bundle is
+  invalid".
 
 Detection
 
@@ -81,6 +83,13 @@ Security
 
 Operations
 
+- A proxy accepts configuration bundles of up to 64 MiB. The cap was
+  2 MiB, below what a few tenants with large policies reach, and a
+  bigger bundle was refused as invalid JSON, leaving every proxy on its
+  old configuration.
+- Proxies count the bundles they refuse in tarpit_config_rejected_total,
+  and the TarpitConfigRejected alert fires on it, so a policy that every
+  proxy refuses no longer goes unnoticed.
 - An audit export that takes longer than the control plane's write
   timeout, as a large log on a slow link would, now arrives whole. It
   used to be cut off, sometimes between lines, so it looked complete.

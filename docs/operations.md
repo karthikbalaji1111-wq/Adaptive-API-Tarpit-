@@ -156,8 +156,14 @@ broker health and disk.
 TarpitProxiesOnDifferentConfig means proxies disagree on the bundle
 version for longer than a rollout should take. Look for proxies that
 cannot reach the control plane, or a control plane replica that cannot
-reach Postgres. A proxy keeps its last bundle while it is cut off, so this
-is a consistency problem, not an outage.
+reach Postgres. A proxy keeps its last bundle while it is cut off, so
+this is a consistency problem, not an outage.
+
+TarpitConfigRejected means a proxy received a bundle it could not use
+and kept its last one. It fires even when every proxy refuses alike,
+which the alert above cannot see. Almost always a policy uses a field
+that older proxies do not know: upgrade them, or take the field back
+out. The proxy logs say what was wrong.
 
 TarpitScorerStalled means no scoring round has finished for ten minutes.
 Scores expire after fifteen minutes by default, after which risk rules stop
@@ -232,7 +238,9 @@ policy field, and publish policies that use it only once every proxy
 runs the new version. A proxy that receives a field it does not know
 refuses that bundle and keeps serving its last good one, so traffic is
 never affected, but it takes no policy changes until it is upgraded.
-The changelog lists such fields under Upgrading.
+TarpitConfigRejected fires while that lasts, on proxies from 0.4.0 on;
+older ones log "received bundle is invalid". The changelog lists such
+fields under Upgrading.
 
 Rotating the read token: add the new value to the Secret's read-token key
 and restart the control plane and then the proxies. Proxies that still

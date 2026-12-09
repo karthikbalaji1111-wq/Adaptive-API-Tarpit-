@@ -204,7 +204,10 @@ func run() error {
 	tenants := prometheus.NewGauge(prometheus.GaugeOpts{
 		Namespace: "tarpit", Name: "tenants", Help: "Tenants this proxy is serving.",
 	})
-	reg.MustRegister(configVersion, tenants)
+	configRejected := prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: "tarpit", Name: "config_rejected_total", Help: "Bundles from the control plane this proxy could not use.",
+	})
+	reg.MustRegister(configVersion, tenants, configRejected)
 	track := func(rt *bundle.Runtime) {
 		configVersion.Set(float64(rt.Version()))
 		tenants.Set(float64(rt.Tenants()))
@@ -380,6 +383,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		syncer.OnRejected(configRejected.Inc)
 	}
 
 	admin := telemetry.AdminServer(cfg.adminAddr, adminRoutes(reg, readiness(cfg, store, syncer), canaries, cfg.adminAPIToken))

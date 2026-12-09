@@ -41,7 +41,14 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: Proxies are running different configuration versions
-          description: Some proxies have not picked up the latest bundle. Check their connection to the control plane.
+          description: Some proxies have not picked up the latest bundle. Check their connection to the control plane, and their logs for a refused bundle, which an older proxy gives when a policy uses a field it does not know.
+
+      - alert: TarpitConfigRejected
+        expr: sum(increase(tarpit_config_rejected_total[10m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: Proxies are refusing configuration from the control plane
+          description: A proxy received a bundle it could not use and kept its last one. Usually a policy uses a field older proxies do not know; upgrade the proxies. Their logs say why.
 
       - alert: TarpitScorerStalled
         expr: sum(rate(tarpit_scorer_rounds_total{outcome="ok"}[5m])) == 0

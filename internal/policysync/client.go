@@ -65,6 +65,11 @@ func decodeBundle(data []byte) (*bundle.Bundle, error) {
 	return &b, b.Validate()
 }
 
+// maxBundleBytes caps the bundle a proxy accepts. Each tenant's policy may
+// be up to 1 MiB, so a bundle for many tenants is far larger than any one
+// policy; the cap only guards against a runaway answer.
+const maxBundleBytes = 64 << 20
+
 // Client keeps a Holder in step with the control plane.
 type Client struct {
 	baseURL *url.URL
@@ -78,6 +83,9 @@ type Client struct {
 
 	// synced is set once the control plane has answered a poll.
 	synced atomic.Bool
+
+	// onRejected is called when a bundle arrives but cannot be used.
+	onRejected func()
 }
 
 // NewClient returns a client for the control plane at baseURL.
@@ -128,11 +136,22 @@ func (c *Client) Run(ctx context.Context) {
 	}
 }
 
+// OnRejected sets a function called each time the control plane sends a
+// bundle this proxy cannot use, such as one with a policy field an older
+// proxy does not know. Call it before Run.
+func (c *Client) OnRejected(f func()) { c.onRejected = f }
+
 // Synced reports whether the control plane has answered at least once,
 // so the proxy is running the configuration it was given rather than
 // whatever it started with. It stays true through later outages, when
 // the last good configuration is still the right one to serve.
 func (c *Client) Synced() bool { return c.synced.Load() }
+
+func (c *Client) rejected() {
+	if c.onRejected != nil {
+		c.onRejected()
+	}
+}
 
 // pollOnce makes one long poll and applies whatever comes back.
 func (c *Client) pollOnce(ctx context.Context) error {
@@ -165,19 +184,25 @@ func (c *Client) pollOnce(ctx context.Context) error {
 		return fmt.Errorf("control plane answered %s", resp.Status)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBundleBytes+1))
 	if err != nil {
 		return err
+	}
+	if len(body) > maxBundleBytes {
+		c.rejected()
+		return fmt.Errorf("received bundle is larger than %d bytes", maxBundleBytes)
 	}
 	b, err := decodeBundle(body)
 	if err != nil {
 		// The control plane validates too, so this means a version skew
 		// between the two. Keep the old bundle rather than run a bad one.
+		c.rejected()
 		return fmt.Errorf("received bundle is invalid: %w", err)
 	}
 	rt, err := bundle.Compile(b)
 	if err != nil {
-		return err
+		c.rejected()
+		return fmt.Errorf("received bundle is invalid: %w", err)
 	}
 	if b.Version <= after {
 		return errors.New("control plane sent an older bundle")
