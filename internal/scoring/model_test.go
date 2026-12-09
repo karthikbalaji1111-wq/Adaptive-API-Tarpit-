@@ -305,11 +305,44 @@ func TestUncommonBrowserIsNotABot(t *testing.T) {
 	if res.Score >= 50 {
 		t.Fatalf("a person on an uncommon browser scored %.1f (reasons %v)", res.Score, res.Reasons)
 	}
-	if got := headerRarity(0.02); math.Abs(got-1.7) > 0.01 {
+	if got := rarity(0.02); math.Abs(got-1.7) > 0.01 {
 		t.Fatalf("rarity of one in fifty = %.2f, want about 1.7", got)
 	}
-	if math.Abs(headerRarity(0)-4) > 1e-9 || headerRarity(1) != 0 || headerRarity(2) != 0 {
+	if math.Abs(rarity(0)-4) > 1e-9 || rarity(1) != 0 || rarity(2) != 0 {
 		t.Fatal("rarity must stay between 0 and 4")
+	}
+}
+
+// People behind a company proxy or antivirus that redoes TLS send that
+// product's handshake, not their browser's. Thousands of people share
+// it, so it must not look like a library posing as a browser, which only
+// that library's own clients send.
+func TestCompanyProxyHandshakeIsNotABot(t *testing.T) {
+	r := rand.New(rand.NewPCG(12, 7))
+	crowd := func(seed uint64, bots int, caught float64) []Client {
+		out := population(seed, 300, bots, caught)
+		for i := range out {
+			if out[i].QuietAllows {
+				out[i].TLSShare = 0.9 + r.Float64()*0.08
+			}
+		}
+		return out
+	}
+	s := NewScorer(nil)
+	for i := uint64(0); i < 10; i++ {
+		s.Score(crowd(i, 60, 0.8))
+	}
+	for _, share := range []float64{0.2, 0.05} {
+		p := human(r, "office")
+		p.TLSShare = share
+		if res := scoreOf(t, s.Score(append(crowd(44, 20, 0), p)), "office"); res.Score >= 50 {
+			t.Fatalf("a person whose handshake %.0f%% of clients share scored %.1f (reasons %v)", share*100, res.Score, res.Reasons)
+		}
+	}
+	lib := human(r, "library")
+	lib.TLSShare = 0.0005
+	if res := scoreOf(t, s.Score(append(crowd(45, 20, 0), lib)), "library"); res.Score < 90 {
+		t.Fatalf("a handshake only one client in 2,000 sends scored %.1f, want 90 or more", res.Score)
 	}
 }
 
