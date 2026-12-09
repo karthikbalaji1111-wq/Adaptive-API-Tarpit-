@@ -177,6 +177,43 @@ func TestMigrateFollowsRetention(t *testing.T) {
 	}
 }
 
+// Scorer replicas starting together all migrate at once; that must not
+// fail any of them, Kafka queue included.
+func TestScorersMigrateTogether(t *testing.T) {
+	dsn := chtest.DSN(t, "together")
+	ctx := context.Background()
+	cfg := SchemaConfig{RetentionDays: 9, KafkaBrokers: []string{"127.0.0.1:1"}, KafkaTopic: "tarpit.test"}
+	var wg sync.WaitGroup
+	errs := make(chan error, 6)
+	for range 6 {
+		wg.Go(func() {
+			w, err := OpenWarehouse(ctx, dsn)
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer w.Close()
+			errs <- w.Migrate(ctx, cfg)
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+
+	// The queue points at nowhere; drop it so the server stops trying.
+	w, err := OpenWarehouse(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	_ = w.conn.Exec(ctx, `DROP VIEW IF EXISTS requests_ingest`)
+	_ = w.conn.Exec(ctx, `DROP TABLE IF EXISTS requests_queue`)
+}
+
 // The ClickHouse test runs when TARPIT_TEST_CLICKHOUSE_DSN points at a
 // database it may write to. CI provides one.
 func TestWarehouseFeatures(t *testing.T) {
