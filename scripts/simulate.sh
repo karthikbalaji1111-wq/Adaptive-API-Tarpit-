@@ -11,6 +11,9 @@
 #   HEADLESS, IMPERSONATORS, AGENTS                    the client mix
 #   TARPIT_JA4_HEADER  header the simulated edge passes JA4 in (default X-JA4)
 #   POLICY     the demo tenant's policy (default deploy/policies/web-app.json)
+#   DEMO_PRODUCTS  how many products the demo shop sells (default 200);
+#              a large catalog is what real shops have, and lets the
+#              scorer see a crawl touching items people rarely open
 #   ROTATORS_FED_FAKE  when 1, the botnet and the impersonator must be fed
 #              fake data too, as they are under web-app-strict.json
 #
