@@ -4,6 +4,11 @@
 
 Detection
 
+- session.js solves its puzzle in slices of about 8 ms and pauses
+  through a MessageChannel. It used to block the page for up to 48 ms
+  at a time in Chromium, and to crawl in background tabs, where
+  browsers slow setTimeout to once a second, which could leave a page
+  without its session past the grace period.
 - The sample policies no longer deceive a client whose TLS handshake or
   HTTP/2 order is wrong when nothing else is. People behind a company
   proxy or antivirus that inspects HTTPS have exactly that. A new match,
