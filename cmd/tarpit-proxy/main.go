@@ -382,11 +382,7 @@ func run() error {
 		}
 	}
 
-	admin := &http.Server{
-		Addr:              cfg.adminAddr,
-		ReadHeaderTimeout: 5 * time.Second,
-		Handler:           adminRoutes(reg, readiness(cfg, store, syncer), canaries, cfg.adminAPIToken),
-	}
+	admin := telemetry.AdminServer(cfg.adminAddr, adminRoutes(reg, readiness(cfg, store, syncer), canaries, cfg.adminAPIToken))
 
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
