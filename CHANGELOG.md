@@ -4,6 +4,15 @@
 
 Detection
 
+- The sample policies no longer deceive a client whose TLS handshake or
+  HTTP/2 order is wrong when nothing else is. People behind a company
+  proxy or antivirus that inspects HTTPS have exactly that. A new match,
+  min_contradictions, lets a rule ask for a wrong handshake plus at
+  least one other contradiction, and catches every disguised bot in the
+  simulator as before.
+- TLS handshake rarity is measured in powers of ten, like header
+  rarity. With most Chrome clients on one handshake, a person whose
+  handshake a fifth of clients share scored 98.
 - Header rarity is measured in powers of ten. People on a less common
   browser could score as high as scripts, and with simulated people who
   favour popular products two of twenty were flagged on that alone.
