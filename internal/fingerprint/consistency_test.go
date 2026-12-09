@@ -110,6 +110,39 @@ func TestFlagNames(t *testing.T) {
 	}
 }
 
+// preflightHeaders are what Chromium sent on a real CORS preflight: no
+// Accept-Language and no client hints.
+func preflightHeaders() http.Header {
+	h := http.Header{}
+	h.Set("Accept", "*/*")
+	h.Set("Access-Control-Request-Method", "PUT")
+	h.Set("Access-Control-Request-Headers", "x-test")
+	h.Set("Origin", "https://shop.example")
+	h.Set("Sec-Fetch-Mode", "cors")
+	h.Set("Sec-Fetch-Site", "cross-site")
+	h.Set("Sec-Fetch-Dest", "empty")
+	return h
+}
+
+func TestPreflightsAreCheckedOnHandshakeOnly(t *testing.T) {
+	h := preflightHeaders()
+	if f := Check(http.MethodOptions, h, chromeWin, true, jaChrome); f != 0 {
+		t.Errorf("a real preflight was flagged %v", f.Names())
+	}
+	// The same headers on a GET are a script that forgot a browser's
+	// headers, and adding Access-Control-Request-Method must not hide that.
+	if f := Check(http.MethodGet, h, chromeWin, true, jaChrome); f&FlagNoLanguage == 0 || f&FlagNoClientHints == 0 {
+		t.Errorf("a GET with preflight headers was flagged only %v", f.Names())
+	}
+	if f := Check(http.MethodOptions, h, chromeWin, true, "t12d1516h1_8daaf6152771_02713d6af862"); f&FlagTLSMismatch == 0 {
+		t.Errorf("a preflight over a script's handshake was flagged %v", f.Names())
+	}
+	headless := strings.Replace(chromeWin, "Chrome/", "HeadlessChrome/", 1)
+	if f := Check(http.MethodOptions, h, headless, true, jaChrome); f&FlagHeadless == 0 {
+		t.Errorf("a headless preflight was flagged %v", f.Names())
+	}
+}
+
 func TestCountLeavesOutCanaries(t *testing.T) {
 	if n := (FlagTLSMismatch | FlagNoLanguage | FlagFollowsCanary).Count(); n != 2 {
 		t.Fatalf("count = %d, want 2", n)
