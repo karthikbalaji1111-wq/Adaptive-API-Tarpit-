@@ -60,6 +60,13 @@ empty match matches everything.
   client_hints_mismatch, no_fetch_metadata, no_accept_language,
   tls_mismatch, h2_mismatch, or any for all of them. These are known on the very
   first request. detection.md explains each one.
+- min_contradictions: the request contradicts its claimed browser in at
+  least this many ways, from 1 to 7. With contradictions, one of those
+  must be among them. The sample policies use it to deceive a wrong TLS
+  handshake or HTTP/2 order only when something else is wrong as well,
+  because a company proxy or antivirus that redoes TLS gives real people
+  a wrong handshake and nothing else. If none of your users sit behind
+  one, you can deceive on the handshake alone.
 - min_requests_per_minute: the client already sends at least this many
   requests a minute.
 - min_ip_requests_per_minute: the client's address does, counting every
