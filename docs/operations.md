@@ -109,6 +109,13 @@ ClickHouse load grows with stored events and with the scorer's window.
 The in-cluster single server is fine for a few thousand requests a second.
 Beyond that, use ClickHouse Cloud or a replicated cluster.
 
+Postgres load is small: configuration, accounts, audit entries and
+failed sign ins. Each control plane replica opens up to 20 connections,
+so three replicas need 60 plus headroom; set pool_max_conns in
+TARPIT_DATABASE_URL to change it. Sessions show up in pg_stat_activity
+as tarpit-control, and one left idle inside a transaction for a minute
+is ended so it cannot hold locks. Both can be changed in the URL too.
+
 ## What to watch
 
 Every service serves Prometheus metrics on its admin port, and the chart
