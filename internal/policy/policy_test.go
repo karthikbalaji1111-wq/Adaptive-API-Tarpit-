@@ -422,6 +422,19 @@ func TestPathRulesSeeThroughSpellings(t *testing.T) {
 	}
 }
 
+// A prefix written with a doubled slash still matches, since request
+// paths are compared once cleaned.
+func TestPathPrefixIsCleanedToo(t *testing.T) {
+	e := mustEngine(t, `{"rules": [
+		{"id": "v1", "match": {"path_prefix": "/api//v1/"}, "action": "block"}
+	]}`)
+	r := browserRequest()
+	r.Path = "/api/v1/items"
+	if got := e.Evaluate(r).RuleID; got != "v1" {
+		t.Fatalf("matched %q, want v1", got)
+	}
+}
+
 func TestCleanPathLeavesPlainPathsAlone(t *testing.T) {
 	for _, p := range []string{"/", "/api/items", "/api/items/", "/a.b/c.d", "/.well-known/x"} {
 		if got := cleanPath(p); got != p {

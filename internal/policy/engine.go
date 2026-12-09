@@ -137,6 +137,8 @@ func Compile(p *Policy) (*Engine, error) {
 		e.session = sc
 	}
 	for _, r := range p.Rules {
+		// The prefix is cleaned like request paths, or one such as
+		// /api//v1 could never match.
 		cr := compiledRule{
 			id:          r.ID,
 			monitor:     r.Monitor,
@@ -144,7 +146,7 @@ func Compile(p *Policy) (*Engine, error) {
 			rateLimit:   r.RateLimit,
 			ipRateLimit: r.IPRateLimit,
 			tarpit:      copyTarpit(r.Tarpit),
-			pathPrefix:  r.Match.PathPrefix,
+			pathPrefix:  cleanPath(r.Match.PathPrefix),
 			minRPM:      float64(r.Match.MinRequestsPerMinute),
 			minIPRPM:    float64(r.Match.MinIPRequestsPerMinute),
 			minRisk:     r.Match.MinRiskScore,

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Detection
+
+- A rule's path_prefix is cleaned the same way as request paths, so a
+  prefix written as /api//v1/ matches /api/v1/ requests. Since 0.4.0 it
+  could match nothing.
+
 Operations
 
 - Changing the traffic retention, TARPIT_RETENTION_DAYS or
