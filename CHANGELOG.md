@@ -14,6 +14,11 @@ Operations
 - CI runs the state store tests against a real three node Redis
   Cluster, the shape ElastiCache runs in, so a key that leaves its
   client's hash slot fails the build.
+- The control plane starts and stays ready while ClickHouse or Redis is
+  down. Policies, accounts and the dashboard keep working, traffic
+  views answer 503 until ClickHouse is back, and only a Postgres outage
+  fails readiness. tarpit_dependency_up and the TarpitDependencyDown
+  alert report each dependency.
 - docs/production.md gives the order to go live in, from observing to
   acting one rule at a time.
 

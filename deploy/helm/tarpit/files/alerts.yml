@@ -88,3 +88,10 @@ groups:
         annotations:
           summary: The proxy's TLS certificate expires in under two weeks
           description: Renewal has not happened. Proxies pick up a renewed certificate within a minute, so check the issuer, such as cert-manager, and the Secret the chart mounts.
+      - alert: TarpitDependencyDown
+        expr: min by (dependency) (tarpit_dependency_up) == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "A tarpit service cannot reach {{ $labels.dependency }}"
+          description: The control plane keeps serving policies and the dashboard without ClickHouse or Redis, but traffic views, canary lookups or scoring stop until it is back. Check the dependency's health and the network path from the cluster.

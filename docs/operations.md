@@ -176,6 +176,14 @@ certificate within a minute of the files changing, and keep serving the
 old one if the new files do not load, so check the issuer's status and
 the Secret named by proxy.tls.secretName.
 
+TarpitDependencyDown means a control plane or scorer replica has not
+reached one of its dependencies for five minutes; the dependency label
+names it. The control plane stays up without ClickHouse or Redis, so
+this is the alert that says its traffic views or canary lookups are
+off. For the scorer, ClickHouse or Redis being down also stops scoring,
+which TarpitScorerStalled reports too. Check the dependency itself
+first, then the network policy and security groups between them.
+
 ## Routine jobs
 
 Upgrading is a rolling update. Proxies never drop below their full count

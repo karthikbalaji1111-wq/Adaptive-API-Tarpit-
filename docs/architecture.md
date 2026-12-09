@@ -140,8 +140,13 @@ dropped when it fills, which the events dropped metric reports. Requests
 are never slowed.
 
 If ClickHouse is down, the scorer skips rounds and the existing scores
-keep working until they expire. The dashboard's traffic views return an
-error; everything else in the control plane keeps working.
+keep working until they expire. The control plane starts and stays
+ready without it: policies, accounts and the dashboard keep working,
+and the traffic views answer 503 until ClickHouse is back, then recover
+on their own. Redis is optional for the control plane in the same way,
+since it only serves canary lookups there. Readiness only fails when
+Postgres is down, and tarpit_dependency_up shows the state of each
+dependency, optional or not.
 
 If Postgres or the control plane is down, proxies keep the last bundle
 and keep serving. Nobody can change configuration until it returns.
