@@ -102,6 +102,7 @@ type compiledRule struct {
 	prefixes       []netip.Prefix
 	missingHeaders []string
 	contradictions fingerprint.Flags
+	minContradicts int
 	minRPM         float64
 	minIPRPM       float64
 	minRisk        float64
@@ -176,6 +177,7 @@ func Compile(p *Policy) (*Engine, error) {
 				cr.followsCanary = true
 			}
 		}
+		cr.minContradicts = r.Match.MinContradictions
 		if r.Match.FollowsCanary {
 			cr.contradictions |= fingerprint.FlagFollowsCanary
 			cr.followsCanary = true
@@ -325,6 +327,9 @@ func (r *compiledRule) matches(req *Request) bool {
 		return false
 	}
 	if r.contradictions != 0 && req.Contradictions&r.contradictions == 0 {
+		return false
+	}
+	if req.Contradictions.Count() < r.minContradicts {
 		return false
 	}
 	for _, h := range r.missingHeaders {

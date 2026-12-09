@@ -210,6 +210,14 @@ type Match struct {
 	// the first request, so they catch a client before it has a score.
 	Contradictions []string `json:"contradictions,omitempty"`
 
+	// MinContradictions matches requests that contradict their claimed
+	// browser in at least this many ways. With contradictions it asks for
+	// one of those and enough in all. A company proxy that redoes TLS
+	// gives a person's request one contradiction, a wrong handshake, while
+	// a script posing as a browser nearly always gets some headers wrong
+	// as well.
+	MinContradictions int `json:"min_contradictions,omitempty"`
+
 	// MinRequestsPerMinute matches clients that are already sending at
 	// least this many requests per minute.
 	MinRequestsPerMinute int `json:"min_requests_per_minute,omitempty"`
@@ -376,6 +384,9 @@ func (r *Rule) validate() []error {
 		if _, ok := contradictionBits(c); !ok {
 			errs = append(errs, fmt.Errorf("unknown contradiction %q", c))
 		}
+	}
+	if n := fingerprint.BrowserFlags.Count(); m.MinContradictions < 0 || m.MinContradictions > n {
+		errs = append(errs, fmt.Errorf("min_contradictions must be from 0 to %d", n))
 	}
 	if m.MinRequestsPerMinute < 0 {
 		errs = append(errs, errors.New("min_requests_per_minute must not be negative"))
