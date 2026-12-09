@@ -280,6 +280,65 @@ func TestSwarmCannotMakePeopleLookOdd(t *testing.T) {
 	}
 }
 
+// A crawl split across many addresses in random order leaves no run of
+// ids to follow, but each address opens items nobody else opens, while
+// people crowd onto the same best sellers.
+func TestScatteredCrawlStandsOutByLoneItems(t *testing.T) {
+	r := rand.New(rand.NewPCG(9, 5))
+	scattered := func(lone float64) []Client {
+		var clients []Client
+		for i := range 200 {
+			clients = append(clients, Client{
+				TenantID: "acme", ID: fmt.Sprintf("scatter%d", i),
+				Requests:        uint64(3 + r.IntN(4)),
+				RatePerMinute:   0.3 + r.Float64()*0.5,
+				DistinctPaths:   1,
+				GapCV:           0.3 + r.Float64()*1.5,
+				SequentialRatio: 0,
+				HeaderShare:     0.4,
+				TLSShare:        0.6,
+				LoneRatio:       lone,
+			})
+		}
+		for i := range 40 {
+			c := human(r, fmt.Sprintf("h%d", i))
+			c.LoneRatio = 0.25 + r.Float64()*0.2
+			clients = append(clients, c)
+		}
+		// Someone who only looks at items nobody else wants.
+		niche := human(r, "niche")
+		niche.LoneRatio = 1
+		return append(clients, niche)
+	}
+
+	lowest := func(results []Result) (float64, Result) {
+		low := 100.0
+		var niche Result
+		for _, res := range results {
+			if strings.HasPrefix(res.ClientID, "scatter") {
+				low = math.Min(low, res.Score)
+			}
+			if res.ClientID == "niche" {
+				niche = res
+			}
+		}
+		return low, niche
+	}
+
+	with, niche := lowest(NewScorer(nil).Score(scattered(0.95)))
+	if with < 90 {
+		t.Fatalf("lowest scattered address scored %.1f, want 90 or more", with)
+	}
+	if niche.Score >= 50 {
+		t.Fatalf("a person with niche taste scored %.1f (reasons %v)", niche.Score, niche.Reasons)
+	}
+	without, _ := lowest(NewScorer(nil).Score(scattered(0.35)))
+	t.Logf("lowest scattered address: %.1f with lone items, %.1f without; niche person %.1f", with, without, niche.Score)
+	if without >= 70 {
+		t.Fatalf("without lone items the scattered addresses still scored %.1f; the test no longer shows the feature", without)
+	}
+}
+
 func TestOldModelsGainNewWeights(t *testing.T) {
 	var m Model
 	if err := m.UnmarshalBinary([]byte(`{"weights":[2,2,2,2,2,2,2,2],"bias":-5,"trained":7}`)); err != nil {
