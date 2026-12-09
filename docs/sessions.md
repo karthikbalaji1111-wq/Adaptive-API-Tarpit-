@@ -62,6 +62,34 @@ in native code in a few milliseconds. What it buys is that the crawler
 must be written for this site, must run the puzzle for every identity it
 wants, and can no longer hide its addresses from each other for free.
 
+## No grace for the API
+
+drops_session leaves every client its first few seconds, because a page
+may call the API before the session script has finished. A crawler that
+rotates addresses lives in those seconds: it uses each address briefly
+and moves on, so with the grace period it still gets real data from
+every new address.
+
+A page can wait for its session instead. The script sets
+window.tarpitSession to a promise that settles once the cookie is set,
+the client already has one, or the attempt failed, so the first API call
+can be made after it:
+
+    await window.tarpitSession;
+
+Once every page does that, the grace period is no longer needed on the
+API, and a rule can match no_session: any request without a valid
+session cookie, the first one included. deploy/policies/web-app-strict.json
+is the web-app policy plus one rule that feeds fake data to API calls
+without a session. In the simulator it took the rotating impersonator
+from about a third of its records being fake to all of them, and the
+botnet from about half to all, while people, who wait for their session,
+were untouched.
+
+Turn it on only after every page that calls the API waits for the
+promise, and check it first with observe or monitor. A page that does
+not wait would have its first calls answered with fake data.
+
 ### How the challenge works
 
 The proxy answers three paths itself, under /.well-known/tarpit/, and

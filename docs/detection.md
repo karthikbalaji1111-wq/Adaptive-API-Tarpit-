@@ -166,6 +166,20 @@ scrapers and stealth crawlers, both seven letters, were given the same
 addresses, and a stealth crawler counted as flagged whenever the scraper
 on its address was. Each kind now gets its own block of addresses.
 
+With web-app-strict.json, where pages wait for their session before the
+first API call and the API needs one from the first request, a forty
+second local run of ten people, the botnet, a headless crawler and the
+impersonator, on one proxy without the scorer, gave:
+
+    kind          requests   fake records
+    people             151             0%
+    botnet              65           100%
+    headless            51           100%
+    impersonator        44           100%
+
+The same run on web-app.json gave the botnet 58% and the impersonator
+32%, all of it from each address's first seconds.
+
 ## Sessions across addresses
 
 A rotating crawler looks like a new client on every address, but a real
@@ -299,7 +313,10 @@ each, it leaves too little behind on any one address while it is
 there. The scorer does rate most of those addresses as bots, but usually
 after they have moved on, so on the default policy the impersonator
 still gets real data almost all of the time. The session check with
-proof of work catches it a few seconds into each address. A crawler
+proof of work catches it a few seconds into each address, and on a site
+whose pages wait for their session before calling the API, the
+no_session rule in web-app-strict.json catches it from its first
+request on each address. CI runs the simulation on both policies. A crawler
 that runs a JavaScript engine, or solves the puzzle in its own code,
 and keeps a jar per address, still passes, paying a few milliseconds of
 work per address. Catching that one needs looking across addresses at

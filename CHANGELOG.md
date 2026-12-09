@@ -4,6 +4,13 @@
 
 Detection
 
+- A rule can match no_session: no valid session cookie, from the first
+  request, without the grace period drops_session gives. session.js
+  sets window.tarpitSession, a promise pages can wait on before their
+  first API call. deploy/policies/web-app-strict.json uses it on /api/,
+  which took the rotating impersonator and botnet in the simulator to
+  fake data on every record, and CI now simulates both web-app
+  policies.
 - A policy can observe instead of act. With observe set, every request
   is forwarded and the rule that would have changed it is recorded, so
   a new deployment can watch real traffic for a few days before it

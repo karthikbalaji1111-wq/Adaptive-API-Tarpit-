@@ -68,6 +68,10 @@ empty match matches everything.
   high, from 0 to 100.
 - drops_session: the client has been around longer than the session
   grace period and has no session cookie. Needs the session block.
+- no_session: the request has no valid session cookie, from the first
+  request on, with no grace period. Only for paths a page calls after
+  waiting for window.tarpitSession; sessions.md explains. Needs the
+  session block.
 - follows_canary: the request path holds the id of a canary record,
   which exists only in fake data the proxy served, or the client asked
   for one in the last hour. Only a client working through deceived data
