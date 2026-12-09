@@ -22,6 +22,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -147,7 +148,8 @@ func Run(ctx context.Context, cfg Config, truth Truth) *Report {
 			wg.Go(func() { fn(ctx, a) })
 		}
 	}
-	start(Human, cfg.Counts[Human], func(ctx context.Context, a *agent) { a.browse(ctx, ids) })
+	popular := byPopularity(ids, cfg.Seed)
+	start(Human, cfg.Counts[Human], func(ctx context.Context, a *agent) { a.browse(ctx, popular) })
 	start(Scraper, cfg.Counts[Scraper], func(ctx context.Context, a *agent) { a.crawl(ctx, ids, 50*time.Millisecond) })
 	start(Stealth, cfg.Counts[Stealth], func(ctx context.Context, a *agent) { a.crawl(ctx, ids, 250*time.Millisecond) })
 	if n := cfg.Counts[Botnet]; n > 0 {
@@ -161,6 +163,27 @@ func Run(ctx context.Context, cfg Config, truth Truth) *Report {
 	wg.Wait()
 	rep.finish()
 	return rep
+}
+
+// byPopularity ranks the catalog from most to least popular. Every person
+// shares the ranking, as shoppers share a taste for best sellers.
+func byPopularity(ids []int64, seed uint64) []int64 {
+	out := slices.Clone(ids)
+	rng := rand.New(rand.NewPCG(seed, 0x706f70)) //nolint:gosec // simulated behaviour, not security
+	rng.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	return out
+}
+
+// newPopularPicker picks catalog ranks the way shoppers do, with a Zipf
+// law: the best seller is opened about twice as often as the second, and
+// most items are rarely opened at all. Real shops look like this, and a
+// crawl that opens every item evenly stands out against it.
+func newPopularPicker(rng *rand.Rand, n int) func() int {
+	if n < 2 {
+		return func() int { return 0 }
+	}
+	z := rand.NewZipf(rng, 1.01, 1, uint64(n-1)) //nolint:gosec // n is a catalog size
+	return func() int { return int(z.Uint64()) } //nolint:gosec // below n
 }
 
 func (t Truth) ids() []int64 {
@@ -354,8 +377,9 @@ func kindIndex(kind Kind) uint32 {
 
 // browse acts like a person: short sessions on a few pages, with a
 // Referer and pauses to read.
-func (a *agent) browse(ctx context.Context, ids []int64) {
+func (a *agent) browse(ctx context.Context, ranked []int64) {
 	a.earnSession(ctx)
+	pick := newPopularPicker(a.rng, len(ranked))
 	referer := ""
 	for ctx.Err() == nil {
 		var path string
@@ -365,7 +389,7 @@ func (a *agent) browse(ctx context.Context, ids []int64) {
 		case r < 0.3:
 			path = "/api/search?q=" + []string{"laptop", "phone", "audio", "camera"}[a.rng.IntN(4)]
 		default:
-			path = fmt.Sprintf("/api/products/%d", ids[a.rng.IntN(len(ids))])
+			path = fmt.Sprintf("/api/products/%d", ranked[pick()])
 		}
 		a.get(ctx, path, referer)
 		referer = "https://shop.example" + path
