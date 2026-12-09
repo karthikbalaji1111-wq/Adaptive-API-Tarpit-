@@ -185,7 +185,9 @@ about 30 do. It then restarts every proxy, one at a time, while a
 client sends about twenty requests a second, and requires that none of
 them fail. New proxies only take traffic once they are ready, and old
 ones keep serving for proxy.drainSeconds after they are told to stop,
-while the Service stops sending them traffic.
+while the Service stops sending them traffic. In the run for commit
+2942fbd, exactly 30 of the 90 searches got through, and all 1,768
+requests sent during the rollout were answered with 200.
 
 These runs share one machine, so they prove behaviour, not capacity.
 Throughput grows with each proxy until Redis is the limit; at one
