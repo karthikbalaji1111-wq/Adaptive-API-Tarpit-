@@ -133,11 +133,16 @@ under the score that the trained model cannot lower, because the model
 learns from bots the rules caught, and those mostly do not pretend to be
 browsers at all.
 
-The sample policy deceives clients whose handshake or client hints
-belong to something else, or that are headless, since a real browser
-cannot do any of that. Clients that only leave out headers are slowed
-down instead, and keep getting real data, in case a person's corporate
-proxy stripped them.
+The sample policy deceives clients whose client hints belong to
+something else, or that are headless, since a real browser cannot do
+either. A TLS handshake or HTTP/2 order that is not the claimed
+browser's is deceived only when something else is wrong as well. A
+company proxy or antivirus that inspects HTTPS makes its own handshake,
+so a real person behind one has a wrong handshake and nothing else,
+while a script posing as a browser nearly always gets a header wrong
+too. A wrong handshake on its own is left to the scorer. Clients that
+only leave out headers are slowed down instead, and keep getting real
+data, in case a person's corporate proxy stripped them.
 
 The TLS fingerprint is now the standard JA4 rather than a home grown
 hash, so the values in the dashboard can be compared with what CDNs,
