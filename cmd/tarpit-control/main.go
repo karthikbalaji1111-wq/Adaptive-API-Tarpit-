@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -364,11 +365,10 @@ func maintain(ctx context.Context, log *slog.Logger, api *controlplane.API, db *
 // connect opens the pool and waits for Postgres, which may still be
 // starting when this service comes up.
 func connect(ctx context.Context, dbURL string) (*pgxpool.Pool, error) {
-	cfg, err := pgxpool.ParseConfig(dbURL)
+	cfg, err := poolConfig(dbURL)
 	if err != nil {
-		return nil, fmt.Errorf("TARPIT_DATABASE_URL: %w", err)
+		return nil, err
 	}
-	cfg.MaxConns = 20
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -386,6 +386,31 @@ func connect(ctx context.Context, dbURL string) (*pgxpool.Pool, error) {
 			pool.Close()
 			return nil, fmt.Errorf("postgres not reachable: %w", err)
 		}
-		time.Sleep(time.Second)
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
 	}
+}
+
+// poolConfig reads the database URL and fills in defaults the URL does
+// not set itself: 20 connections, a name that shows up in
+// pg_stat_activity, and a limit on how long a session may sit idle inside
+// a transaction, so a stuck request cannot hold row locks for long.
+func poolConfig(dbURL string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(dbURL)
+	if err != nil {
+		return nil, fmt.Errorf("TARPIT_DATABASE_URL: %w", err)
+	}
+	if !strings.Contains(dbURL, "pool_max_conns") {
+		cfg.MaxConns = 20
+	}
+	params := cfg.ConnConfig.RuntimeParams
+	if params["application_name"] == "" {
+		params["application_name"] = "tarpit-control"
+	}
+	if params["idle_in_transaction_session_timeout"] == "" {
+		params["idle_in_transaction_session_timeout"] = "60s"
+	}
+	return cfg, nil
 }
