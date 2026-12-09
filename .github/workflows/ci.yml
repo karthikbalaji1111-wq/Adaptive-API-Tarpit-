@@ -43,6 +43,7 @@ jobs:
           --health-retries 30
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -78,6 +79,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -91,6 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -113,6 +116,7 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -127,6 +131,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - name: Check Prometheus config and alert rules
         run: >-
           docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro"
@@ -179,6 +184,7 @@ jobs:
         service: [tarpit-proxy, tarpit-control, tarpit-scorer, demo-api]
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - name: Build image
         run: docker build --build-arg SERVICE=${{ matrix.service }} -t ${{ matrix.service }}:ci .
 
@@ -187,6 +193,7 @@ jobs:
     needs: [test]
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - name: Run the full stack end to end
         run: ./scripts/e2e.sh
 
@@ -206,6 +213,7 @@ jobs:
     name: simulate (${{ matrix.policy }})
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -235,6 +243,7 @@ jobs:
     needs: [test]
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -246,6 +255,7 @@ jobs:
     needs: [test]
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: azure/setup-helm@v5
         with:
           version: v3.22.1
