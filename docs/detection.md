@@ -123,7 +123,9 @@ checked against the browser it claims to be:
 The proxy runs these checks on every request in under half a
 microsecond, and old
 browser versions and anything that does not claim to be a browser are
-left alone. The result travels with the request event as client_flags, a
+left alone. So are a CORS preflight's headers: the browser sends that
+OPTIONS request itself, with no Accept-Language and no client hints, so
+only its user agent and handshake are checked. The result travels with the request event as client_flags, a
 policy can match on it with contradictions, and the scorer uses the share
 of a client's requests that were marked as its tenth feature. That
 feature is measured against zero rather than against the crowd, since a
