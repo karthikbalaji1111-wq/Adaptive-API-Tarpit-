@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +24,16 @@ import (
 // TARPIT_TEST_POSTGRES_DSN, so tests can run in parallel and never see
 // each other's rows.
 func testDB(t *testing.T) *DB {
+	t.Helper()
+	db := emptyDB(t)
+	if err := db.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+// emptyDB is testDB without the tables.
+func emptyDB(t *testing.T) *DB {
 	t.Helper()
 	dsn := os.Getenv("TARPIT_TEST_POSTGRES_DSN")
 	if dsn == "" {
@@ -53,11 +65,7 @@ func testDB(t *testing.T) *DB {
 		_, _ = admin.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 		_ = admin.Close(ctx)
 	})
-	db := NewDB(pool)
-	if err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return db
+	return NewDB(pool)
 }
 
 func mustCreateTenant(t *testing.T, db *DB, id string, hosts ...string) TenantInfo {
@@ -73,6 +81,32 @@ func TestMigrateIsRepeatable(t *testing.T) {
 	db := testDB(t)
 	if err := db.Migrate(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Every replica migrates as it starts, and a rollout starts several at
+// once. The lock lets one do the work while the rest wait for it.
+func TestReplicasMigrateTogether(t *testing.T) {
+	db := emptyDB(t)
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Go(func() { errs <- db.Migrate(context.Background()) })
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var applied int
+	if err := db.pool.QueryRow(context.Background(), `SELECT count(*) FROM schema_migrations`).Scan(&applied); err != nil {
+		t.Fatal(err)
+	}
+	names, _ := fs.Glob(migrationFiles, "migrations/*.sql")
+	if applied != len(names) {
+		t.Fatalf("%d migrations recorded, want %d", applied, len(names))
 	}
 }
 
