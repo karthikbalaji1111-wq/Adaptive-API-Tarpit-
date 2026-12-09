@@ -2,6 +2,7 @@ package scoring
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -105,6 +106,35 @@ func TestOnlyOneReplicaLeads(t *testing.T) {
 	_ = b.Round(context.Background())
 	if len(srcB.saved) == 0 {
 		t.Fatal("b should lead after a's lock expired")
+	}
+}
+
+// blockingSource never answers until the round gives up, as a ClickHouse
+// query stuck on a slow node would.
+type blockingSource struct{ fakeSource }
+
+func (*blockingSource) RecentClients(ctx context.Context, _ time.Duration, _, _ int) ([]Client, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestSlowRoundGivesUpBeforeTheLockRunsOut(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer client.Close()
+	svc := newService(t, client, &blockingSource{}, "a")
+
+	start := time.Now()
+	err := svc.Round(context.Background())
+	took := time.Since(start)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want a deadline", err)
+	}
+	if took >= lockIntervals*time.Second {
+		t.Fatalf("round took %v, as long as the lock lasts", took)
+	}
+	if roundLimit >= lockIntervals {
+		t.Fatal("a round may outlast the leader lock")
 	}
 }
 
