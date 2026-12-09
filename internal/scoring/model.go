@@ -21,8 +21,6 @@ type Baseline struct {
 // minSpread stops a feature where nearly everyone has the same value from
 // turning tiny differences into huge scores. Rate is compared on a log
 // scale (see logScale), so its spread of 1 means about 2.7 times faster.
-// Ratios that depend on taste, such as how often a person sends a Referer
-// or opens an item nobody else wants, vary by at least a tenth.
 var minSpread = Vector{
 	FeatRate:         1,
 	FeatPathBreadth:  0.05,
@@ -34,7 +32,6 @@ var minSpread = Vector{
 	FeatTLSMismatch:  0.05,
 	FeatHandoff:      0.05,
 	FeatInconsistent: 0.05,
-	FeatLoneItems:    0.1,
 }
 
 // logScale puts request rate on a log scale before it is compared.
@@ -123,7 +120,6 @@ var anomalyWeights = Vector{
 	FeatTLSMismatch:  1.0,
 	FeatHandoff:      1.0,
 	FeatInconsistent: 0.8,
-	FeatLoneItems:    0.5,
 }
 
 // anomalyOffset sets how unusual a client must be before its score climbs.

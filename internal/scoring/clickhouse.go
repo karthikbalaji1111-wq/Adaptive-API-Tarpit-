@@ -246,19 +246,6 @@ tls AS (
 	FROM (SELECT tenant_id, ` + fmt.Sprintf(browserFamily, "user_agent") + ` AS family, tls_hash, client_id FROM recent WHERE tls_hash != '')
 	GROUP BY tenant_id, family, tls_hash
 ),
--- How many clients opened each item. An item is a path ending in an id.
-item_clients AS (
-	SELECT tenant_id, path, uniqExact(client_id) AS clients
-	FROM recent
-	WHERE match(path, '/\\d+/?$')
-	GROUP BY tenant_id, path
-),
-lone AS (
-	SELECT r.tenant_id AS tenant_id, r.client_id AS client_id, avg(i.clients = 1) AS lone_ratio
-	FROM recent AS r
-	INNER JOIN item_clients AS i ON i.tenant_id = r.tenant_id AND i.path = r.path
-	GROUP BY r.tenant_id, r.client_id
-),
 per_client AS (
 	SELECT
 		tenant_id,
@@ -299,7 +286,7 @@ per_client AS (
 )
 SELECT
 	p.tenant_id, p.client_id, p.requests, p.rpm, p.distinct_paths, p.error_ratio, p.referer_ratio,
-	p.gap_cv, p.sequential, p.flagged_ratio, l.lone_ratio,
+	p.gap_cv, p.sequential, p.flagged_ratio,
 	s.clients / t.clients AS header_share,
 	if(p.tls_hash = '', -1, tls.share) AS tls_share,
 	p.rule_hits, p.quiet,
@@ -308,7 +295,6 @@ FROM per_client AS p
 JOIN total AS t ON t.tenant_id = p.tenant_id
 LEFT JOIN shapes AS s ON s.tenant_id = p.tenant_id AND s.header_shape = p.shape
 LEFT JOIN tls ON tls.tenant_id = p.tenant_id AND tls.tls_hash = p.tls_hash AND tls.family = p.family
-LEFT JOIN lone AS l ON l.tenant_id = p.tenant_id AND l.client_id = p.client_id
 LIMIT {max_clients:UInt32}`
 
 // RecentClients returns every client with at least minRequests requests in
@@ -336,7 +322,7 @@ func (w *Warehouse) RecentClients(ctx context.Context, window time.Duration, min
 		)
 		if err := rows.Scan(
 			&c.TenantID, &c.ID, &c.Requests, &c.RatePerMinute, &c.DistinctPaths, &c.ErrorRatio, &c.RefererRatio,
-			&c.GapCV, &c.SequentialRatio, &c.FlaggedRatio, &c.LoneRatio, &c.HeaderShare, &c.TLSShare, &c.RuleHits, &c.QuietAllows,
+			&c.GapCV, &c.SequentialRatio, &c.FlaggedRatio, &c.HeaderShare, &c.TLSShare, &c.RuleHits, &c.QuietAllows,
 			&startIDs, &endIDs, &startTimes, &endTimes,
 		); err != nil {
 			return nil, fmt.Errorf("feature row: %w", err)
