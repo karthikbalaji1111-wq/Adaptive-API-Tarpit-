@@ -110,6 +110,15 @@ func TestFlagNames(t *testing.T) {
 	}
 }
 
+func TestCountLeavesOutCanaries(t *testing.T) {
+	if n := (FlagTLSMismatch | FlagNoLanguage | FlagFollowsCanary).Count(); n != 2 {
+		t.Fatalf("count = %d, want 2", n)
+	}
+	if n := BrowserFlags.Count(); n != len(flagNames)-1 {
+		t.Fatalf("browser flags = %d, want every flag but follows_canary", n)
+	}
+}
+
 func BenchmarkCheckConsistency(b *testing.B) {
 	h := chromeHeaders()
 	for b.Loop() {
