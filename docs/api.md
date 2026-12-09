@@ -51,7 +51,7 @@ status codes mean:
     412  the policy changed since the version given in If-Match
     413  the request body is over one megabyte
     422  the request is well formed but the values are not valid
-    429  too many failed sign ins; wait and try again
+    429  too many failed sign ins or analytics calls; wait and try again
     503  analytics are unavailable because ClickHouse cannot be reached
 
 ## Endpoints
