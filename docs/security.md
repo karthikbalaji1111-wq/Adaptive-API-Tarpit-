@@ -189,10 +189,20 @@ the proxy accepts is the one spelling it would have written.
 ## Fuzzing
 
 The parsers that read untrusted input are fuzzed: policies sent to the
-API, session cookies, webhook signatures, request paths scanned for
-canary ids, and the browser and HTTP/2 headers. make fuzz runs each for
-30 seconds, and CI runs each for 20 seconds on every push, keeping any
-input that fails so it can be added as a regression case.
+API, session cookies, webhook signatures, request paths and queries
+scanned for canary ids, the path cleaning rules match on, and the
+browser and HTTP/2 headers. make fuzz runs each for 30 seconds, and CI
+runs each for 20 seconds on every push, keeping any input that fails so
+it can be added as a regression case.
+
+## Dependencies
+
+Every push runs govulncheck, which reports known vulnerabilities only
+in the Go code the services actually call, with the Go release the
+images are built with, and npm audit on what the dashboard ships.
+Dependabot proposes updates to Go modules, npm packages, workflow
+actions and base images every week, and to Terraform providers every
+month.
 
 ## Reporting a problem
 
