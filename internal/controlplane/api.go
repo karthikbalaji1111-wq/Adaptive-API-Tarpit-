@@ -390,6 +390,9 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		if tooLarge(w, err) {
+			return false
+		}
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return false
 	}
@@ -403,10 +406,22 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
-		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("body must be under %d bytes", maxBodyBytes))
+		if !tooLarge(w, err) {
+			writeError(w, http.StatusBadRequest, "could not read the request body")
+		}
 		return nil, false
 	}
 	return body, true
+}
+
+// tooLarge answers 413 when err came from the body size limit.
+func tooLarge(w http.ResponseWriter, err error) bool {
+	var big *http.MaxBytesError
+	if !errors.As(err, &big) {
+		return false
+	}
+	writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("body must be under %d bytes", maxBodyBytes))
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
