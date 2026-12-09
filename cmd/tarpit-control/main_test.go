@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
 )
 
 func TestPoolConfigDefaults(t *testing.T) {
@@ -69,5 +72,31 @@ func TestPostgresAcceptsTheSessionSettings(t *testing.T) {
 	// no TCP connection to probe.
 	if name != "tarpit-control" || idle != "1min" || (keepalive != "30" && keepalive != "0") {
 		t.Fatalf("settings = %q, %q, %q", name, idle, keepalive)
+	}
+}
+
+func TestLoadRefusesSettingsThatCannotWork(t *testing.T) {
+	base := map[string]string{
+		"TARPIT_DATABASE_URL": "postgres://db/tarpit",
+		"TARPIT_ADMIN_TOKEN":  "admin-token-0123456789abcdef0123456789",
+		"TARPIT_READ_TOKEN":   "read-token-0123456789abcdef0123456789",
+	}
+	if _, err := load(config.FromMap(base)); err != nil {
+		t.Fatalf("defaults refused: %v", err)
+	}
+	for key, value := range map[string]string{
+		"TARPIT_SESSION_TTL":          "0s",
+		"TARPIT_ALERTS_INTERVAL":      "-1s",
+		"TARPIT_AUDIT_RETENTION_DAYS": "3",
+		"TARPIT_DASHBOARD_URL":        "tarpit.example.com",
+	} {
+		env := map[string]string{key: value}
+		for k, v := range base {
+			env[k] = v
+		}
+		_, err := load(config.FromMap(env))
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s=%s: got %v", key, value, err)
+		}
 	}
 }

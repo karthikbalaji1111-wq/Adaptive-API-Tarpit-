@@ -125,6 +125,13 @@ func load(env *config.Env) (settings, error) {
 	if s.auditDays < 0 || (s.auditDays > 0 && s.auditDays < 7) {
 		env.Fail("TARPIT_AUDIT_RETENTION_DAYS must be 0, to keep every entry, or at least 7")
 	}
+	// A session shorter than this signs people out before they can use it.
+	if s.sessionTTL < time.Minute {
+		env.Fail("TARPIT_SESSION_TTL must be at least 1m")
+	}
+	if s.alertsInterval < 0 || s.alertsCooldown < 0 {
+		env.Fail("TARPIT_ALERTS_INTERVAL and TARPIT_ALERTS_COOLDOWN cannot be negative")
+	}
 	if (s.bootstrapEmail == "") != (s.bootstrapPassword == "") {
 		env.Fail("TARPIT_BOOTSTRAP_ADMIN_EMAIL and TARPIT_BOOTSTRAP_ADMIN_PASSWORD must be set together")
 	}

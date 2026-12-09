@@ -16,6 +16,9 @@ Operations
 - The proxy refuses a zero or negative TARPIT_UPSTREAM_TIMEOUT, which
   turned the limit off so a slow upstream could hold every request, and
   a zero or negative TARPIT_STATE_TIMEOUT, which was quietly replaced.
+- The control plane refuses a TARPIT_SESSION_TTL under a minute, which
+  signed people out as soon as they signed in, and negative alert
+  intervals.
 
 ## 0.4.0
 
