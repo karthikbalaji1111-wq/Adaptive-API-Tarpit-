@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -121,5 +122,48 @@ func TestReadinessWaitsForTheFirstConfiguration(t *testing.T) {
 	// With a policy file to fall back on, the proxy can serve at once.
 	if checks := readiness(&settings{failOpen: true, policyFile: "policy.json"}, store, syncer); len(checks) != 0 {
 		t.Fatalf("with a policy file, got %d checks", len(checks))
+	}
+}
+
+func TestInitialRoutes(t *testing.T) {
+	tests := []struct {
+		name    string
+		cfg     settings
+		tenants int
+	}{
+		{"nothing to serve yet", settings{}, 0},
+		{"pass everything to the upstream", settings{upstream: "http://api:8000"}, 1},
+		{"the shipped policy file", settings{upstream: "http://api:8000", policyFile: "../../deploy/policies/default.json"}, 1},
+	}
+	for _, tt := range tests {
+		rt, err := initialRoutes(&tt.cfg)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if got := rt.Tenants(); got != tt.tenants {
+			t.Errorf("%s: %d tenants, want %d", tt.name, got, tt.tenants)
+		}
+	}
+	if _, err := initialRoutes(&settings{policyFile: "missing.json"}); err == nil {
+		t.Fatal("a missing policy file should fail")
+	}
+}
+
+func TestNewStoresFallsBackToMemory(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store, canaries, closer, err := newStores(ctx, &settings{}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closer()
+	if _, ok := store.(*state.Memory); !ok {
+		t.Fatalf("store is %T, want the memory store", store)
+	}
+	if err := store.Ping(ctx); err != nil {
+		t.Fatalf("memory store ping: %v", err)
+	}
+	if canaries == nil {
+		t.Fatal("no canary registry")
 	}
 }
