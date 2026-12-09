@@ -78,6 +78,14 @@ on its path, address or header, above the rules that catch it.
 A limit set from guesses. Raise it to sit above the busiest real user
 you can find, with room to spare.
 
+A company proxy or antivirus that inspects HTTPS. People behind one
+send its TLS handshake instead of their browser's, so the client page
+shows tls_mismatch or h2_mismatch and nothing else, often for many
+people from one company's addresses. The sample policies leave a wrong
+handshake on its own to the scorer. If a rule of yours deceives on it,
+add min_contradictions set to 2, so it also needs something else to
+be wrong.
+
 Adjust the policy and publish it, still observing. The policy tester on
 the same page, or POST policy/test, checks a change against a request
 you describe before it goes live. Repeat until a few days pass with no
