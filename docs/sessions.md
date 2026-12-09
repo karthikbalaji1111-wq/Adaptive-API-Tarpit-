@@ -48,7 +48,9 @@ does this in the background:
 The script has no dependencies, needs no build step, and fires a
 tarpit:session event on the document when the cookie is set. At 16 bits
 it takes about 70 milliseconds in Node on one core, and a similar time in
-a browser. Each extra bit doubles that.
+a browser. Each extra bit doubles that. The script works in slices of
+about 8 milliseconds, so the page never stalls, and keeps going at full
+speed in a background tab, where browsers slow ordinary timers down.
 
 This does two things. A client that runs no script, which includes every
 HTTP library that copies a browser's TLS handshake, never earns a cookie
