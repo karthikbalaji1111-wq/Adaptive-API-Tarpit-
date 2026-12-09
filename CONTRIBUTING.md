@@ -24,7 +24,11 @@ Postgres or ClickHouse skip themselves unless TARPIT_TEST_POSTGRES_DSN
 or TARPIT_TEST_CLICKHOUSE_DSN point at a server they may create
 databases on; each test gets a database of its own.
 TARPIT_TEST_REDIS_CLUSTER, a comma separated list of node addresses,
-runs the state store tests against a real Redis Cluster as well. make test-all runs
+runs the state store tests against a real Redis Cluster as well.
+scripts/clickhouse-cluster.sh starts a two replica ClickHouse cluster;
+with TARPIT_TEST_CLICKHOUSE_CLUSTER set to tarpit and
+TARPIT_TEST_CLICKHOUSE_REPLICAS to 127.0.0.1:9501,127.0.0.1:9502 the
+replicated schema is tested on it. make test-all runs
 with Postgres. In web, npm test runs the dashboard tests and npm run
 typecheck the type checker.
 

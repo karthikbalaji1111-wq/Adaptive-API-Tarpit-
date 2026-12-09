@@ -1,0 +1,22 @@
+<!-- A two replica ClickHouse cluster on one host, for tests and local
+     runs. Node one also runs ClickHouse Keeper. Both nodes use host
+     networking, so every port is set apart. -->
+<clickhouse>
+  <listen_host replace="replace">127.0.0.1</listen_host>
+  <interserver_http_host>127.0.0.1</interserver_http_host>
+  <mysql_port remove="remove"/>
+  <postgresql_port remove="remove"/>
+  <remote_servers>
+    <tarpit>
+      <shard>
+        <internal_replication>true</internal_replication>
+        <replica><host>127.0.0.1</host><port>9501</port></replica>
+        <replica><host>127.0.0.1</host><port>9502</port></replica>
+      </shard>
+    </tarpit>
+  </remote_servers>
+  <zookeeper>
+    <node><host>127.0.0.1</host><port>9181</port></node>
+  </zookeeper>
+  <distributed_ddl><path>/clickhouse/task_queue/ddl</path></distributed_ddl>
+</clickhouse>

@@ -60,11 +60,16 @@ jobs:
           docker exec redis-7001 redis-cli --cluster create \
             127.0.0.1:7001 127.0.0.1:7002 127.0.0.1:7003 --cluster-replicas 0 --cluster-yes
           until docker exec redis-7001 redis-cli -p 7001 cluster info | grep -q 'cluster_state:ok'; do sleep 0.5; done
+      # Two replicas and Keeper, so the replicated schema is proven too.
+      - name: Start a ClickHouse cluster
+        run: scripts/clickhouse-cluster.sh
       - name: Test
         env:
           TARPIT_TEST_POSTGRES_DSN: postgres://tarpit:tarpit@localhost:5432/tarpit_test?sslmode=disable
           TARPIT_TEST_CLICKHOUSE_DSN: clickhouse://tarpit:tarpit@localhost:9000/tarpit_test
           TARPIT_TEST_REDIS_CLUSTER: 127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003
+          TARPIT_TEST_CLICKHOUSE_CLUSTER: tarpit
+          TARPIT_TEST_CLICKHOUSE_REPLICAS: 127.0.0.1:9501,127.0.0.1:9502
         run: go test -race -coverprofile=coverage.out ./...
       - name: Coverage
         run: go tool cover -func=coverage.out | tail -1

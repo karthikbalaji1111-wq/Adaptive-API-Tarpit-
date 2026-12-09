@@ -1,0 +1,9 @@
+<clickhouse>
+  <tcp_port>9502</tcp_port>
+  <http_port>8502</http_port>
+  <interserver_http_port>9602</interserver_http_port>
+  <macros>
+    <shard>1</shard>
+    <replica>r2</replica>
+  </macros>
+</clickhouse>
