@@ -36,16 +36,18 @@ func TestLoadSettings(t *testing.T) {
 
 func TestLoadSettingsReportsEveryProblem(t *testing.T) {
 	_, err := loadSettings(config.FromMap(map[string]string{
-		"TARPIT_UPSTREAM_URL":  "ftp://nope",
-		"TARPIT_TLS_CERT_FILE": "cert.pem",
-		"TARPIT_CONTROL_URL":   "http://control:8081",
-		"TARPIT_FAIL_OPEN":     "sometimes",
-		"TARPIT_READ_TIMEOUT":  "-1s",
+		"TARPIT_UPSTREAM_URL":     "ftp://nope",
+		"TARPIT_TLS_CERT_FILE":    "cert.pem",
+		"TARPIT_CONTROL_URL":      "http://control:8081",
+		"TARPIT_FAIL_OPEN":        "sometimes",
+		"TARPIT_READ_TIMEOUT":     "-1s",
+		"TARPIT_STATE_TIMEOUT":    "0s",
+		"TARPIT_UPSTREAM_TIMEOUT": "-5s",
 	}))
 	if err == nil {
 		t.Fatal("expected errors")
 	}
-	for _, want := range []string{"http or https", "set together", "TARPIT_CONTROL_TOKEN", "TARPIT_FAIL_OPEN", "TARPIT_READ_TIMEOUT"} {
+	for _, want := range []string{"http or https", "set together", "TARPIT_CONTROL_TOKEN", "TARPIT_FAIL_OPEN", "TARPIT_READ_TIMEOUT", "TARPIT_STATE_TIMEOUT", "TARPIT_UPSTREAM_TIMEOUT"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error is missing %q:\n%v", want, err)
 		}

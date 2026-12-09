@@ -13,6 +13,9 @@ Operations
   TARPIT_SCORE_INTERVAL), which made risk rules switch off and on
   between rounds, or when its window is shorter than a round. A
   retention below one day is refused too, rather than replaced with 30.
+- The proxy refuses a zero or negative TARPIT_UPSTREAM_TIMEOUT, which
+  turned the limit off so a slow upstream could hold every request, and
+  a zero or negative TARPIT_STATE_TIMEOUT, which was quietly replaced.
 
 ## 0.4.0
 

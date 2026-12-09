@@ -155,6 +155,14 @@ func loadSettings(env *config.Env) (*settings, error) {
 	if s.readTimeout < 0 {
 		env.Fail("TARPIT_READ_TIMEOUT cannot be negative; 0 turns it off")
 	}
+	// A zero upstream timeout means no limit, so a slow upstream could
+	// hold every request. A zero state timeout was quietly replaced.
+	if s.stateTimeout <= 0 {
+		env.Fail("TARPIT_STATE_TIMEOUT must be positive")
+	}
+	if s.upstreamTimeout <= 0 {
+		env.Fail("TARPIT_UPSTREAM_TIMEOUT must be positive")
+	}
 	if s.controlURL != "" && s.controlToken == "" {
 		env.Fail("TARPIT_CONTROL_TOKEN is required when TARPIT_CONTROL_URL is set")
 	}
