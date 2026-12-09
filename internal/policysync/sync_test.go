@@ -232,7 +232,7 @@ func TestNewClientRejectsBadURL(t *testing.T) {
 
 // The sample policies shipped in the repo must always be valid.
 func TestShippedPolicyIsValid(t *testing.T) {
-	for _, f := range []string{"default.json", "web-app.json"} {
+	for _, f := range []string{"default.json", "web-app.json", "web-app-strict.json"} {
 		if _, err := LoadFile("../../deploy/policies/"+f, "http://api:8000"); err != nil {
 			t.Fatalf("%s: %v", f, err)
 		}
@@ -266,5 +266,30 @@ func TestWebAppPolicyIsDefaultPlusSessions(t *testing.T) {
 	web.Session, web.Rules = nil, rest
 	if !reflect.DeepEqual(def, web) {
 		t.Fatal("web-app.json must be default.json plus the session block and the drops-session rule")
+	}
+}
+
+func TestStrictPolicyIsWebAppPlusOneRule(t *testing.T) {
+	read := func(name string) *policy.Policy {
+		raw, err := os.ReadFile("../../deploy/policies/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := policy.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	web, strict := read("web-app.json"), read("web-app-strict.json")
+	var rest []policy.Rule
+	for _, r := range strict.Rules {
+		if r.ID != "api-without-session" {
+			rest = append(rest, r)
+		}
+	}
+	strict.Rules = rest
+	if !reflect.DeepEqual(web, strict) {
+		t.Fatal("web-app-strict.json must be web-app.json plus the api-without-session rule")
 	}
 }
