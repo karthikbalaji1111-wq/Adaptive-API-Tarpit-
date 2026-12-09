@@ -334,6 +334,20 @@ export function Account() {
     await refresh();
   });
 
+  // Accounts without a password sign in through single sign-on, and only
+  // a superadmin can give them one.
+  if (me && !me.user.has_password) {
+    return (
+      <div className="stack">
+        <PageHead title="Account" sub={me.user.email} />
+        <div className="card muted" style={{ maxWidth: 420 }}>
+          You sign in with single sign-on, so this account has no password to change. If you need one, ask a
+          superadmin to set it.
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="stack">
       <PageHead title="Account" sub={me?.user.email} />
@@ -346,13 +360,11 @@ export function Account() {
           void change.run();
         }}
       >
-        <h2 style={{ margin: 0 }}>{me?.user.has_password ? "Change password" : "Set a password"}</h2>
-        {me?.user.has_password && (
-          <label className="field">
-            Current password
-            <input type="password" required autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
-          </label>
-        )}
+        <h2 style={{ margin: 0 }}>Change password</h2>
+        <label className="field">
+          Current password
+          <input type="password" required autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+        </label>
         <label className="field">
           New password, at least 12 characters
           <input type="password" required minLength={12} autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
