@@ -23,6 +23,12 @@ Operations
   ready until the control plane has answered once, so a pod started
   during a control plane outage no longer joins the load balancer with
   no hosts to serve.
+- ClickHouse can run as a replicated cluster. With
+  TARPIT_CLICKHOUSE_CLUSTER (scorer.clickhouseCluster in the chart,
+  clickhouse_cluster in Terraform) every table is created on each
+  replica with ReplicatedMergeTree, and a DSN listing several replicas
+  moves to the next one when a server stops answering. CI tests it on a
+  two replica cluster.
 - docs/production.md gives the order to go live in, from observing to
   acting one rule at a time.
 

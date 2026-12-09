@@ -43,6 +43,21 @@ Secret, such as one cert-manager issues, and set proxy.service.port to
 and tarpit_tls_cert_expiry_timestamp_seconds says when the one being
 served runs out.
 
+The in-cluster ClickHouse that Terraform runs without clickhouse_dsn is
+one server. Losing it loses nothing on the request path: the proxies
+keep deciding, the control plane keeps serving policies, and only the
+traffic views and scoring pause until it is back. For analytics that
+survive a server too, there are two ways. ClickHouse Cloud replicates
+on its own; give its DSN and nothing else. A self-managed cluster, such
+as one run by the Altinity operator, needs the cluster's name in
+scorer.clickhouseCluster (clickhouse_cluster in Terraform) and every
+replica listed in the DSN, separated by commas. The scorer then creates
+each table on every replica with ReplicatedMergeTree, and the services
+move to the next replica in the list when one stops answering. Each
+server needs ClickHouse Keeper and the shard and replica macros.
+scripts/clickhouse-cluster.sh starts a two replica cluster on one
+machine, which CI uses to test this.
+
 Upstreams on HTTPS are checked against the system roots. For one signed
 by a private CA, set TARPIT_UPSTREAM_CA_FILE, or proxy.upstreamTLS in
 the chart, to a PEM file holding that CA; public upstreams still verify
