@@ -955,3 +955,30 @@ func TestAuditLogPages(t *testing.T) {
 		admin.do("GET", "/v1/tenants/shop/audit?"+bad, nil, http.StatusBadRequest, nil)
 	}
 }
+
+func TestSuperadminsCannotLockThemselvesOut(t *testing.T) {
+	e := newEnv(t, nil)
+	root := e.login(rootEmail, rootPass)
+	var me struct {
+		User User `json:"user"`
+	}
+	root.do("GET", "/v1/auth/me", nil, http.StatusOK, &me)
+	path := "/v1/users/" + me.User.ID
+	root.do("PATCH", path, map[string]any{"disabled": true}, http.StatusConflict, nil)
+	root.do("PATCH", path, map[string]any{"superadmin": false}, http.StatusConflict, nil)
+	// Renaming yourself is fine.
+	var u User
+	root.do("PATCH", path, map[string]any{"name": "Root"}, http.StatusOK, &u)
+	if u.Name != "Root" || !u.Superadmin {
+		t.Fatalf("user = %+v", u)
+	}
+
+	// Only superadmins may change users at all.
+	admin := e.bearer(adminToken)
+	admin.do("POST", "/v1/tenants", shopInput(), http.StatusCreated, nil)
+	var out struct {
+		Secret string `json:"secret"`
+	}
+	admin.do("POST", "/v1/tenants/shop/keys", map[string]any{"name": "k", "role": "admin"}, http.StatusCreated, &out)
+	e.bearer(out.Secret).do("PATCH", path, map[string]any{"name": "Mallory"}, http.StatusForbidden, nil)
+}
