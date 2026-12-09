@@ -62,7 +62,9 @@ that following links keeps working and nothing reveals the rewrite.
 A deceived client must never see a real body. Its requests lose any
 Range or conditional headers, so the upstream always sends a whole answer
 that can be rewritten, and any success other than 200 or 204, such as 206
-Partial Content, is withheld.
+Partial Content, is withheld. A HEAD request gets the real status and
+type without the length, ETag or Last-Modified of the real body, just as
+the fake a GET would get has none of them.
 
 Each list gains one planted record whose id is a canary tied to that
 client. The registry of canaries lives in Redis. Looking one up through

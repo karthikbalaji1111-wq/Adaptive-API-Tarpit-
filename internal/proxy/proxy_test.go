@@ -609,6 +609,31 @@ func TestDeceiveNeverServesPartialContent(t *testing.T) {
 	}
 }
 
+// A HEAD request has no body to fake. It must still look like the GET a
+// deceived client gets, not fail, and must not give away the real
+// length or version of the record.
+func TestDeceiveAnswersHead(t *testing.T) {
+	px, _, _, metrics := newDeceptionHarness(t, catalogUpstream, nil)
+	req := httptest.NewRequest(http.MethodHead, "/fake/products", nil)
+	req.RemoteAddr = "198.51.100.4:999"
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	rec := httptest.NewRecorder()
+	px.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d", rec.Code)
+	}
+	h := rec.Header()
+	if h.Get("Content-Length") != "" || h.Get("ETag") != "" || h.Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("headers = %v", h)
+	}
+	if !strings.HasPrefix(h.Get("Content-Type"), "application/json") {
+		t.Fatalf("content type = %q", h.Get("Content-Type"))
+	}
+	if n := testutil.ToFloat64(metrics.deceived.WithLabelValues("head")); n != 1 {
+		t.Errorf("head = %v", n)
+	}
+}
+
 func TestDeceiveWithholdsOtherSuccessStatuses(t *testing.T) {
 	px, _, _, _ := newDeceptionHarness(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

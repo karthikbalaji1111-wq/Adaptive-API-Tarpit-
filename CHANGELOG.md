@@ -57,6 +57,9 @@ Detection
 
 Security
 
+- A deceived client's HEAD request gets an answer that matches its GET.
+  It used to get 502, a difference a crawler could use to tell it was
+  being deceived.
 - A rule's path_prefix is compared with the path's doubled slashes and
   dot segments removed. A client could walk around a rule on /api/ by
   asking for //api/ or /x/../api/, which many servers serve as /api/.

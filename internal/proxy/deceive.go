@@ -71,6 +71,17 @@ func (p *Proxy) deceive(resp *http.Response) error {
 		p.cfg.Metrics.deceived.WithLabelValues("dropped_unsupported").Inc()
 		return errDropped
 	}
+	// A HEAD answer has no body, only headers that describe the real one.
+	// Leave out those, so it matches the fake a GET would get.
+	if resp.Request.Method == http.MethodHead {
+		_ = resp.Body.Close()
+		resp.Body = http.NoBody
+		resp.ContentLength = -1
+		resp.Header.Del("Content-Length")
+		hideRealVersion(resp.Header)
+		p.cfg.Metrics.deceived.WithLabelValues("head").Inc()
+		return nil
+	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, p.cfg.MaxDeceiveBytes+1))
 	_ = resp.Body.Close()
@@ -92,12 +103,17 @@ func (p *Proxy) deceive(resp *http.Response) error {
 	resp.Body = io.NopCloser(bytes.NewReader(res.Body))
 	resp.ContentLength = int64(len(res.Body))
 	resp.Header.Set("Content-Length", strconv.Itoa(len(res.Body)))
-	// The fake must never be cached and served to anyone else.
-	resp.Header.Set("Cache-Control", "private, no-store")
-	resp.Header.Del("ETag")
-	resp.Header.Del("Last-Modified")
+	hideRealVersion(resp.Header)
 	p.cfg.Metrics.deceived.WithLabelValues("rewritten").Inc()
 	return nil
+}
+
+// hideRealVersion drops the headers that identify the real record and
+// keeps the fake out of shared caches, where someone else could get it.
+func hideRealVersion(h http.Header) {
+	h.Set("Cache-Control", "private, no-store")
+	h.Del("ETag")
+	h.Del("Last-Modified")
 }
 
 // recordCanaries saves who received each canary. A failure here is logged
