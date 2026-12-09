@@ -15,3 +15,6 @@ api_allowed_cidrs = ["203.0.113.0/24"]
 # proxy_tls_secret = "api-tls"
 # Optional: use ClickHouse Cloud instead of a server in the cluster.
 # clickhouse_dsn = "clickhouse://user:password@abc123.us-east-1.aws.clickhouse.cloud:9440/tarpit?secure=true"
+# Or a self-managed cluster: list every replica and name the cluster.
+# clickhouse_dsn     = "clickhouse://user:password@ch-0:9000,ch-1:9000/tarpit"
+# clickhouse_cluster = "tarpit"

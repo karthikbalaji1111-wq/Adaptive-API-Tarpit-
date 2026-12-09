@@ -213,6 +213,12 @@ scorer:
   scoreTTL: 15m
   minRequests: 3
   retentionDays: 30
+  # A ClickHouse cluster from the servers' remote_servers setting. When
+  # set, tables are created on every replica with ReplicatedMergeTree.
+  # List every replica in the clickhouse-dsn too, separated by commas, so
+  # the services move to another one when a server goes down. Leave empty
+  # for one server or for ClickHouse Cloud.
+  clickhouseCluster: ""
   extraEnv: []
   resources:
     requests: { cpu: 250m, memory: 256Mi }

@@ -90,6 +90,10 @@ resource "helm_release" "tarpit" {
       bootstrapAdminEmail = var.bootstrap_admin_email
     }
 
+    scorer = {
+      clickhouseCluster = var.clickhouse_cluster
+    }
+
     # The dashboard load balancer reaches the control plane from inside
     # the VPC.
     networkPolicy = {

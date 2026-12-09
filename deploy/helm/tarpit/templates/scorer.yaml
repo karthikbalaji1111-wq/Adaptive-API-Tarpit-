@@ -41,6 +41,10 @@ spec:
             - name: TARPIT_ADMIN_ADDR
               value: ":9093"
             {{- include "tarpit.secretEnv" (dict "ctx" $ "name" "TARPIT_CLICKHOUSE_DSN" "key" "clickhouse-dsn") | nindent 12 }}
+            {{- with $v.clickhouseCluster }}
+            - name: TARPIT_CLICKHOUSE_CLUSTER
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.kafka.brokers }}
             - name: TARPIT_KAFKA_BROKERS
               value: {{ join "," .Values.kafka.brokers | quote }}

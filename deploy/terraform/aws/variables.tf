@@ -97,6 +97,17 @@ variable "clickhouse_dsn" {
   sensitive   = true
 }
 
+variable "clickhouse_cluster" {
+  description = "Cluster name, from remote_servers, when clickhouse_dsn points at a self-managed ClickHouse cluster that lists every replica. Tables are then replicated. Leave empty for ClickHouse Cloud or a single server."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]*$", var.clickhouse_cluster))
+    error_message = "clickhouse_cluster may only hold letters, digits, dots, dashes and underscores."
+  }
+}
+
 variable "clickhouse_volume_gb" {
   description = "Disk for the in-cluster ClickHouse server."
   type        = number
