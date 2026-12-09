@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -121,11 +120,7 @@ func run() error {
 		{Name: "redis", Fn: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
 	}
 	telemetry.WatchDependencies(reg, checks...)
-	admin := &http.Server{
-		Addr:              adminAddr,
-		ReadHeaderTimeout: 5 * time.Second,
-		Handler:           telemetry.AdminHandler(reg, checks...),
-	}
+	admin := telemetry.AdminServer(adminAddr, telemetry.AdminHandler(reg, checks...))
 
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return telemetry.Serve(ctx, admin, 5*time.Second, admin.ListenAndServe) })

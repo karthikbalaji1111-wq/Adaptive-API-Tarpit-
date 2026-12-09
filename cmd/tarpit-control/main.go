@@ -282,11 +282,7 @@ func run() error {
 		BaseContext:    func(net.Listener) context.Context { return ctx },
 	}
 	telemetry.WatchDependencies(reg, checks...)
-	admin := &http.Server{
-		Addr:              cfg.adminAddr,
-		ReadHeaderTimeout: 5 * time.Second,
-		Handler:           telemetry.AdminHandler(reg, checks...),
-	}
+	admin := telemetry.AdminServer(cfg.adminAddr, telemetry.AdminHandler(reg, checks...))
 
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
