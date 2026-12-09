@@ -215,6 +215,8 @@ scorer:
   window: 10m
   scoreTTL: 15m
   minRequests: 3
+  # Days of raw traffic ClickHouse keeps. A change applies to stored data
+  # too, rewritten once in the background.
   retentionDays: 30
   # A ClickHouse cluster from the servers' remote_servers setting. When
   # set, tables are created on every replica with ReplicatedMergeTree.

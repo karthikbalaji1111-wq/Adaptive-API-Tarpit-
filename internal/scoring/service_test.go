@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -141,6 +142,38 @@ func TestSlowRoundGivesUpBeforeTheLockRunsOut(t *testing.T) {
 func TestNewServiceValidates(t *testing.T) {
 	if _, err := NewService(context.Background(), ServiceConfig{}); err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+// Changing the retention after install changes the table, rather than
+// being ignored because the table already exists.
+func TestMigrateFollowsRetention(t *testing.T) {
+	dsn := chtest.DSN(t, "retention")
+	ctx := context.Background()
+	w, err := OpenWarehouse(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	ttl := func() string {
+		t.Helper()
+		var engine string
+		if err := w.conn.QueryRow(ctx, `SELECT engine_full FROM system.tables WHERE database = currentDatabase() AND name = 'requests'`).Scan(&engine); err != nil {
+			t.Fatal(err)
+		}
+		m := retentionTTL.FindStringSubmatch(engine)
+		if m == nil {
+			t.Fatalf("no TTL in %q", engine)
+		}
+		return m[1]
+	}
+	for _, days := range []int{30, 7, 7, 90} {
+		if err := w.Migrate(ctx, SchemaConfig{RetentionDays: days}); err != nil {
+			t.Fatal(err)
+		}
+		if got := ttl(); got != strconv.Itoa(days) {
+			t.Fatalf("retention %d: table keeps %s days", days, got)
+		}
 	}
 }
 

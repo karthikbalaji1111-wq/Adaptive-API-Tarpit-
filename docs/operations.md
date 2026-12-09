@@ -276,7 +276,10 @@ version than the restored database holds. The first proxy to ask raises
 the database's version past its own, the control plane logs that it did,
 and every proxy then takes the restored configuration within seconds.
 ClickHouse holds traffic, which is useful but can be lost; back it up if
-you rely on it for investigations. Redis holds short lived counters and
+you rely on it for investigations. It keeps raw traffic for
+TARPIT_RETENTION_DAYS, scorer.retentionDays in the chart, 30 by default.
+The scorer applies a changed value when it starts, and ClickHouse then
+rewrites the stored data once in the background to match. Redis holds short lived counters and
 scores, which rebuild on their own, but also the canary records, kept
 for 180 days, which are what a canary lookup reads. Losing them means a
 leaked canary can no longer be traced, so keep Redis snapshots: the

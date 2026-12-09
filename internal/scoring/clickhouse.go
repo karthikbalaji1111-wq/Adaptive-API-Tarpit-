@@ -3,6 +3,8 @@ package scoring
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -148,6 +150,9 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 	if err := w.exec(ctx, stmts); err != nil {
 		return err
 	}
+	if err := w.keepRetention(ctx, on, cfg.RetentionDays); err != nil {
+		return err
+	}
 	if len(cfg.KafkaBrokers) == 0 {
 		return nil
 	}
@@ -205,6 +210,27 @@ func (w *Warehouse) exec(ctx context.Context, stmts []string) error {
 
 // queueIsStale reports whether the Kafka queue table exists but lacks a
 // column that requests has.
+// retentionTTL finds the days in the requests table's TTL as ClickHouse
+// reports it, such as "TTL toDateTime(ts) + toIntervalDay(30)".
+var retentionTTL = regexp.MustCompile(`TTL toDateTime\(ts\) \+ toIntervalDay\((\d+)\)`)
+
+// keepRetention brings the requests table's TTL in line with the retention
+// asked for. CREATE TABLE only sets it on a new install, so without this a
+// changed setting was silently ignored. ClickHouse applies the new TTL to
+// stored data in the background.
+func (w *Warehouse) keepRetention(ctx context.Context, on string, days int) error {
+	var engine string
+	err := w.conn.QueryRow(ctx, `SELECT engine_full FROM system.tables
+		WHERE database = currentDatabase() AND name = 'requests'`).Scan(&engine)
+	if err != nil {
+		return fmt.Errorf("clickhouse migrate: %w", err)
+	}
+	if m := retentionTTL.FindStringSubmatch(engine); m != nil && m[1] == strconv.Itoa(days) {
+		return nil
+	}
+	return w.exec(ctx, []string{fmt.Sprintf(`ALTER TABLE requests%s MODIFY TTL toDateTime(ts) + INTERVAL %d DAY`, on, days)})
+}
+
 func (w *Warehouse) queueIsStale(ctx context.Context) (bool, error) {
 	var missing uint64
 	err := w.conn.QueryRow(ctx, `SELECT count() FROM system.columns

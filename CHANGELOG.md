@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+Operations
+
+- Changing the traffic retention, TARPIT_RETENTION_DAYS or
+  scorer.retentionDays, now changes how long ClickHouse keeps traffic.
+  The limit was set only when the table was first made, so a later
+  change was silently ignored.
+
 ## 0.4.0
 
 Upgrading
