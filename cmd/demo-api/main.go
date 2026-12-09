@@ -25,11 +25,14 @@ type product struct {
 	Stock    int     `json:"stock"`
 }
 
-// catalog builds a fixed list of products so responses are stable.
-func catalog() []product {
+// defaultProducts is the catalog size when DEMO_PRODUCTS is not set.
+const defaultProducts = 200
+
+// catalog builds a fixed list of n products so responses are stable.
+func catalog(n int) []product {
 	categories := []string{"laptops", "phones", "audio", "cameras", "monitors"}
-	items := make([]product, 0, 200)
-	for i := 1; i <= 200; i++ {
+	items := make([]product, 0, n)
+	for i := 1; i <= n; i++ {
 		cat := categories[i%len(categories)]
 		items = append(items, product{
 			ID:       i,
@@ -42,8 +45,8 @@ func catalog() []product {
 	return items
 }
 
-func newHandler() http.Handler {
-	items := catalog()
+func newHandler(products int) http.Handler {
+	items := catalog(products)
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/products", func(w http.ResponseWriter, r *http.Request) {
@@ -97,11 +100,21 @@ func run() error {
 	if addr == "" {
 		addr = ":8000"
 	}
+	// A bigger catalog makes the simulator's traffic look more like a real
+	// shop, where a crawl touches items that people rarely open.
+	products := defaultProducts
+	if v := os.Getenv("DEMO_PRODUCTS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1_000_000 {
+			return fmt.Errorf("DEMO_PRODUCTS must be a number from 1 to 1000000, got %q", v)
+		}
+		products = n
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	srv := &http.Server{Addr: addr, Handler: newHandler(), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: newHandler(products), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -109,7 +122,7 @@ func run() error {
 		_ = srv.Shutdown(shutdown)
 	}()
 
-	log.Info("demo api listening", "addr", addr)
+	log.Info("demo api listening", "addr", addr, "products", products)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
