@@ -170,3 +170,16 @@ func TestServeLetsRequestsFinishOnShutdown(t *testing.T) {
 		t.Fatalf("Serve: %v", err)
 	}
 }
+
+func TestAdminServerBoundsReads(t *testing.T) {
+	srv := AdminServer(":0", http.NotFoundHandler())
+	if srv.ReadHeaderTimeout <= 0 || srv.ReadTimeout <= 0 || srv.IdleTimeout <= 0 {
+		t.Fatalf("unbounded reads: %+v", srv)
+	}
+	if srv.WriteTimeout != 0 {
+		t.Fatal("a write timeout would cut CPU profiles short")
+	}
+	if srv.MaxHeaderBytes == 0 || srv.MaxHeaderBytes > 64<<10 {
+		t.Fatalf("header limit = %d", srv.MaxHeaderBytes)
+	}
+}
