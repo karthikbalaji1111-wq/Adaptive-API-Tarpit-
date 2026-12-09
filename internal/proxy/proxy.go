@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
@@ -48,6 +50,22 @@ type forwardInfo struct {
 	clientID string
 	decision policy.Action
 	ruleID   string
+	body     *clientBody
+}
+
+// clientBody notes when reading the client's request body fails, so a
+// client that stalls or hangs up is not blamed on the upstream.
+type clientBody struct {
+	io.ReadCloser
+	failed atomic.Bool
+}
+
+func (b *clientBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		b.failed.Store(true)
+	}
+	return n, err
 }
 
 // Config holds everything the proxy needs.
@@ -312,12 +330,17 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}))
 	}
 
-	r = r.WithContext(context.WithValue(r.Context(), forwardKey{}, forwardInfo{
+	info := forwardInfo{
 		route:    route,
 		clientID: fp.ClientID,
 		decision: d.Action,
 		ruleID:   d.RuleID,
-	}))
+	}
+	if r.Body != nil && r.Body != http.NoBody {
+		info.body = &clientBody{ReadCloser: r.Body}
+		r.Body = info.body
+	}
+	r = r.WithContext(context.WithValue(r.Context(), forwardKey{}, info))
 	if d.Tarpit == nil {
 		p.forward.ServeHTTP(rec, r)
 		return
@@ -498,8 +521,11 @@ func (p *Proxy) finish(start time.Time, tenant, action, rule string) {
 }
 
 func (p *Proxy) upstreamError(w http.ResponseWriter, r *http.Request, err error) {
-	// A client hanging up is normal and not worth an error log.
-	if errors.Is(err, context.Canceled) {
+	// A client hanging up, or one cut off by the read timeout, is normal and
+	// not worth an error log. Still answer, or Go would send an empty 200.
+	info, _ := r.Context().Value(forwardKey{}).(forwardInfo)
+	if errors.Is(err, context.Canceled) || (info.body != nil && info.body.failed.Load()) {
+		writeJSONError(w, http.StatusRequestTimeout, http.StatusText(http.StatusRequestTimeout))
 		return
 	}
 	// A withheld response should look like an ordinary server hiccup.
