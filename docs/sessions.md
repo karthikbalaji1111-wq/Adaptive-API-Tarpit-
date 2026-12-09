@@ -25,6 +25,14 @@ The block takes cookie, the cookie's name; max_age_hours, how long a
 browser keeps it, 24 by default; and grace_seconds. deploy/policies has a
 web-app policy that turns all of this on.
 
+Earning a session with proof of work takes three round trips, for the
+script, the challenge and the answer, plus the solving itself. On a slow
+mobile network, with half a second per round trip, that comes to about
+two seconds, close to the default grace of three. A site with many
+visitors on slow networks should raise grace_seconds to five or ten, or
+better, have its pages wait for window.tarpitSession before calling the
+API, which takes the race away altogether.
+
 Leave it off for APIs that are called by programs rather than browsers,
 or from a different site without credentials. Those clients have no
 reason to send cookies back, and drops_session would match all of them.
