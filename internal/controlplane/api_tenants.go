@@ -433,6 +433,13 @@ func (a *API) auditLog(w http.ResponseWriter, r *http.Request, _ *principal, id 
 	writeJSON(w, http.StatusOK, es)
 }
 
+const (
+	// exportBatch is how many audit entries are written between extensions
+	// of the write deadline, and exportStall how long a batch may take.
+	exportBatch = 500
+	exportStall = time.Minute
+)
+
 // exportAudit streams a tenant's audit log as JSON Lines, oldest first,
 // for archiving before entries age out. ?since= limits it to entries at
 // or after an RFC 3339 time. The export is itself recorded first.
@@ -454,7 +461,20 @@ func (a *API) exportAudit(w http.ResponseWriter, r *http.Request, p *principal, 
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	enc := json.NewEncoder(w)
-	err := a.db.EachAudit(r.Context(), id, since, func(e AuditEntry) error { return enc.Encode(e) })
+	// A long log can take longer than the server's write timeout. Each
+	// batch of entries buys more time, so a download that keeps moving
+	// finishes, and one that stalls is still cut off.
+	rc := http.NewResponseController(w)
+	n := 0
+	err := a.db.EachAudit(r.Context(), id, since, func(e AuditEntry) error {
+		if n%exportBatch == 0 {
+			if err := rc.SetWriteDeadline(time.Now().Add(exportStall)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				return err
+			}
+		}
+		n++
+		return enc.Encode(e)
+	})
 	// Headers are gone by now, so a failure can only cut the stream short.
 	// A reader sees a last line that does not parse.
 	if err != nil && r.Context().Err() == nil {
