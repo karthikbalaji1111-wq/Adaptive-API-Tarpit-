@@ -131,6 +131,9 @@ proxy:
   failOpen: true
   stateTimeout: 50ms
   upstreamTimeout: 30s
+  # How long a client may take to send its whole request, body included.
+  # Raise it for slow, large uploads; 0s turns it off.
+  readTimeout: 60s
   # For upstreams on HTTPS signed by a private CA, name a Secret holding
   # it as ca.crt. With clientCertificate the proxy also presents tls.crt
   # and tls.key, for upstreams that require mutual TLS. A cert-manager

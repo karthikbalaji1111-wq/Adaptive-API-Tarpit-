@@ -98,6 +98,8 @@ spec:
               value: {{ $v.stateTimeout | quote }}
             - name: TARPIT_UPSTREAM_TIMEOUT
               value: {{ $v.upstreamTimeout | quote }}
+            - name: TARPIT_READ_TIMEOUT
+              value: {{ $v.readTimeout | quote }}
             {{- if $v.upstreamTLS.secretName }}
             - name: TARPIT_UPSTREAM_CA_FILE
               value: /etc/tarpit/upstream-tls/ca.crt
