@@ -40,7 +40,7 @@ paths:
       tags: [proxies]
       summary: Wait for a bundle newer than a version
       parameters:
-        - { name: after, in: query, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: after, in: query, required: true, schema: { type: integer, minimum: 0 }, description: "The version the caller runs. One above the control plane's own raises its version past it." }
         - { name: timeout, in: query, schema: { type: string, example: 30s }, description: "Up to 60s." }
       responses:
         "200": { description: "A newer bundle", content: { application/json: { schema: { $ref: "#/components/schemas/Bundle" } } } }

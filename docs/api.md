@@ -192,8 +192,12 @@ Bundle, for proxies and superadmins:
 
 watch answers as soon as a bundle newer than after exists, or with 204
 when the timeout passes first. The timeout can be up to 60s. Proxies get
-the copy each replica keeps in memory. Superadmins get it read fresh from
-Postgres, so a change shows up at once whichever replica took it.
+the copy each replica keeps in memory, encoded once and gzipped when they
+send Accept-Encoding: gzip, as Go's HTTP client does by default.
+Superadmins get it read fresh from Postgres, so a change shows up at
+once whichever replica took it. An after higher than the control plane's
+own version, as a proxy has after Postgres is restored from a backup,
+raises the version past it, so every proxy takes the current bundle.
 
 ## Testing a policy
 
