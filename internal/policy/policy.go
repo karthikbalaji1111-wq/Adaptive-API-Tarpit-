@@ -228,6 +228,12 @@ type Match struct {
 	// back. Needs the policy's session block.
 	DropsSession bool `json:"drops_session,omitempty"`
 
+	// NoSession matches every request without a valid session cookie,
+	// from the first one, with no grace period. Use it only on paths a
+	// page calls after the session script has finished, which pages can
+	// wait for with window.tarpitSession. Needs the policy's session block.
+	NoSession bool `json:"no_session,omitempty"`
+
 	// FollowsCanary matches requests whose path holds the id of a canary
 	// record, which only exists in fake data the proxy served. Only a
 	// client working through deceived data asks for one.
@@ -300,6 +306,9 @@ func (p *Policy) Validate() error {
 		}
 		if r.Match.DropsSession && p.Session == nil {
 			errs = append(errs, fmt.Errorf("%s: drops_session needs the policy's session block", where))
+		}
+		if r.Match.NoSession && p.Session == nil {
+			errs = append(errs, fmt.Errorf("%s: no_session needs the policy's session block", where))
 		}
 		if seen[r.ID] {
 			errs = append(errs, fmt.Errorf("%s: duplicate id", where))

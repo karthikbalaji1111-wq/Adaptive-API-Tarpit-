@@ -311,6 +311,29 @@ func TestDropsSession(t *testing.T) {
 	}
 }
 
+func TestNoSession(t *testing.T) {
+	e := mustEngine(t, `{"session": {}, "rules": [
+		{"id": "api-needs-session", "match": {"no_session": true, "path_prefix": "/api/"}, "action": "deceive"}
+	]}`)
+	tests := []struct {
+		name       string
+		path       string
+		hasSession bool
+		want       string
+	}{
+		{"first request without a cookie", "/api/products/1", false, "api-needs-session"},
+		{"with the cookie", "/api/products/1", true, ""},
+		{"a page outside the API", "/products/1", false, ""},
+	}
+	for _, tt := range tests {
+		r := browserRequest()
+		r.Path, r.HasSession = tt.path, tt.hasSession
+		if got := e.Evaluate(r).RuleID; got != tt.want {
+			t.Errorf("%s: matched %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestFollowsCanary(t *testing.T) {
 	e := mustEngine(t, `{"rules": [
 		{"id": "canary", "match": {"follows_canary": true}, "action": "block"}
@@ -346,6 +369,7 @@ func TestFollowsCanary(t *testing.T) {
 func TestSessionValidation(t *testing.T) {
 	for raw, want := range map[string]string{
 		`{"rules": [{"id": "x", "match": {"drops_session": true}, "action": "block"}]}`: "needs the policy's session block",
+		`{"rules": [{"id": "x", "match": {"no_session": true}, "action": "block"}]}`:    "no_session needs the policy's session block",
 		`{"session": {"cookie": "bad name"}, "rules": []}`:                              "session.cookie",
 		`{"session": {"max_age_hours": 100000}, "rules": []}`:                           "session.max_age_hours",
 		`{"session": {"grace_seconds": -1}, "rules": []}`:                               "session.grace_seconds",

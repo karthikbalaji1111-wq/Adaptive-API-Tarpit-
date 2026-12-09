@@ -106,6 +106,7 @@ type compiledRule struct {
 	minIPRPM       float64
 	minRisk        float64
 	dropsSession   bool
+	noSession      bool
 	followsCanary  bool // set when the rule names follows_canary itself
 	grace          time.Duration
 }
@@ -147,6 +148,7 @@ func Compile(p *Policy) (*Engine, error) {
 			minRisk:     r.Match.MinRiskScore,
 
 			dropsSession: r.Match.DropsSession,
+			noSession:    r.Match.NoSession,
 		}
 		if e.session != nil {
 			cr.grace = e.session.Grace
@@ -317,6 +319,9 @@ func (r *compiledRule) matches(req *Request) bool {
 		return false
 	}
 	if r.dropsSession && (req.HasSession || req.ClientAge < r.grace) {
+		return false
+	}
+	if r.noSession && req.HasSession {
 		return false
 	}
 	if r.contradictions != 0 && req.Contradictions&r.contradictions == 0 {
