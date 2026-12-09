@@ -89,7 +89,7 @@ func (b *Builder) Build(r *http.Request) Fingerprint {
 		}
 	}
 	fp.Secure = r.TLS != nil || fromTrusted && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-	fp.Flags = CheckConsistency(r.Header, fp.UserAgent, fp.Secure, fp.TLS)
+	fp.Flags = Check(r.Method, r.Header, fp.UserAgent, fp.Secure, fp.TLS)
 	if b.edgeH2 != "" && fromTrusted {
 		fp.Flags |= CheckH2(fp.UserAgent, r.Header.Get(b.edgeH2))
 	}

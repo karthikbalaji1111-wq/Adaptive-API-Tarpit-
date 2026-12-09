@@ -188,9 +188,7 @@ func Compile(p *Policy) (*Engine, error) {
 }
 
 // preflight reports whether the request is a browser's CORS preflight.
-func (r *Request) preflight() bool {
-	return r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != ""
-}
+func (r *Request) preflight() bool { return fingerprint.IsPreflight(r.Method, r.Header) }
 
 // Version reports which policy version this engine was built from.
 func (e *Engine) Version() int64 { return e.version }

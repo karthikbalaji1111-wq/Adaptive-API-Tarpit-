@@ -138,7 +138,7 @@ func (t *testRequest) toPolicyRequest() (*policy.Request, error) {
 		}
 		req.ClientIP = ip.Unmap()
 	}
-	req.Contradictions = fingerprint.CheckConsistency(h, req.UserAgent, t.HTTPS, t.JA4) | fingerprint.CheckH2(req.UserAgent, t.H2)
+	req.Contradictions = fingerprint.Check(method, h, req.UserAgent, t.HTTPS, t.JA4) | fingerprint.CheckH2(req.UserAgent, t.H2)
 	if t.FollowsCanary {
 		req.Contradictions |= fingerprint.FlagFollowsCanary
 	}
