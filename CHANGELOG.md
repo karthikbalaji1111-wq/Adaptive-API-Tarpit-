@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Upgrading
+
+- Upgrade the proxies before publishing a policy that uses
+  min_contradictions. An older proxy refuses a bundle with a field it
+  does not know and keeps serving its last good one, so nothing breaks,
+  but it stops taking policy changes until it is upgraded.
+
 Detection
 
 - drops_session and no_session no longer match CORS preflights, which
@@ -57,6 +64,10 @@ Security
 - The control plane answers 413 for an oversized JSON body, which it
   used to call invalid JSON, and no longer calls a body that failed to
   arrive too large.
+- The admin ports of every service bound how long a request may take to
+  arrive and how large its headers may be, as the public ports do.
+- The dashboard's content security policy also forbids base tags and
+  form posts to other sites.
 - An account that signs in with single sign-on can no longer set itself
   a password from its session. A stolen session could have planted one
   that outlived the person's removal from the identity provider.
@@ -87,6 +98,13 @@ Operations
 - The Kubernetes test runs on four nodes with a proxy on each worker,
   checks that the proxies share one rate limit through Redis, and
   restarts every proxy under load without a failed request.
+- The control plane's Postgres sessions use TCP keepalives, so when a
+  control plane node dies without closing its connections, the alert
+  watcher's lock is freed in about a minute rather than when the
+  kernel gives up hours later.
+- A scoring round that hangs on a slow ClickHouse query gives up after
+  two intervals, before its lock runs out, so two scorers never write
+  verdicts at once.
 - docs/production.md gives the order to go live in, from observing to
   acting one rule at a time.
 
