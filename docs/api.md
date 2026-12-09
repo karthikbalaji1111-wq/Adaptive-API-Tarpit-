@@ -49,8 +49,10 @@ status codes mean:
     409  it already exists, the host is taken by another tenant, or the
          change would remove the tenant's last owner
     412  the policy changed since the version given in If-Match
+    413  the request body is over one megabyte
     422  the request is well formed but the values are not valid
     429  too many failed sign ins; wait and try again
+    503  analytics are unavailable because ClickHouse cannot be reached
 
 ## Endpoints
 
@@ -232,6 +234,6 @@ does not validate gets 422 with the list of problems.
 Analytics endpoints answer at most 240 calls a minute per caller on each
 replica, and 429 with Retry-After beyond that, because each one is a
 ClickHouse query. The busiest dashboard page makes about 12 a minute.
-List endpoints take limit from 1 to 500. Request bodies are capped in
-size, and unknown JSON fields are refused so that a typo is reported
+List endpoints take limit from 1 to 500. Request bodies are capped at one
+megabyte, and unknown JSON fields are refused so that a typo is reported
 rather than ignored.
