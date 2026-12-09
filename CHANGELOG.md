@@ -57,6 +57,9 @@ Detection
 
 Security
 
+- A deceived client can no longer open a WebSocket or switch to any
+  other protocol. The upstream's stream went to it as is, real data
+  included.
 - Fake answers drop Content-Digest, Repr-Digest, Digest and Content-MD5,
   which describe the real body, so a client checking them could tell
   the body had been changed.

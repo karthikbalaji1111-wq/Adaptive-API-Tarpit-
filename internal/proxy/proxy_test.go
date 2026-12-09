@@ -635,6 +635,43 @@ func TestDeceiveAnswersHead(t *testing.T) {
 	}
 }
 
+// A protocol switch, such as a WebSocket, would stream real data that
+// cannot be rewritten, so a deceived client never gets one.
+func TestDeceiveRefusesProtocolSwitches(t *testing.T) {
+	px, _, _, metrics := newDeceptionHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") != "websocket" {
+			_, _ = io.WriteString(w, "not an upgrade")
+			return
+		}
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nprice 10.50")
+		_ = rw.Flush()
+	}, nil)
+	srv := httptest.NewServer(px)
+	defer srv.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/fake/live", nil)
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode == http.StatusSwitchingProtocols || strings.Contains(string(body), "10.50") {
+		t.Fatalf("real stream reached a deceived client: %d %q", resp.StatusCode, body)
+	}
+	if n := testutil.ToFloat64(metrics.deceived.WithLabelValues("dropped_unsupported")); n != 1 {
+		t.Errorf("dropped_unsupported = %v", n)
+	}
+}
+
 func TestDeceiveWithholdsOtherSuccessStatuses(t *testing.T) {
 	px, _, _, _ := newDeceptionHarness(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

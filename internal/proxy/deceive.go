@@ -58,8 +58,12 @@ func (p *Proxy) deceive(resp *http.Response) error {
 	// Errors, redirects and empty answers carry no data worth protecting,
 	// and faking them would look odd, so they go back as they are. Any
 	// other success, such as 206 Partial Content, may hold real data we
-	// cannot rewrite, so it is withheld.
+	// cannot rewrite, so it is withheld, and so is a protocol switch such
+	// as a WebSocket, which would stream real data.
 	switch {
+	case resp.StatusCode == http.StatusSwitchingProtocols:
+		p.cfg.Metrics.deceived.WithLabelValues("dropped_unsupported").Inc()
+		return errDropped
 	case resp.StatusCode < 200 || resp.StatusCode >= 300 || resp.StatusCode == http.StatusNoContent:
 		p.cfg.Metrics.deceived.WithLabelValues("passthrough_status").Inc()
 		return nil
