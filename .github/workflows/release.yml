@@ -113,10 +113,20 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-tags: true
+          fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
           name: chart
           path: dist
+      # Tagging an older version after a newer one, such as a missed
+      # patch release, must not move the latest release back.
+      - name: Decide whether this is the latest release
+        id: latest
+        run: |
+          newest=$(git tag --list 'v*' --sort=-v:refname | grep -vE -- '-' | head -n1)
+          if [ "$newest" = "$GITHUB_REF_NAME" ]; then echo "value=true" >> "$GITHUB_OUTPUT"; else echo "value=false" >> "$GITHUB_OUTPUT"; fi
       - name: Write release notes
         env:
           VERSION: ${{ needs.check.outputs.version }}
@@ -143,6 +153,7 @@ jobs:
           generate_release_notes: true
           files: dist/*.tgz
           body_path: notes.md
+          make_latest: ${{ steps.latest.outputs.value }}
 
   verify:
     needs: [check, release]
