@@ -10,6 +10,9 @@
 #   HUMANS, SCRAPERS, STEALTH, BOTNETS, BOTNET_SIZE,
 #   HEADLESS, IMPERSONATORS, AGENTS                    the client mix
 #   TARPIT_JA4_HEADER  header the simulated edge passes JA4 in (default X-JA4)
+#   POLICY     the demo tenant's policy (default deploy/policies/web-app.json)
+#   ROTATORS_FED_FAKE  when 1, the botnet and the impersonator must be fed
+#              fake data too, as they are under web-app-strict.json
 #
 # Run it with: make simulate
 set -euo pipefail
@@ -29,7 +32,8 @@ export TARPIT_JA4_HEADER=${TARPIT_JA4_HEADER:-X-JA4}
 $COMPOSE up -d --build --wait --wait-timeout 300
 # The demo shop is a web app whose pages call its own API, so the session
 # check fits it.
-TARPIT_POLICY=deploy/policies/web-app.json ./scripts/seed.sh
+POLICY=${POLICY:-deploy/policies/web-app.json}
+TARPIT_POLICY=$POLICY ./scripts/seed.sh
 
 want=$(curl -sS --fail -H "Authorization: Bearer $TOKEN" "$CONTROL/v1/bundle" | grep -o '"version":[0-9]*' | head -1 | cut -d: -f2)
 for port in 9090 9092; do
@@ -73,9 +77,11 @@ args=(
 # disguise contradicts the browser they claim (stealth crawlers, headless
 # browsers, AI agents), must be fed fake data, since rules catch them on
 # their first request. How much of a botnet's or impersonator's data is
-# fake depends on how long the run is, so that is reported but not checked.
-jq -e '
-	def fed_fake($k): ($k.records == 0) or ($k.fake_records + $k.canaries) >= 0.9 * $k.records;
+# fake depends on how long the run is and on the policy, so it is only
+# checked when ROTATORS_FED_FAKE asks for it.
+jq -e --argjson rotators "${ROTATORS_FED_FAKE:-0}" '
+	def fed_fake($k): ($k == null) or ($k.records == 0) or ($k.fake_records + $k.canaries) >= 0.9 * $k.records;
+	($rotators == 0 or (fed_fake(.kinds.botnet) and fed_fake(.kinds.impersonator))) and
 	.kinds.human as $h | .kinds.scraper as $s | .kinds.botnet as $b |
 	($b.addresses == 0 or $b.flagged >= 0.8 * $b.addresses) and
 	fed_fake(.kinds.stealth) and fed_fake(.kinds.headless) and fed_fake(.kinds.agent) and

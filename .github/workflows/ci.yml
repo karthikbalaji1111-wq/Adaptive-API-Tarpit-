@@ -193,6 +193,17 @@ jobs:
   simulate:
     runs-on: ubuntu-latest
     needs: [test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - policy: web-app
+            rotators: 0
+          # Pages wait for their session before calling the API, so even
+          # rotating crawlers get no real data.
+          - policy: web-app-strict
+            rotators: 1
+    name: simulate (${{ matrix.policy }})
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -201,16 +212,18 @@ jobs:
       - name: Play a mix of people and bots through the stack
         env:
           DURATION: 3m
+          POLICY: deploy/policies/${{ matrix.policy }}.json
+          ROTATORS_FED_FAKE: ${{ matrix.rotators }}
         run: ./scripts/simulate.sh
       - name: Publish the report
         if: always()
         run: |
           [ -f sim-report/report.txt ] || exit 0
-          { echo '### Traffic simulation'; echo; echo '```'; cat sim-report/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### Traffic simulation, ${{ matrix.policy }}"; echo; echo '```'; cat sim-report/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: sim-report
+          name: sim-report-${{ matrix.policy }}
           path: sim-report/report.*
           if-no-files-found: ignore
       - name: Stop the stack
