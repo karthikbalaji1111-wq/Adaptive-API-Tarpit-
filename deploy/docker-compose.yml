@@ -87,6 +87,8 @@ services:
 
   demo-api:
     build: { context: .., args: { SERVICE: demo-api } }
+    environment:
+      DEMO_PRODUCTS: ${DEMO_PRODUCTS:-200}
     # Published so the simulator can read the real catalog to compare with.
     ports: ["8000:8000"]
 
