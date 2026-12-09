@@ -151,6 +151,12 @@ func (s *Service) Round(ctx context.Context) error {
 	start := time.Now()
 	defer func() { s.duration.Observe(time.Since(start).Seconds()) }()
 
+	// The lock lasts three intervals from now. A round that runs past two
+	// gives up, so it can never still be writing after the lock has gone
+	// to another replica.
+	ctx, cancel := context.WithTimeout(ctx, roundLimit*s.cfg.Interval)
+	defer cancel()
+
 	clients, err := s.cfg.Source.RecentClients(ctx, s.cfg.Window, s.cfg.MinRequests, s.cfg.MaxClients)
 	if err != nil {
 		s.rounds.WithLabelValues("error").Inc()
@@ -183,11 +189,19 @@ func (s *Service) Round(ctx context.Context) error {
 	return nil
 }
 
+// lockIntervals is how many intervals the leader lock lasts, and
+// roundLimit how many a round may take. The limit must stay below the
+// lock, or two replicas could score at once.
+const (
+	lockIntervals = 3
+	roundLimit    = 2
+)
+
 // lead takes or renews the leader lock. The lock lasts three intervals, so
 // if the leader dies another replica takes over within about half a minute.
 func (s *Service) lead(ctx context.Context) (bool, error) {
 	key := s.cfg.Prefix + "scorer:leader"
-	ttl := 3 * s.cfg.Interval
+	ttl := lockIntervals * s.cfg.Interval
 	ok, err := s.cfg.Redis.SetNX(ctx, key, s.cfg.Instance, ttl).Result()
 	if err != nil {
 		return false, fmt.Errorf("leader lock: %w", err)
