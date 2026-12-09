@@ -403,6 +403,7 @@ func run() error {
 			Addr:              cfg.authAddr,
 			Handler:           traced(handler.AuthHandler(), "proxy-auth"),
 			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       cfg.readTimeout,
 			IdleTimeout:       120 * time.Second,
 			MaxHeaderBytes:    64 << 10,
 			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
