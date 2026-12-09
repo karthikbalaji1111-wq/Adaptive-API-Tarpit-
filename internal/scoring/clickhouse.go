@@ -46,6 +46,33 @@ type SchemaConfig struct {
 	KafkaGroup   string
 	// KafkaTLS makes ClickHouse connect to the brokers over TLS.
 	KafkaTLS bool
+
+	// Cluster names a ClickHouse cluster from the server's remote_servers
+	// setting. When set, every table is created on each of its replicas
+	// with ReplicatedMergeTree, so losing one server loses no data and
+	// queries can go to any replica. Each server needs the shard and
+	// replica macros and a ClickHouse Keeper. Leave it empty for a single
+	// server or for ClickHouse Cloud, which replicates on its own.
+	Cluster string
+}
+
+// onCluster is the ON CLUSTER clause for DDL, or nothing.
+func (c SchemaConfig) onCluster() string {
+	if c.Cluster == "" {
+		return ""
+	}
+	return " ON CLUSTER " + quote(c.Cluster)
+}
+
+// engine is the table engine for stored data.
+func (c SchemaConfig) engine() string {
+	if c.Cluster == "" {
+		return "MergeTree"
+	}
+	// With no arguments the Keeper path comes from the server's
+	// default_replica_path, which includes the table's UUID, so tables
+	// made ON CLUSTER find each other.
+	return "ReplicatedMergeTree"
 }
 
 // requestColumns are the columns of a request event, in the order the
@@ -81,17 +108,18 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 	if cfg.RetentionDays <= 0 {
 		cfg.RetentionDays = 30
 	}
+	on, engine := cfg.onCluster(), cfg.engine()
 	stmts := []string{
 		// Raw events. Sorted by tenant, client and time, because almost
 		// every query asks "what has this client been doing lately".
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests (%s) ENGINE = MergeTree
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests%s (%s) ENGINE = %s
 		PARTITION BY toDate(ts)
 		ORDER BY (tenant_id, client_id, ts)
-		TTL toDateTime(ts) + INTERVAL %d DAY`, requestColumns, cfg.RetentionDays),
+		TTL toDateTime(ts) + INTERVAL %d DAY`, on, requestColumns, engine, cfg.RetentionDays),
 
 		// Every score the scorer produces, with its reasons. The dashboard
 		// reads this to explain why a client was treated the way it was.
-		`CREATE TABLE IF NOT EXISTS client_scores (
+		`CREATE TABLE IF NOT EXISTS client_scores` + on + ` (
 			ts        DateTime64(3, 'UTC'),
 			tenant_id LowCardinality(String),
 			client_id String,
@@ -102,7 +130,7 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 			features  Array(Float32),
 			chain_id   String DEFAULT '',
 			chain_size UInt32 DEFAULT 0
-		) ENGINE = MergeTree
+		) ENGINE = ` + engine + `
 		PARTITION BY toDate(ts)
 		ORDER BY (tenant_id, client_id, ts)
 		TTL toDateTime(ts) + INTERVAL 14 DAY`,
@@ -111,10 +139,10 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 	// Columns added after the first release. New installs already have
 	// them from CREATE TABLE above.
 	stmts = append(stmts,
-		`ALTER TABLE requests ADD COLUMN IF NOT EXISTS client_flags UInt16 DEFAULT 0 AFTER header_shape`,
-		`ALTER TABLE requests ADD COLUMN IF NOT EXISTS monitored_rule LowCardinality(String) AFTER rule`,
-		`ALTER TABLE client_scores ADD COLUMN IF NOT EXISTS chain_id String DEFAULT ''`,
-		`ALTER TABLE client_scores ADD COLUMN IF NOT EXISTS chain_size UInt32 DEFAULT 0`,
+		`ALTER TABLE requests`+on+` ADD COLUMN IF NOT EXISTS client_flags UInt16 DEFAULT 0 AFTER header_shape`,
+		`ALTER TABLE requests`+on+` ADD COLUMN IF NOT EXISTS monitored_rule LowCardinality(String) AFTER rule`,
+		`ALTER TABLE client_scores`+on+` ADD COLUMN IF NOT EXISTS chain_id String DEFAULT ''`,
+		`ALTER TABLE client_scores`+on+` ADD COLUMN IF NOT EXISTS chain_size UInt32 DEFAULT 0`,
 	)
 
 	if err := w.exec(ctx, stmts); err != nil {
@@ -141,13 +169,16 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 		return err
 	}
 	if stale {
-		queue = append(queue, `DROP VIEW IF EXISTS requests_ingest`, `DROP TABLE IF EXISTS requests_queue`)
+		queue = append(queue, `DROP VIEW IF EXISTS requests_ingest`+on, `DROP TABLE IF EXISTS requests_queue`+on)
 	}
 	queue = append(queue,
 		// The queue lists its columns rather than copying them from
 		// requests, because a Kafka table refuses the DEFAULT that older
 		// installs have on columns added later.
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests_queue (%s)
+		// On a cluster every replica runs a consumer in the same group, so
+		// Kafka splits the partitions between them and each event is read
+		// once.
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS requests_queue%s (%s)
 		ENGINE = Kafka
 		SETTINGS kafka_broker_list = %s,
 		         kafka_topic_list = %s,
@@ -157,8 +188,8 @@ func (w *Warehouse) Migrate(ctx context.Context, cfg SchemaConfig) error {
 		         kafka_skip_broken_messages = 1000,
 		         input_format_skip_unknown_fields = 1,
 		         kafka_num_consumers = 1`,
-			requestColumns, quote(strings.Join(cfg.KafkaBrokers, ",")), quote(cfg.KafkaTopic), quote(cfg.KafkaGroup), quote(protocol)),
-		`CREATE MATERIALIZED VIEW IF NOT EXISTS requests_ingest TO requests AS SELECT * FROM requests_queue`,
+			on, requestColumns, quote(strings.Join(cfg.KafkaBrokers, ",")), quote(cfg.KafkaTopic), quote(cfg.KafkaGroup), quote(protocol)),
+		`CREATE MATERIALIZED VIEW IF NOT EXISTS requests_ingest`+on+` TO requests AS SELECT * FROM requests_queue`,
 	)
 	return w.exec(ctx, queue)
 }

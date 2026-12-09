@@ -35,6 +35,7 @@ func run() error {
 		adminAddr     = env.String("TARPIT_ADMIN_ADDR", ":9093")
 		chDSN         = env.Required("TARPIT_CLICKHOUSE_DSN")
 		chKafka       = env.List("TARPIT_CLICKHOUSE_KAFKA_BROKERS")
+		chCluster     = env.String("TARPIT_CLICKHOUSE_CLUSTER", "")
 		kafkaBrokers  = env.List("TARPIT_KAFKA_BROKERS")
 		partitions    = env.Int("TARPIT_KAFKA_PARTITIONS", 6)
 		replicas      = env.Int("TARPIT_KAFKA_REPLICAS", 1)
@@ -83,6 +84,7 @@ func run() error {
 		KafkaBrokers:  chKafka,
 		KafkaTopic:    topic,
 		KafkaTLS:      kafkaTLS,
+		Cluster:       chCluster,
 	}); err != nil {
 		return err
 	}
