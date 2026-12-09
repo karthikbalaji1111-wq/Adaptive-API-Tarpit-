@@ -364,10 +364,18 @@ func run() error {
 		}
 	}
 
+	var syncer *policysync.Client
+	if cfg.controlURL != "" {
+		syncer, err = policysync.NewClient(cfg.controlURL, cfg.controlToken, holder, log)
+		if err != nil {
+			return err
+		}
+	}
+
 	admin := &http.Server{
 		Addr:              cfg.adminAddr,
 		ReadHeaderTimeout: 5 * time.Second,
-		Handler:           adminRoutes(reg, readiness(cfg, store), canaries, cfg.adminAPIToken),
+		Handler:           adminRoutes(reg, readiness(cfg, store, syncer), canaries, cfg.adminAPIToken),
 	}
 
 	g, ctx := errgroup.WithContext(ctx)
@@ -402,13 +410,9 @@ func run() error {
 	if eventRunner != nil {
 		g.Go(func() error { return eventRunner.Run(ctx) })
 	}
-	if cfg.controlURL != "" {
-		client, err := policysync.NewClient(cfg.controlURL, cfg.controlToken, holder, log)
-		if err != nil {
-			return err
-		}
+	if syncer != nil {
 		g.Go(func() error {
-			client.Run(ctx)
+			syncer.Run(ctx)
 			return nil
 		})
 	}
@@ -509,9 +513,25 @@ func newStores(ctx context.Context, cfg *settings, log *slog.Logger) (state.Stor
 // service. The state store error metric and its alert report the outage.
 // Failing closed, the proxy refuses requests without Redis, so it should
 // step aside until Redis is back.
-func readiness(cfg *settings, store state.Store) []telemetry.Check {
-	if cfg.failOpen {
-		return nil
+//
+// A proxy whose only source of configuration is the control plane is not
+// ready until it has heard from it once. Before that it knows no hosts and
+// would answer every request with an error, so a new pod started during a
+// control plane outage stays out of the load balancer, and the pods
+// already serving keep their last configuration. A policy file is a
+// fallback to serve from, so with one the proxy is ready at once.
+func readiness(cfg *settings, store state.Store, syncer *policysync.Client) []telemetry.Check {
+	var checks []telemetry.Check
+	if syncer != nil && cfg.policyFile == "" {
+		checks = append(checks, telemetry.Check{Name: "configuration", Fn: func(context.Context) error {
+			if !syncer.Synced() {
+				return errors.New("waiting for the first configuration from the control plane")
+			}
+			return nil
+		}})
 	}
-	return []telemetry.Check{{Name: "state-store", Fn: store.Ping}}
+	if !cfg.failOpen {
+		checks = append(checks, telemetry.Check{Name: "state-store", Fn: store.Ping})
+	}
+	return checks
 }

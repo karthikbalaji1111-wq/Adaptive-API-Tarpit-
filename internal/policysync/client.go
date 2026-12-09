@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
@@ -74,6 +75,9 @@ type Client struct {
 
 	// wait is how long each long poll asks the server to hold on.
 	wait time.Duration
+
+	// synced is set once the control plane has answered a poll.
+	synced atomic.Bool
 }
 
 // NewClient returns a client for the control plane at baseURL.
@@ -106,6 +110,7 @@ func (c *Client) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		err := c.pollOnce(ctx)
 		if err == nil {
+			c.synced.Store(true)
 			backoff = 500 * time.Millisecond
 			continue
 		}
@@ -122,6 +127,12 @@ func (c *Client) Run(ctx context.Context) {
 		backoff = min(backoff*2, 30*time.Second)
 	}
 }
+
+// Synced reports whether the control plane has answered at least once,
+// so the proxy is running the configuration it was given rather than
+// whatever it started with. It stays true through later outages, when
+// the last good configuration is still the right one to serve.
+func (c *Client) Synced() bool { return c.synced.Load() }
 
 // pollOnce makes one long poll and applies whatever comes back.
 func (c *Client) pollOnce(ctx context.Context) error {

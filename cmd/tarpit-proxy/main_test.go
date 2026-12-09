@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/bundle"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/config"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/deception"
+	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/policysync"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/state"
 	"github.com/karthikbalaji1111-wq/adaptive-api-tarpit-/internal/telemetry"
 )
@@ -95,10 +97,29 @@ func TestCanaryLookupRoute(t *testing.T) {
 
 func TestRedisOnlyGatesReadinessWhenFailingClosed(t *testing.T) {
 	store := state.NewMemory()
-	if checks := readiness(&settings{failOpen: true}, store); len(checks) != 0 {
+	if checks := readiness(&settings{failOpen: true}, store, nil); len(checks) != 0 {
 		t.Fatalf("failing open, readiness should not depend on Redis, got %d checks", len(checks))
 	}
-	if checks := readiness(&settings{failOpen: false}, store); len(checks) != 1 {
+	if checks := readiness(&settings{failOpen: false}, store, nil); len(checks) != 1 {
 		t.Fatalf("failing closed, readiness should check Redis, got %d checks", len(checks))
+	}
+}
+
+func TestReadinessWaitsForTheFirstConfiguration(t *testing.T) {
+	store := state.NewMemory()
+	syncer, err := policysync.NewClient("http://control.invalid", "t", policysync.NewHolder(bundle.Empty()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := readiness(&settings{failOpen: true}, store, syncer)
+	if len(checks) != 1 || checks[0].Name != "configuration" {
+		t.Fatalf("checks = %+v, want one configuration check", checks)
+	}
+	if err := checks[0].Fn(context.Background()); err == nil {
+		t.Fatal("ready before the control plane answered")
+	}
+	// With a policy file to fall back on, the proxy can serve at once.
+	if checks := readiness(&settings{failOpen: true, policyFile: "policy.json"}, store, syncer); len(checks) != 0 {
+		t.Fatalf("with a policy file, got %d checks", len(checks))
 	}
 }

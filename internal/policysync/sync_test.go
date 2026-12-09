@@ -185,6 +185,43 @@ func TestClientAppliesUpdatesAndSurvivesErrors(t *testing.T) {
 	}
 }
 
+func TestClientIsSyncedOnlyOnceTheControlPlaneAnswers(t *testing.T) {
+	cp := &fakeControlPlane{replies: []func(http.ResponseWriter){
+		statusReply(http.StatusBadGateway),
+		statusReply(http.StatusBadGateway),
+	}}
+	srv := httptest.NewServer(cp)
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL, "secret", NewHolder(engineAt(t, 0)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.wait = 100 * time.Millisecond
+	if c.Synced() {
+		t.Fatal("synced before any poll")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go c.Run(ctx)
+
+	// Two failures come first, with backoff between them, then an idle
+	// answer that says the proxy is up to date.
+	for !c.Synced() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("never synced")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if len(cp.afters) < 3 {
+		t.Fatalf("synced after %d polls, want at least 3", len(cp.afters))
+	}
+}
+
 func TestNewClientRejectsBadURL(t *testing.T) {
 	for _, u := range []string{"", "not a url", "/relative"} {
 		if _, err := NewClient(u, "t", NewHolder(engineAt(t, 0)), nil); err == nil {
