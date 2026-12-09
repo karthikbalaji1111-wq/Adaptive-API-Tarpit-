@@ -118,6 +118,21 @@ func WatchDependencies(reg prometheus.Registerer, checks ...Check) {
 	}
 }
 
+// AdminServer builds the server for a service's admin port, which serves
+// health checks, metrics and profiles. Every read is bounded so a stuck or
+// hostile client cannot pin connections. Writes are not, because a CPU
+// profile streams for as long as it was asked to run.
+func AdminServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+}
+
 // Serve runs an HTTP server until ctx is cancelled, then gives in-flight
 // requests up to grace to finish.
 func Serve(ctx context.Context, srv *http.Server, grace time.Duration, listen func() error) error {
