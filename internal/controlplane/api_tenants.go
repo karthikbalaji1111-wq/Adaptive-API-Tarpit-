@@ -24,7 +24,7 @@ import (
 func (a *API) getBundle(w http.ResponseWriter, r *http.Request, p *principal) {
 	switch {
 	case p.proxy:
-		writeJSON(w, http.StatusOK, a.cfg.Broadcaster.Latest())
+		a.writeBundle(w, r, a.cfg.Broadcaster.Latest())
 	case p.superadmin:
 		b, err := a.db.Bundle(r.Context())
 		if err != nil {
@@ -58,10 +58,45 @@ func (a *API) watchBundle(w http.ResponseWriter, r *http.Request, p *principal) 
 	ctx, cancel := context.WithTimeout(r.Context(), wait)
 	defer cancel()
 	if b := a.cfg.Broadcaster.WaitNewer(ctx, after); b != nil {
-		writeJSON(w, http.StatusOK, b)
+		a.writeBundle(w, r, b)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeBundle sends a published bundle, gzipped when the caller takes it.
+// Bundle JSON is repetitive, so gzip cuts it to a small fraction, which
+// matters when every proxy fetches it at once.
+func (a *API) writeBundle(w http.ResponseWriter, r *http.Request, p *Published) {
+	raw, gz, err := p.Encoded()
+	if err != nil {
+		a.internalError(w, "encode bundle", err)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Add("Vary", "Accept-Encoding")
+	body := raw
+	if acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		h.Set("Content-Encoding", "gzip")
+		body = gz
+	}
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// acceptsGzip reports whether an Accept-Encoding value allows gzip.
+func acceptsGzip(accept string) bool {
+	for part := range strings.SplitSeq(accept, ",") {
+		name, params, _ := strings.Cut(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+			continue
+		}
+		q := strings.ReplaceAll(strings.ToLower(params), " ", "")
+		return q != "q=0" && q != "q=0.0" && q != "q=0.00" && q != "q=0.000"
+	}
+	return false
 }
 
 func (a *API) listTenants(w http.ResponseWriter, r *http.Request, p *principal) {

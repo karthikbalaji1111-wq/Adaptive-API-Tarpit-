@@ -1,6 +1,7 @@
 package policysync
 
 import (
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -271,6 +272,37 @@ func TestClientAcceptsLargeBundles(t *testing.T) {
 
 	cp := &fakeControlPlane{replies: []func(http.ResponseWriter){jsonReply(b.String())}}
 	srv := httptest.NewServer(cp)
+	defer srv.Close()
+
+	h := NewHolder(engineAt(t, 1))
+	c, err := NewClient(srv.URL, "secret", h, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.pollOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if v := h.Current().Version(); v != 2 {
+		t.Errorf("version = %d, want 2", v)
+	}
+}
+
+// The control plane gzips bundles for clients that ask, and Go's client
+// asks and unpacks on its own. This pins that, since a client that set
+// its own Accept-Encoding would quietly lose it.
+func TestClientTakesGzippedBundles(t *testing.T) {
+	body := `{"version":2,"tenants":[{"id":"shop","name":"Shop","hosts":["*"],"upstream":"http://shop:80","policy":{}}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept-Encoding") != "gzip" {
+			http.Error(w, "gzip not offered", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		zw := gzip.NewWriter(w)
+		_, _ = io.WriteString(zw, body)
+		_ = zw.Close()
+	}))
 	defer srv.Close()
 
 	h := NewHolder(engineAt(t, 1))

@@ -93,6 +93,10 @@ Operations
   2 MiB, below what a few tenants with large policies reach, and a
   bigger bundle was refused as invalid JSON, leaving every proxy on its
   old configuration.
+- The control plane encodes each bundle once and sends it gzipped, where
+  it used to encode it again for every waiting proxy. Five hundred
+  tenants on the web-app sample policy make a 1.6 MB bundle that goes
+  out as 33 KB.
 - Proxies count the bundles they refuse in tarpit_config_rejected_total,
   and the TarpitConfigRejected alert fires on it, so a policy that every
   proxy refuses no longer goes unnoticed.
