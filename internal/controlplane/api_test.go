@@ -915,3 +915,43 @@ func TestRemoveMember(t *testing.T) {
 	root.do("GET", "/v1/auth/me", nil, http.StatusOK, &me)
 	root.do("DELETE", "/v1/tenants/shop/members/"+me.User.ID, nil, http.StatusConflict, nil)
 }
+
+func TestRevokedKeyStopsWorking(t *testing.T) {
+	e := newEnv(t, nil)
+	root := e.login(rootEmail, rootPass)
+	root.do("POST", "/v1/tenants", shopInput(), http.StatusCreated, nil)
+	var out struct {
+		Key    APIKey `json:"key"`
+		Secret string `json:"secret"`
+	}
+	root.do("POST", "/v1/tenants/shop/keys", map[string]any{"name": "ci", "role": "viewer"}, http.StatusCreated, &out)
+	k := e.bearer(out.Secret)
+	k.do("GET", "/v1/tenants/shop", nil, http.StatusOK, nil)
+
+	root.do("DELETE", "/v1/tenants/shop/keys/"+out.Key.ID, nil, http.StatusNoContent, nil)
+	k.do("GET", "/v1/tenants/shop", nil, http.StatusUnauthorized, nil)
+	// A key id from another tenant, or none at all, is not found.
+	root.do("DELETE", "/v1/tenants/shop/keys/no-such-key", nil, http.StatusNotFound, nil)
+}
+
+func TestAuditLogPages(t *testing.T) {
+	e := newEnv(t, nil)
+	admin := e.bearer(adminToken)
+	admin.do("POST", "/v1/tenants", shopInput(), http.StatusCreated, nil)
+	for i := range 3 {
+		admin.do("PUT", "/v1/tenants/shop/policy", fmt.Sprintf(`{"rules":[{"id":"r%d","match":{"path_prefix":"/x"},"action":"block"}]}`, i), http.StatusOK, nil)
+	}
+
+	var page1, page2 []AuditEntry
+	admin.do("GET", "/v1/tenants/shop/audit?limit=2", nil, http.StatusOK, &page1)
+	if len(page1) != 2 || page1[0].ID <= page1[1].ID {
+		t.Fatalf("first page = %+v, want two entries, newest first", page1)
+	}
+	admin.do("GET", fmt.Sprintf("/v1/tenants/shop/audit?limit=2&before=%d", page1[1].ID), nil, http.StatusOK, &page2)
+	if len(page2) == 0 || page2[0].ID >= page1[1].ID {
+		t.Fatalf("second page = %+v, want entries older than %d", page2, page1[1].ID)
+	}
+	for _, bad := range []string{"before=abc", "before=0", "limit=-1"} {
+		admin.do("GET", "/v1/tenants/shop/audit?"+bad, nil, http.StatusBadRequest, nil)
+	}
+}
