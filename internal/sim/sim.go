@@ -88,10 +88,17 @@ type Product struct {
 // Truth is the real catalog, by id.
 type Truth map[int64]Product
 
+// maxTruthPages bounds how far LoadTruth reads, a million products at
+// twenty a page, so a catalog that never ends cannot hang the run.
+const maxTruthPages = 50_000
+
 // LoadTruth pages through the real catalog.
 func LoadTruth(ctx context.Context, client *http.Client, base string) (Truth, error) {
 	t := Truth{}
-	for page := 1; page <= 1000; page++ {
+	for page := 1; ; page++ {
+		if page > maxTruthPages {
+			return nil, fmt.Errorf("truth at %s has more than %d pages", base, maxTruthPages)
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/products?page=%d", base, page), nil)
 		if err != nil {
 			return nil, err
