@@ -25,7 +25,8 @@ take to send its whole request, a minute by default (TARPIT_READ_TIMEOUT,
 proxy.readTimeout in the chart). A client that trickles its body a byte
 at a time is cut off there and told 408, and it is not counted as an
 upstream error. Answers have no such limit, because the tarpit sends
-them slowly on purpose. Client addresses come from
+them slowly on purpose. The gateway decision port uses the same read
+limit, and every service's admin port bounds reads at thirty seconds. Client addresses come from
 X-Forwarded-For only when the previous hop is in TARPIT_TRUSTED_PROXIES,
 walking the chain from the right, so a client cannot pick its own address
 by sending the header. On AWS the chart's load balancer keeps the real
