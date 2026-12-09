@@ -157,6 +157,23 @@ func leadingInt(s string) (int, string) {
 	return v, s[n:]
 }
 
+// Check is CheckConsistency for a request with the given method. A CORS
+// preflight is sent by the browser itself with only a few headers, and no
+// Accept-Language or client hints, so only its user agent and handshake
+// are checked. The method must be OPTIONS as well, or any client could
+// skip the header checks by adding Access-Control-Request-Method.
+func Check(method string, h http.Header, ua string, secure bool, ja4 string) Flags {
+	if IsPreflight(method, h) {
+		return CheckConsistency(nil, ua, false, ja4) &^ FlagNoLanguage
+	}
+	return CheckConsistency(h, ua, secure, ja4)
+}
+
+// IsPreflight reports whether a request is a browser's CORS preflight.
+func IsPreflight(method string, h http.Header) bool {
+	return method == http.MethodOptions && h.Get("Access-Control-Request-Method") != ""
+}
+
 // CheckConsistency compares a request's headers and TLS fingerprint with
 // the browser its user agent claims. secure says the client reached us
 // over HTTPS, since browsers only send client hints and fetch metadata to
