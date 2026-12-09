@@ -19,6 +19,10 @@ Operations
   views answer 503 until ClickHouse is back, and only a Postgres outage
   fails readiness. tarpit_dependency_up and the TarpitDependencyDown
   alert report each dependency.
+- A proxy that gets its configuration from the control plane is not
+  ready until the control plane has answered once, so a pod started
+  during a control plane outage no longer joins the load balancer with
+  no hosts to serve.
 - docs/production.md gives the order to go live in, from observing to
   acting one rule at a time.
 

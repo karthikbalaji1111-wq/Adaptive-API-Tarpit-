@@ -149,7 +149,11 @@ Postgres is down, and tarpit_dependency_up shows the state of each
 dependency, optional or not.
 
 If Postgres or the control plane is down, proxies keep the last bundle
-and keep serving. Nobody can change configuration until it returns.
+and keep serving. Nobody can change configuration until it returns. A
+proxy that starts during the outage has no bundle yet, so it reports
+not ready until the control plane answers, and the load balancer keeps
+sending traffic to the proxies that do have one. Giving proxies a policy
+file with TARPIT_POLICY_FILE lets them start and serve from it instead.
 
 If a webhook receiver is down, its alert is released and tried again
 next round, and the rest of that round's alerts to it wait too, so it is
