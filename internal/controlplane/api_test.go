@@ -726,6 +726,17 @@ func TestSSOLogin(t *testing.T) {
 		t.Fatalf("me = %+v", who)
 	}
 
+	// A session alone must not give an SSO account a password of its own.
+	var session struct {
+		CSRF string `json:"csrf_token"`
+	}
+	me.do("GET", "/v1/auth/me", nil, http.StatusOK, &session)
+	me.csrf = session.CSRF
+	r := me.do("POST", "/v1/auth/password", map[string]string{"new_password": "a password set from a stolen session"}, http.StatusForbidden, nil)
+	if !strings.Contains(string(r.body), "single sign-on") {
+		t.Fatalf("refused for the wrong reason: %s", r.body)
+	}
+
 	// A forged callback without the flow cookie goes nowhere.
 	resp, err := http.Get(e.srv.URL + "/v1/auth/oidc/callback?code=x&state=y")
 	if err != nil {
@@ -785,4 +796,34 @@ func TestAnalyticsDownIsUnavailableNotInternal(t *testing.T) {
 		other.bearer(adminToken).do("GET", "/v1/tenants/shop/policy", nil, http.StatusOK, nil)
 		srv.Close()
 	}
+}
+
+func TestChangePassword(t *testing.T) {
+	e := newEnv(t, nil)
+	admin := e.bearer(adminToken)
+	admin.do("POST", "/v1/tenants", shopInput(), http.StatusCreated, nil)
+	var m struct {
+		UserID string `json:"user_id"`
+	}
+	admin.do("PUT", "/v1/tenants/shop/members", map[string]any{"email": "dana@example.com", "role": "analyst"}, http.StatusOK, &m)
+	if m.UserID == "" {
+		t.Fatal("no user id for the new member")
+	}
+	admin.do("PATCH", "/v1/users/"+m.UserID, map[string]any{"password": "the first password"}, http.StatusOK, nil)
+
+	dana := e.login("dana@example.com", "the first password")
+	other := e.login("dana@example.com", "the first password")
+
+	dana.do("POST", "/v1/auth/password", map[string]string{"current_password": "not it", "new_password": "a second password"}, http.StatusForbidden, nil)
+	dana.do("POST", "/v1/auth/password", map[string]string{"current_password": "the first password", "new_password": "short"}, http.StatusUnprocessableEntity, nil)
+	dana.do("POST", "/v1/auth/password", map[string]string{"current_password": "the first password", "new_password": "a second password"}, http.StatusNoContent, nil)
+
+	// Every session ends, this one included, and only the new password works.
+	dana.do("GET", "/v1/auth/me", nil, http.StatusUnauthorized, nil)
+	other.do("GET", "/v1/auth/me", nil, http.StatusUnauthorized, nil)
+	e.bearer("").do("POST", "/v1/auth/login", map[string]string{"email": "dana@example.com", "password": "the first password"}, http.StatusUnauthorized, nil)
+	e.login("dana@example.com", "a second password")
+
+	// Tokens belong to no person and have no password.
+	admin.do("POST", "/v1/auth/password", map[string]string{"current_password": "x", "new_password": "a third password"}, http.StatusForbidden, nil)
 }
