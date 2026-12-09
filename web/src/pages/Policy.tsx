@@ -110,6 +110,7 @@ export function Policy() {
   }
 
   const version = current.data?.data.version as number | undefined;
+  const observing = current.data?.data.observe === true;
   return (
     <div className="stack">
       <PageHead title="Policy" sub={version ? `Version ${version} is live` : undefined}>
@@ -128,6 +129,12 @@ export function Policy() {
         )}
       </PageHead>
       <ErrorBanner error={error ?? current.error} />
+      {observing && (
+        <div className="banner warn">
+          This policy is observing: every request is forwarded, and the overview lists what each rule would have done. Remove
+          observe and publish to start acting.
+        </div>
+      )}
       {status && <div className="banner">{status}</div>}
       {reviewing && dirty && current.data && (
         <div className="card">
