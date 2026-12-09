@@ -81,8 +81,8 @@ args=(
 # checked when ROTATORS_FED_FAKE asks for it.
 jq -e --argjson rotators "${ROTATORS_FED_FAKE:-0}" '
 	def fed_fake($k): ($k == null) or ($k.records == 0) or ($k.fake_records + $k.canaries) >= 0.9 * $k.records;
-	($rotators == 0 or (fed_fake(.kinds.botnet) and fed_fake(.kinds.impersonator))) and
 	.kinds.human as $h | .kinds.scraper as $s | .kinds.botnet as $b |
+	($rotators == 0 or (fed_fake(.kinds.botnet) and fed_fake(.kinds.impersonator))) and
 	($b.addresses == 0 or $b.flagged >= 0.8 * $b.addresses) and
 	fed_fake(.kinds.stealth) and fed_fake(.kinds.headless) and fed_fake(.kinds.agent) and
 	($h.requests > 0) and
