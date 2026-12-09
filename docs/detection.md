@@ -7,7 +7,9 @@ from the clients' side, and the two scoring flaws the measurement found.
 
 tarpit-sim mix plays seven kinds of client through the full stack at once.
 Twenty people browse with pauses to read, follow links and send a
-Referer, each on a real browser profile: Chrome on Windows or macOS,
+Referer, and open products the way shoppers do: a few best sellers
+often, most items rarely, following a Zipf law. Each is on a real
+browser profile: Chrome on Windows or macOS,
 Firefox or Safari, with the headers and TLS fingerprint that browser
 sends. Three declared scrapers crawl the catalog and say what they are
 in their user agent. Three stealth crawlers crawl the same way with a
@@ -245,6 +247,24 @@ requests and the botnet on 11%, in the same three minutes.
 
 Both cases are kept as unit tests in internal/scoring, so they cannot come
 back unnoticed.
+
+Later, people were changed to favour popular products instead of opening
+every product equally often, which is closer to a real shop. That alone
+got two of twenty people flagged, one at a score of 95, and both had one
+thing in common: a less common browser. Header rarity was measured as one
+minus the share of clients sending the same header set, so a browser one
+person in fifty uses scored 0.98 and a one-off script 0.9999, almost the
+same. It is now measured in powers of ten, as rate is on a log scale. In
+the same run the highest person then scored 16, and every bot result
+stayed as it was.
+
+The same work tried one more signal: the share of a client's item
+requests for items no other client opened, since a crawl spread over
+many addresses leaves each one on items nobody else wants. With a
+catalog of 20,000 products it flagged 45 of the impersonator's 56
+addresses against 44 without it. The existing features already spot
+those addresses; the gap is timing, covered below, so the signal was
+left out.
 
 ## Catching the botnet itself
 
