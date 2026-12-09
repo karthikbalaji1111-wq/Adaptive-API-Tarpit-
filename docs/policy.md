@@ -49,6 +49,9 @@ Every condition given must hold for a rule to match. A rule with an
 empty match matches everything.
 
 - path_prefix: the request path starts with this, such as /api/search.
+  The path is compared with doubled slashes and dot segments removed,
+  so //api/search and /x/../api/search match too, as most servers would
+  serve them as /api/search. Matching is case sensitive.
 - methods: one of these methods, in uppercase.
 - user_agent_regex: the User-Agent matches this Go regular expression,
   at most 512 bytes.

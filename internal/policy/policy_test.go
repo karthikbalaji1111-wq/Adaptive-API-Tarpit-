@@ -393,6 +393,43 @@ func TestSessionRulesLeavePreflightsAlone(t *testing.T) {
 	}
 }
 
+func TestPathRulesSeeThroughSpellings(t *testing.T) {
+	e := mustEngine(t, `{"rules": [
+		{"id": "api", "match": {"path_prefix": "/api/"}, "action": "block"}
+	]}`)
+	for path, want := range map[string]string{
+		"/api/items":          "api",
+		"//api/items":         "api",
+		"/./api/items":        "api",
+		"/x/../api/items":     "api",
+		"/api//items":         "api",
+		"/api/":               "api",
+		"/x/../api/":          "api",
+		"/api":                "",
+		"/api/..":             "",
+		"/x/../api":           "",
+		"/apiary/./x":         "",
+		"/.well-known/tarpit": "",
+	} {
+		r := browserRequest()
+		r.Path = path
+		if got := e.Evaluate(r).RuleID; got != want {
+			t.Errorf("%s matched %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestCleanPathLeavesPlainPathsAlone(t *testing.T) {
+	for _, p := range []string{"/", "/api/items", "/api/items/", "/a.b/c.d", "/.well-known/x"} {
+		if got := cleanPath(p); got != p {
+			t.Errorf("cleanPath(%q) = %q", p, got)
+		}
+	}
+	if n := testing.AllocsPerRun(100, func() { cleanPath("/api/items/42") }); n != 0 {
+		t.Errorf("a plain path cost %v allocations", n)
+	}
+}
+
 func TestFollowsCanary(t *testing.T) {
 	e := mustEngine(t, `{"rules": [
 		{"id": "canary", "match": {"follows_canary": true}, "action": "block"}

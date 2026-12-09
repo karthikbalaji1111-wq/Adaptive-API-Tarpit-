@@ -51,6 +51,9 @@ Detection
 
 Security
 
+- A rule's path_prefix is compared with the path's doubled slashes and
+  dot segments removed. A client could walk around a rule on /api/ by
+  asking for //api/ or /x/../api/, which many servers serve as /api/.
 - A session cookie or proof of work challenge with a line break inside
   is refused. Go's base64 decoder skips line breaks, so one cookie could
   be spelled many ways and count as many sessions. The fuzzer found it.

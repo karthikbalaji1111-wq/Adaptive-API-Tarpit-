@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"net/http"
 	"net/netip"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -254,9 +255,10 @@ func (e *Engine) Evaluate(req *Request) Decision {
 // decide runs the rules as written.
 func (e *Engine) decide(req *Request) Decision {
 	monitored := ""
+	reqPath := cleanPath(req.Path)
 	for i := range e.rules {
 		r := &e.rules[i]
-		if !r.matches(req) {
+		if !r.matches(req, reqPath) {
 			continue
 		}
 		if r.monitor {
@@ -304,9 +306,24 @@ func (d Decision) OverLimit(req *Request) bool {
 		(d.IPRateLimit > 0 && req.IPRequestsPerMinute > float64(d.IPRateLimit))
 }
 
+// cleanPath removes doubled slashes and dot segments, keeping a trailing
+// slash. Many servers serve //api/x or /x/../api/x as /api/x, so a rule
+// on /api/ has to see them that way too or a client could walk around it.
+func cleanPath(p string) string {
+	if !strings.Contains(p, "//") && !strings.Contains(p, "/.") {
+		return p
+	}
+	c := path.Clean("/" + p)
+	if strings.HasSuffix(p, "/") && c != "/" {
+		c += "/"
+	}
+	return c
+}
+
 // matches checks the cheap conditions first so most rules fail fast.
-func (r *compiledRule) matches(req *Request) bool {
-	if r.pathPrefix != "" && !strings.HasPrefix(req.Path, r.pathPrefix) {
+// reqPath is the request's path after cleanPath.
+func (r *compiledRule) matches(req *Request, reqPath string) bool {
+	if r.pathPrefix != "" && !strings.HasPrefix(reqPath, r.pathPrefix) {
 		return false
 	}
 	if r.methods != nil {
