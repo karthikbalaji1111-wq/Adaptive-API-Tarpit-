@@ -280,6 +280,39 @@ func TestSwarmCannotMakePeopleLookOdd(t *testing.T) {
 	}
 }
 
+// Someone on a browser one person in fifty uses must not look like a
+// script, even after the model has learned that caught scripts send rare
+// header sets.
+func TestUncommonBrowserIsNotABot(t *testing.T) {
+	r := rand.New(rand.NewPCG(11, 6))
+	// Most people use one of two big browsers, so header shares bunch up.
+	crowd := func(seed uint64, bots int, caught float64) []Client {
+		out := population(seed, 300, bots, caught)
+		for i := range out {
+			if out[i].RuleHits == 0 && out[i].QuietAllows {
+				out[i].HeaderShare = 0.4 + r.Float64()*0.1
+			}
+		}
+		return out
+	}
+	s := NewScorer(nil)
+	for i := uint64(0); i < 10; i++ {
+		s.Score(crowd(i, 60, 0.8))
+	}
+	firefox := human(r, "firefox")
+	firefox.HeaderShare = 0.02
+	res := scoreOf(t, s.Score(append(crowd(44, 20, 0), firefox)), "firefox")
+	if res.Score >= 50 {
+		t.Fatalf("a person on an uncommon browser scored %.1f (reasons %v)", res.Score, res.Reasons)
+	}
+	if got := headerRarity(0.02); math.Abs(got-1.7) > 0.01 {
+		t.Fatalf("rarity of one in fifty = %.2f, want about 1.7", got)
+	}
+	if math.Abs(headerRarity(0)-4) > 1e-9 || headerRarity(1) != 0 || headerRarity(2) != 0 {
+		t.Fatal("rarity must stay between 0 and 4")
+	}
+}
+
 func TestOldModelsGainNewWeights(t *testing.T) {
 	var m Model
 	if err := m.UnmarshalBinary([]byte(`{"weights":[2,2,2,2,2,2,2,2],"bias":-5,"trained":7}`)); err != nil {
