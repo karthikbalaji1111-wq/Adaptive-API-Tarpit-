@@ -227,6 +227,13 @@ migrations take an advisory lock and ClickHouse ones only create what is
 missing, so several replicas starting together is safe. Keep at most one version of
 difference between replicas during a rollout.
 
+Upgrade the proxies before the control plane when a release adds a
+policy field, and publish policies that use it only once every proxy
+runs the new version. A proxy that receives a field it does not know
+refuses that bundle and keeps serving its last good one, so traffic is
+never affected, but it takes no policy changes until it is upgraded.
+The changelog lists such fields under Upgrading.
+
 Rotating the read token: add the new value to the Secret's read-token key
 and restart the control plane and then the proxies. Proxies that still
 hold the old token keep their last bundle until they restart, so traffic
