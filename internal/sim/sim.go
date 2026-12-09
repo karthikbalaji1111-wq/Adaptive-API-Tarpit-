@@ -182,7 +182,7 @@ func newPopularPicker(rng *rand.Rand, n int) func() int {
 	if n < 2 {
 		return func() int { return 0 }
 	}
-	z := rand.NewZipf(rng, 1.01, 1, uint64(n-1)) //nolint:gosec // n is a catalog size
+	z := rand.NewZipf(rng, 1.01, 1, uint64(n-1))
 	return func() int { return int(z.Uint64()) } //nolint:gosec // below n
 }
 
