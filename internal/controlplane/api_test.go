@@ -230,7 +230,9 @@ func TestLoginFailuresAreLimited(t *testing.T) {
 		t.Fatal("no Retry-After")
 	}
 	// Unknown users get the same answer as a wrong password.
-	e.api.limiter = newWindowLimiter(10, time.Minute)
+	if _, err := e.db.pool.Exec(context.Background(), `DELETE FROM login_attempts`); err != nil {
+		t.Fatal(err)
+	}
 	r1 := anon.call("POST", "/v1/auth/login", map[string]string{"email": "ghost@example.com", "password": "whatever password"})
 	r2 := anon.call("POST", "/v1/auth/login", map[string]string{"email": rootEmail, "password": "whatever password"})
 	if r1.status != r2.status || string(r1.body) != string(r2.body) {
@@ -260,20 +262,77 @@ func TestLoginLimitHoldsUnderConcurrentAttempts(t *testing.T) {
 }
 
 func TestLoginLimiterRefundsSuccess(t *testing.T) {
-	l := newWindowLimiter(2, time.Minute)
-	if l.take("ip:a", "user:x") != 0 || l.take("ip:a", "user:y") != 0 {
+	ctx := context.Background()
+	l := &loginLimiter{db: testDB(t), limit: 2, window: time.Minute}
+	take := func(keys ...string) time.Duration {
+		t.Helper()
+		wait, err := l.take(ctx, keys...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wait
+	}
+	if take("ip:a", "user:x") != 0 || take("ip:a", "user:y") != 0 {
 		t.Fatal("first two attempts should pass")
 	}
-	l.refund("ip:a")
-	if l.take("ip:a", "user:z") != 0 {
+	if err := l.refund(ctx, "ip:a"); err != nil {
+		t.Fatal(err)
+	}
+	if take("ip:a", "user:z") != 0 {
 		t.Fatal("a refunded attempt should free a slot")
 	}
-	if l.take("ip:a", "user:w") == 0 {
-		t.Fatal("third counted attempt should wait")
+	if wait := take("ip:a", "user:w"); wait <= 0 || wait > time.Minute {
+		t.Fatalf("third counted attempt should wait up to a minute, got %v", wait)
 	}
 	// A refused attempt counts against nothing.
-	if l.seen["user:w"] != nil {
-		t.Fatal("refused attempt was counted")
+	var n int
+	if err := l.db.pool.QueryRow(ctx, `SELECT count FROM login_attempts WHERE key = $1`, attemptKey("user:w")).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("refused attempt was counted: %d %v", n, err)
+	}
+	// Only hashes are stored.
+	var raw int
+	if err := l.db.pool.QueryRow(ctx, `SELECT count(*) FROM login_attempts WHERE key LIKE '%:%'`).Scan(&raw); err != nil || raw != 0 {
+		t.Fatalf("%d keys stored in the clear (%v)", raw, err)
+	}
+	if err := l.reset(ctx, "ip:a"); err != nil {
+		t.Fatal(err)
+	}
+	if take("ip:a", "user:v") != 0 {
+		t.Fatal("a reset key should start over")
+	}
+}
+
+// Two replicas share one database, so together they still allow only the
+// limit.
+func TestLoginLimitIsSharedBetweenReplicas(t *testing.T) {
+	db := testDB(t)
+	a := &loginLimiter{db: db, limit: 10, window: time.Minute}
+	b := &loginLimiter{db: db, limit: 10, window: time.Minute}
+	ctx := context.Background()
+	var mu sync.Mutex
+	passed := 0
+	var wg sync.WaitGroup
+	for i := range 30 {
+		l := a
+		if i%2 == 1 {
+			l = b
+		}
+		wg.Go(func() {
+			wait, err := l.take(ctx, "ip:203.0.113.9", "user:root@example.com")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if wait == 0 {
+				mu.Lock()
+				passed++
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if passed != 10 {
+		t.Fatalf("%d attempts passed across two replicas, want 10", passed)
 	}
 }
 
