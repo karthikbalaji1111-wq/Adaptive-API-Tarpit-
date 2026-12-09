@@ -42,6 +42,9 @@ Security
 
 Operations
 
+- An audit export that takes longer than the control plane's write
+  timeout, as a large log on a slow link would, now arrives whole. It
+  used to be cut off, sometimes between lines, so it looked complete.
 - CI runs the state store tests against a real three node Redis
   Cluster, the shape ElastiCache runs in, so a key that leaves its
   client's hash slot fails the build.
