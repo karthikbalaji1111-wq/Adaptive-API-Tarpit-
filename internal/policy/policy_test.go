@@ -269,6 +269,37 @@ func TestContradictionsMatch(t *testing.T) {
 	}
 }
 
+// A wrong handshake alone may be a company proxy redoing TLS for a real
+// person. Together with any other contradiction it is a script.
+func TestMinContradictions(t *testing.T) {
+	e := mustEngine(t, `{"rules": [
+		{"id": "fake-handshake", "match": {"contradictions": ["tls_mismatch"], "min_contradictions": 2}, "action": "deceive"},
+		{"id": "odd", "match": {"contradictions": ["any"]}, "action": "tarpit", "tarpit": {"delay_ms": 100, "max_seconds": 5}}
+	]}`)
+	tests := []struct {
+		flags fingerprint.Flags
+		want  string
+	}{
+		{fingerprint.FlagTLSMismatch, "odd"},
+		{fingerprint.FlagTLSMismatch | fingerprint.FlagFollowsCanary, "odd"},
+		{fingerprint.FlagTLSMismatch | fingerprint.FlagNoClientHints, "fake-handshake"},
+		{fingerprint.FlagNoClientHints | fingerprint.FlagNoLanguage, "odd"},
+	}
+	for _, tt := range tests {
+		r := browserRequest()
+		r.Contradictions = tt.flags
+		if got := e.Evaluate(r).RuleID; got != tt.want {
+			t.Errorf("flags %v matched %q, want %q", tt.flags.Names(), got, tt.want)
+		}
+	}
+	for _, bad := range []string{"-1", "8"} {
+		_, err := Parse([]byte(`{"rules": [{"id": "x", "match": {"min_contradictions": ` + bad + `}, "action": "block"}]}`))
+		if err == nil || !strings.Contains(err.Error(), "min_contradictions") {
+			t.Errorf("min_contradictions %s: err = %v", bad, err)
+		}
+	}
+}
+
 func TestUnknownContradictionIsRejected(t *testing.T) {
 	_, err := Parse([]byte(`{"rules": [{"id": "x", "match": {"contradictions": ["nonsense"]}, "action": "block"}]}`))
 	if err == nil || !strings.Contains(err.Error(), "nonsense") {
