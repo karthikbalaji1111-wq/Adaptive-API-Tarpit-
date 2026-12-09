@@ -254,6 +254,16 @@ against a real Redis on the same machine, on 4 cores, three runs each:
 
 The canary lookup rides in the same pipeline as the address counter, so
 it adds no round trip, and its cost sits inside the run to run noise of
-a few microseconds. Paths with no id shaped segment skip it entirely.
-Run it with TARPIT_BENCH_REDIS set to a Redis address and go test with
-the bench flag; it skips itself without one.
+a few microseconds. Requests with no id shaped segment or value skip it
+entirely. Run it with TARPIT_BENCH_REDIS set to a Redis address and go
+test with the bench flag; it skips itself without one.
+
+## Scoring query
+
+Each round reads the last ten minutes of traffic from ClickHouse. The
+requests table is sorted by tenant and client, not by time, so this was
+checked at volume: 30 million events spread over 20 hours, loaded in
+time order as Kafka delivers them, on one ClickHouse 25.8 server. The
+ten minute filter read 300,000 rows in 5 ms. ClickHouse merges parts
+that arrived next to each other, so each part covers a stretch of time,
+and the parts that end before the window are skipped without being read.
