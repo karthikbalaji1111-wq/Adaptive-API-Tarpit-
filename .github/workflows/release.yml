@@ -151,7 +151,7 @@ jobs:
                 --certificate-identity-regexp 'https://github.com/$REPO/' \\
                 --certificate-oidc-issuer https://token.actions.githubusercontent.com
           EOF
-      - uses: softprops/action-gh-release@v3.0.5
+      - uses: softprops/action-gh-release@v3.0.6
         with:
           draft: false
           generate_release_notes: true
